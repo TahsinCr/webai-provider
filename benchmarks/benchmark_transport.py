@@ -93,10 +93,11 @@ def _provider_stream(loops: int) -> float:
         return time_sync(loops, consume)
 
 
-def _frame_case(*, jspb: bool) -> Case:
+def _frame_case(*, jspb: bool, ascii_only: bool = False) -> Case:
     count = 2_000
     if jspb:
-        payload = json.dumps([["fixture", "Merhaba 🚀"]], ensure_ascii=False)
+        text = "ASCII payload" if ascii_only else "Merhaba 🚀"
+        payload = json.dumps([["fixture", text]], ensure_ascii=False)
         units = len(("\n" + payload).encode("utf-16-le")) // 2
         wire = (")]}'\n\n" + f"{units}\n{payload}\n" * count).encode()
     else:
@@ -114,7 +115,7 @@ def _frame_case(*, jspb: bool) -> Case:
             raise AssertionError("Unexpected decoded frame count")
 
     return Case(
-        f"transport.frames.{'jspb' if jspb else 'sse'}.2000",
+        f"transport.frames.{'jspb' if jspb else 'sse'}.2000" + (".ascii" if ascii_only else ""),
         partial(time_sync, operation=decode),
         {"frames": count, "chunk_bytes": 257},
     )
@@ -127,4 +128,5 @@ def cases() -> tuple[Case, ...]:
         Case("transport.provider.stream.4000", _provider_stream, {"chunks": _STREAM_CHUNKS}),
         _frame_case(jspb=False),
         _frame_case(jspb=True),
+        _frame_case(jspb=True, ascii_only=True),
     )

@@ -10,11 +10,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Preserve response metadata and timing when the state of a Deep Research response changes.
 - Stop scheduling Deep Research polling requests once the polling deadline has passed.
 - Handle missing asset IDs and malformed MIME metadata in ChatGPT generated images without interrupting the response.
+- Raise a framing error when a JSPB length marker cannot be converted to an integer.
 
 ### Changed
 
 - Reduce temporary copies when decoding complete SSE lines and reject oversized retry values before inspecting their digits.
 - Reduce per-message work when reading history by reusing action tuples and skipping empty file-reference traversal.
+- Reduce temporary strings when counting ASCII and mixed Unicode JSPB payload units.
 
 ## [2.1.1] - 2026-11-28
 

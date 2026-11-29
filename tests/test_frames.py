@@ -68,6 +68,8 @@ class FrameTests(unittest.TestCase):
 
     def test_frame_size_and_invalid_json_are_rejected(self):
         with self.assertRaises(FrameDecodeError):
+            list(JSPBFrameDecoder().feed(b"9" * 5000 + b"\n"))
+        with self.assertRaises(FrameDecodeError):
             list(JSPBFrameDecoder(prefix=")]}'", length_includes_separator=True).feed(b"8388609\n"))
         with self.assertRaises(FrameDecodeError):
             list(

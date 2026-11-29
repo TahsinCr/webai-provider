@@ -83,7 +83,10 @@ class JSPBFrameDecoder:
                 raise FrameDecodeError("JSPB stream frame length is invalid")
             raise FrameDecodeError("JSPB stream frame length field is invalid")
 
-        length = int(match.group(1))
+        try:
+            length = int(match.group(1))
+        except ValueError as error:
+            raise FrameDecodeError("JSPB stream frame length is invalid") from error
         if not 1 <= length <= self.max_frame_units:
             raise FrameDecodeError("JSPB stream frame exceeds the size limit")
         self.expected_units = length
@@ -99,19 +102,30 @@ class JSPBFrameDecoder:
             raise FrameDecodeError("JSPB frame length is missing")
         index = self.payload_start + self.scanned_chars
         needed_units = expected - self.scanned_units
-        while needed_units and index < len(self.pending):
-            chunk = self.pending[index : index + min(needed_units, self._SCAN_CHARS)]
+        pending = self.pending
+        end = len(pending)
+        if pending.isascii():
+            size = min(needed_units, end - index)
+            self.scanned_chars += size
+            self.scanned_units += size
+            return size == needed_units
+        while needed_units and index < end:
+            chunk = pending[index : index + min(needed_units, self._SCAN_CHARS)]
             chars = units = len(chunk)
             if not chunk.isascii():
                 encoded = chunk.encode("utf-16-le")
                 units = len(encoded) // 2
                 if units > needed_units:
-                    try:
-                        chars = len(encoded[: needed_units * 2].decode("utf-16-le"))
-                    except UnicodeDecodeError as error:
-                        raise FrameDecodeError(
-                            "JSPB stream frame UTF-16 length is invalid"
-                        ) from error
+                    # A single trailing BMP character can be dropped without decoding again.
+                    if units == needed_units + 1 and ord(chunk[-1]) <= 0xFFFF:
+                        chars -= 1
+                    else:
+                        try:
+                            chars = len(encoded[: needed_units * 2].decode("utf-16-le"))
+                        except UnicodeDecodeError as error:
+                            raise FrameDecodeError(
+                                "JSPB stream frame UTF-16 length is invalid"
+                            ) from error
                     units = needed_units
             index += chars
             needed_units -= units
