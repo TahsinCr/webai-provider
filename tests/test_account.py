@@ -5,6 +5,7 @@ import os
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -141,6 +142,48 @@ class AccountsTests(unittest.TestCase):
                     with self.assertRaisesRegex(WebAIProviderError, "closing or is closed"):
                         provider.session_status()
         self.assertEqual(threads, [caller] * 4)
+
+    def test_session_delete_serializes_with_an_in_progress_save(self):
+        replacing = threading.Event()
+        resume_save = threading.Event()
+        delete_entered = threading.Event()
+        replace = os.replace
+
+        def delayed_replace(source, destination):
+            replacing.set()
+            if not resume_save.wait(5):
+                raise AssertionError("Timed out waiting to finish the credential write")
+            replace(source, destination)
+
+        def observe_lock(path):
+            if replacing.is_set():
+                delete_entered.set()
+            return _session_write_lock(path)
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = FileCredentialStore(Path(folder) / "session.json")
+            store.save({"generation": 1})
+
+            def delete():
+                store.delete()
+                delete_entered.set()
+
+            with (
+                patch("webaiprovider.accounts.credentials.os.replace", delayed_replace),
+                patch("webaiprovider.accounts.credentials._session_write_lock", observe_lock),
+                ThreadPoolExecutor(max_workers=2) as workers,
+            ):
+                saving = workers.submit(store.save, {"generation": 2})
+                try:
+                    self.assertTrue(replacing.wait(5))
+                    deleting = workers.submit(delete)
+                    self.assertTrue(delete_entered.wait(5))
+                finally:
+                    resume_save.set()
+                saving.result(timeout=5)
+                deleting.result(timeout=5)
+
+            self.assertFalse(store.exists())
 
     def test_session_write_lock_entries_reclaimed_by_gc(self):
         with tempfile.TemporaryDirectory() as folder:

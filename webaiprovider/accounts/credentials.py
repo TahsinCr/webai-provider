@@ -5,6 +5,7 @@ import stat
 import tempfile
 import threading
 import time
+from _thread import LockType
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -21,38 +22,16 @@ class CredentialStore(Protocol):
     def delete(self) -> None: ...
 
 
-class _WeakLock:
-    """Weakref-capable mutex wrapper for per-path write serialization."""
-
-    __slots__ = ("_lock", "__weakref__")
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-
-    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
-        return self._lock.acquire(blocking, timeout)
-
-    def release(self) -> None:
-        self._lock.release()
-
-    def __enter__(self) -> "_WeakLock":
-        self._lock.acquire()
-        return self
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        self._lock.release()
-
-
-_SESSION_WRITE_LOCKS: WeakValueDictionary[str, _WeakLock] = WeakValueDictionary()
+_SESSION_WRITE_LOCKS: WeakValueDictionary[str, LockType] = WeakValueDictionary()
 _SESSION_WRITE_LOCKS_GUARD = threading.Lock()
 
 
-def _session_write_lock(path: Path | str) -> _WeakLock:
+def _session_write_lock(path: Path | str) -> LockType:
     key = os.path.normcase(os.path.abspath(str(path)))
     with _SESSION_WRITE_LOCKS_GUARD:
         lock = _SESSION_WRITE_LOCKS.get(key)
         if lock is None:
-            lock = _WeakLock()
+            lock = threading.Lock()
             _SESSION_WRITE_LOCKS[key] = lock
         return lock
 
@@ -76,7 +55,8 @@ class FileCredentialStore:
         return self.path.is_file()
 
     def delete(self) -> None:
-        self.path.unlink(missing_ok=True)
+        with _session_write_lock(self.path):
+            self.path.unlink(missing_ok=True)
 
     def load(self) -> dict:
         try:

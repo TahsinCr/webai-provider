@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Serialize saved-session deletion with concurrent writes so an in-progress save cannot restore a forgotten session.
+
 ## [2.1.1] - 2026-11-28
 
 ### Added
