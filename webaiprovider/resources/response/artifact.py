@@ -31,6 +31,7 @@ _FILE_RESOURCE_KEYS = (
     "files_metadata",
 )
 _FILE_NESTED_KEYS = ("metadata", "native", "native_message", "content", "parts", "value")
+_FILE_CHILD_KEYS = frozenset(("text", *_FILE_RESOURCE_KEYS, *_FILE_NESTED_KEYS))
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,11 +150,18 @@ def files_from(
                     if len(known) >= MAX_FILE_REFERENCES:
                         break
         elif isinstance(value, dict):
-            if resource or any(
-                value.get(key) for key in ("file_path", "download_url", "asset_pointer")
+            if (
+                resource
+                or value.get("file_path")
+                or value.get("download_url")
+                or value.get("asset_pointer")
             ):
                 add(value, owner)
             if depth == 7:
+                return
+            if _FILE_CHILD_KEYS.isdisjoint(value):
+                # Missing children still count against the traversal budget.
+                remaining -= len(_FILE_CHILD_KEYS)
                 return
             child = value.get("text")
             if child is not None:

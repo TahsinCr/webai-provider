@@ -14,6 +14,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Changed
 
 - Reduce temporary copies when decoding complete SSE lines and reject oversized retry values before inspecting their digits.
+- Reduce per-message work when reading history by reusing action tuples and skipping empty file-reference traversal.
 
 ## [2.1.1] - 2026-11-28
 

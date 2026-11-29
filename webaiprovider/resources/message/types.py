@@ -22,19 +22,24 @@ class MessageAction(str, Enum):
         }[self]
 
 
+_EDIT_ACTIONS = (MessageAction.EDIT.value,)
+_RETRY_ACTIONS = (MessageAction.RETRY.value,)
+_BRANCH_ACTIONS = (MessageAction.BRANCH.value,)
+_RETRY_BRANCH_ACTIONS = _RETRY_ACTIONS + _BRANCH_ACTIONS
+
+
 def actions_for(
     role: str, *, final: bool = True, latest: bool = True, branch: bool = False
 ) -> tuple[str, ...]:
     if not final:
         return ()
     if role == "user":
-        return (MessageAction.EDIT.value,)
+        return _EDIT_ACTIONS
     if role != "assistant":
         return ()
-    return (
-        *((MessageAction.RETRY.value,) if latest else ()),
-        *((MessageAction.BRANCH.value,) if branch else ()),
-    )
+    if latest:
+        return _RETRY_BRANCH_ACTIONS if branch else _RETRY_ACTIONS
+    return _BRANCH_ACTIONS if branch else ()
 
 
 def target_message(

@@ -84,10 +84,10 @@ def _assistant_files(
                     "size_bytes": item.get("size", item.get("fileSize")),
                 }
             )
-    if text:
-        return files_from({"files": collected}, text, rule=_GROK_FILE_RULE, seen=seen)
     if collected:
-        return files_from({"files": collected}, rule=_GROK_FILE_RULE, seen=seen)
+        return files_from({"files": collected}, text, rule=_GROK_FILE_RULE, seen=seen)
+    if text:
+        return files_from(text, rule=_GROK_FILE_RULE, seen=seen)
     return ()
 
 
