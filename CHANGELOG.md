@@ -7,6 +7,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Fixed
 
 - Serialize saved-session deletion with concurrent writes so an in-progress save cannot restore a forgotten session.
+- Preserve response metadata and timing when the state of a Deep Research response changes.
+- Stop scheduling Deep Research polling requests once the polling deadline has passed.
+- Handle missing asset IDs and malformed MIME metadata in ChatGPT generated images without interrupting the response.
 
 ## [2.1.1] - 2026-11-28
 

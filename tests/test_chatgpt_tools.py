@@ -16,7 +16,6 @@ from webaiprovider import (
 from webaiprovider.providers.chatgpt.base import BaseChatGPTClient
 from webaiprovider.providers.chatgpt.deep_research import (
     CALL_MCP_PATH,
-    build_chatgpt_research_response,
     call_mcp_payload,
     parse_deep_research_get_state,
     parse_venus_plan_message,
@@ -28,6 +27,7 @@ from webaiprovider.resources.message.protocol import (
     ProviderRequest,
     ResearchPlanReceived,
 )
+from webaiprovider.resources.response.research import build_research_response
 from webaiprovider.resources.response.response import Response
 
 
@@ -127,6 +127,25 @@ class ChatGPTToolsTests(unittest.TestCase):
         self.assertEqual(meta.parts, ())
         self.assertEqual(meta.files[0]["remote_url"], "sediment://file_00000000abc")
 
+    def test_image_asset_pointer_ignores_empty_id_and_defaults_invalid_mime(self) -> None:
+        def part(pointer, mime):
+            return {
+                "content_type": "image_asset_pointer",
+                "asset_pointer": pointer,
+                "mime_type": mime,
+            }
+
+        artifacts = extract_chatgpt_image_artifacts(
+            {
+                "content": {
+                    "content_type": "multimodal_text",
+                    "parts": [part("sediment://file_fixture", 7), part("sediment://", "image/png")],
+                }
+            }
+        )
+        self.assertEqual([entry["name"] for entry in artifacts], ["file_fixture.png"])
+        self.assertEqual(artifacts[0]["media_type"], "image/png")
+
     def test_deep_research_venus_plan_mcp_and_get_state_parsing(self) -> None:
         plan_msg = {
             "id": "m-plan",
@@ -191,9 +210,7 @@ class ChatGPTToolsTests(unittest.TestCase):
         }
         parsed = parse_deep_research_get_state(get_state_payload)
         assert parsed is not None
-        resp = build_chatgpt_research_response(
-            None, Response("plan", research=state), state, parsed
-        )
+        resp = build_research_response(None, Response("plan", research=state), state, parsed)
         assert resp.research is not None
         self.assertEqual(resp.research.status, ResearchStatus.COMPLETED)
         self.assertEqual(len(resp.artifacts), 1)

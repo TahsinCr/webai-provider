@@ -27,12 +27,14 @@ def poll_until(
             is_cancelled is not None and is_cancelled()
         ):
             raise OperationCancelledError("Operation cancelled")
+        if attempt and time.monotonic() >= deadline:
+            break
         result = step()
         if result is not None:
             return result
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError(f"Operation timed out after {timeout:.1f}s")
+            break
         delay = backoff[min(attempt, len(backoff) - 1)]
         attempt += 1
         sleep_for = min(delay, remaining)
@@ -41,3 +43,4 @@ def poll_until(
                 raise OperationCancelledError("Operation cancelled")
         else:
             time.sleep(sleep_for)
+    raise TimeoutError(f"Operation timed out after {timeout:.1f}s")

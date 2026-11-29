@@ -8,7 +8,6 @@ from ...resources.response.research import (
     ResearchPlan,
     ResearchState,
     ResearchStatus,
-    build_research_response,
 )
 
 CALL_MCP_PATH = "/backend-api/ecosystem/call_mcp"
@@ -180,23 +179,3 @@ def parse_deep_research_get_state(payload: dict[str, Any]) -> dict[str, Any] | N
         "thoughts": "\n".join(thoughts),
         "sources": tuple(sources),
     }
-
-
-def build_chatgpt_research_response(
-    chat: Any,
-    response: Any,
-    state: ResearchState,
-    result: dict[str, Any],
-    *,
-    artifact_type: type[Any] | None = None,
-    source_type: type[Any] | None = None,
-) -> Any:
-    """Build a completed Response containing the ChatGPT Deep Research Markdown artifact."""
-    return build_research_response(
-        chat,
-        response,
-        state,
-        result,
-        artifact_type=artifact_type,
-        source_type=source_type,
-    )

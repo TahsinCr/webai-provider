@@ -28,6 +28,11 @@ from ...resources.model.model import ModelCatalog
 from ...resources.project.mutations import AsyncProjectMutationsMixin
 from ...resources.project.types import ProjectData, ProjectOptions
 from ...resources.response.async_polling import async_poll_until
+from ...resources.response.research import (
+    ResearchStatus,
+    build_research_response,
+    with_research_status,
+)
 from ...transport import AsyncHTTPTransport, AsyncTransport, TransportConfig
 from ...transport.downloader import DownloadSource
 from .async_client import (
@@ -41,7 +46,6 @@ from .collections import AsyncChatGPTProjectsCollection
 from .constants import DEFAULT_PAGE_SIZE
 from .deep_research import (
     CALL_MCP_PATH,
-    build_chatgpt_research_response,
     call_mcp_payload,
     parse_deep_research_get_state,
 )
@@ -695,7 +699,7 @@ class AsyncChatGPTWebAIProvider(
                 )
 
             result = await async_poll_until(step, timeout=timeout or 900.0)
-        return build_chatgpt_research_response(
+        return build_research_response(
             chat,
             response,
             state,
@@ -705,15 +709,11 @@ class AsyncChatGPTWebAIProvider(
         )
 
     async def _pause_research(self, chat: Any, response: Any, state: Any) -> Any:
-        from ...resources.response.research import ResearchStatus, with_research_status
-
         async with self._client_scope() as client:
             await self._call_research_mcp(client, "pause", state, chat)
         return with_research_status(chat, response, state, ResearchStatus.PAUSED)
 
     async def _cancel_research(self, chat: Any, response: Any, state: Any) -> Any:
-        from ...resources.response.research import ResearchStatus, with_research_status
-
         async with self._client_scope() as client:
             await self._call_research_mcp(client, "stop", state, chat)
         return with_research_status(chat, response, state, ResearchStatus.CANCELLED)
@@ -729,7 +729,7 @@ class AsyncChatGPTWebAIProvider(
                 )
 
             result = await async_poll_until(step, timeout=timeout or 900.0)
-        return build_chatgpt_research_response(
+        return build_research_response(
             chat,
             response,
             state,

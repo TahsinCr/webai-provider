@@ -26,7 +26,7 @@ def extract_chatgpt_image_artifacts(message_obj: dict[str, Any]) -> list[dict[st
     if not isinstance(parts, list):
         return []
     found: list[dict[str, Any]] = []
-    for index, part in enumerate(parts):
+    for part in parts:
         if not isinstance(part, dict) or part.get("content_type") != "image_asset_pointer":
             continue
         pointer = part.get("asset_pointer")
@@ -35,7 +35,11 @@ def extract_chatgpt_image_artifacts(message_obj: dict[str, Any]) -> list[dict[st
         ):
             continue
         file_id = pointer.split("://", 1)[1]
-        mime = part.get("mime_type") or "image/png"
+        if not file_id:
+            continue
+        mime = part.get("mime_type")
+        if not isinstance(mime, str) or not mime:
+            mime = "image/png"
         ext = "png" if "png" in mime else "jpg"
         entry: dict[str, Any] = {
             "id": file_id,

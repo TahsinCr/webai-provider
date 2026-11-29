@@ -24,6 +24,7 @@ from ...resources.model.model import Model, ModelCatalog
 from ...resources.project.collections import AsyncProjectsCollection
 from ...resources.project.mutations import AsyncProjectMutationsMixin
 from ...resources.project.types import ProjectData
+from ...resources.response.research import build_research_response
 from ...transport import AsyncTransport
 from .async_client import (
     AsyncGeminiClient,
@@ -34,7 +35,6 @@ from .async_client import (
     async_start_and_poll_gemini_research,
 )
 from .base import _CHAT_METADATA_TTL_SECONDS, ORIGIN, BaseGeminiWebAIProvider
-from .deep_research import build_gemini_research_response
 from .errors import GeminiCompatibilityError, GeminiStreamError
 from .generation import _gemini_upload_spec
 from .history import parse_chat_history, parse_chat_page
@@ -436,7 +436,7 @@ class AsyncGeminiWebAIProvider(
             timeout=timeout or 900.0,
             start_turn=True,
         )
-        return build_gemini_research_response(
+        return build_research_response(
             chat,
             response,
             state,
@@ -459,7 +459,7 @@ class AsyncGeminiWebAIProvider(
             timeout=timeout or 900.0,
             start_turn=False,
         )
-        return build_gemini_research_response(
+        return build_research_response(
             chat,
             response,
             state,

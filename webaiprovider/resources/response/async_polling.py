@@ -24,12 +24,15 @@ async def async_poll_until(
     while True:
         if is_cancelled is not None and is_cancelled():
             raise OperationCancelledError("Operation cancelled")
+        if attempt and time.monotonic() >= deadline:
+            break
         result = await step()
         if result is not None:
             return result
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError(f"Operation timed out after {timeout:.1f}s")
+            break
         delay = backoff[min(attempt, len(backoff) - 1)]
         attempt += 1
         await asyncio.sleep(min(delay, remaining))
+    raise TimeoutError(f"Operation timed out after {timeout:.1f}s")

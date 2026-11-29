@@ -4,6 +4,8 @@ import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 from webaiprovider import (
     Artifact,
@@ -19,6 +21,8 @@ from webaiprovider import (
 from webaiprovider.resources.response.async_polling import async_poll_until
 from webaiprovider.resources.response.collections import _build_artifacts, _build_sources
 from webaiprovider.resources.response.polling import poll_until
+from webaiprovider.resources.response.research import build_research_response, with_research_status
+from webaiprovider.resources.response.response import TimingMetrics
 
 
 class ArtifactsAndResearchLifecycleTests(unittest.TestCase):
@@ -104,6 +108,16 @@ class ArtifactsAndResearchLifecycleTests(unittest.TestCase):
         with self.assertRaises(UnsupportedOperationError):
             resp.start_research()
 
+    def test_research_updates_preserve_response_metadata_and_timing(self) -> None:
+        state = ResearchState(status=ResearchStatus.RUNNING)
+        response = Response("Plan", metadata={"provider_ref": "fixture"}, timing=TimingMetrics())
+        updated = with_research_status(None, response, state, ResearchStatus.PAUSED)
+        completed = build_research_response(None, response, state, {"markdown": "Report"})
+        for result in (updated, completed):
+            self.assertEqual(result.metadata, response.metadata)
+            self.assertIsNot(result.metadata, response.metadata)
+            self.assertIs(result.timing, response.timing)
+
     def test_sync_poll_until_succeeds_cancels_and_times_out(self) -> None:
         calls = 0
 
@@ -119,8 +133,14 @@ class ArtifactsAndResearchLifecycleTests(unittest.TestCase):
         with self.assertRaises(OperationCancelledError):
             poll_until(lambda: None, timeout=2.0, cancel_event=cancel_event)
 
-        with self.assertRaises(TimeoutError):
-            poll_until(lambda: None, timeout=0.01, backoff=(0.005,))
+        step = Mock(return_value=None)
+        clock = SimpleNamespace(monotonic=Mock(side_effect=(0.0, 0.0, 1.0, 1.0)), sleep=Mock())
+        with (
+            patch("webaiprovider.resources.response.polling.time", clock),
+            self.assertRaises(TimeoutError),
+        ):
+            poll_until(step, timeout=1.0)
+        step.assert_called_once()
 
 
 class AsyncPollingTests(unittest.IsolatedAsyncioTestCase):
@@ -140,6 +160,18 @@ class AsyncPollingTests(unittest.IsolatedAsyncioTestCase):
                 timeout=2.0,
                 is_cancelled=lambda: True,
             )
+
+    async def test_async_poll_does_not_start_another_request_at_the_deadline(self) -> None:
+        step = AsyncMock(return_value=None)
+        clock = SimpleNamespace(monotonic=Mock(side_effect=(0.0, 0.0, 1.0, 1.0)))
+        sleeper = SimpleNamespace(sleep=AsyncMock())
+        with (
+            patch("webaiprovider.resources.response.async_polling.time", clock),
+            patch("webaiprovider.resources.response.async_polling.asyncio", sleeper),
+            self.assertRaises(TimeoutError),
+        ):
+            await async_poll_until(step, timeout=1.0)
+        step.assert_awaited_once()
 
 
 if __name__ == "__main__":

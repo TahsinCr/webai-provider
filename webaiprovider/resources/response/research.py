@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
@@ -49,14 +49,6 @@ def with_research_status(
     """Return a shallow Response copy with an updated ResearchStatus."""
     from .response import Response
 
-    updated = ResearchState(
-        status=status,
-        session_id=state.session_id,
-        plan=state.plan,
-        conversation_id=state.conversation_id,
-        message_id=state.message_id,
-        metadata=state.metadata,
-    )
     return Response(
         parts=response.parts,
         message=response.message,
@@ -65,7 +57,9 @@ def with_research_status(
         model=response.model,
         sources=response.sources,
         artifacts=response.artifacts,
-        research=updated,
+        research=replace(state, status=status),
+        metadata=response.metadata,
+        timing=response.timing,
         chat=chat,
     )
 
@@ -113,14 +107,6 @@ def build_research_response(
         )
         for idx, item in enumerate(result.get("sources") or ())
     )
-    completed_state = ResearchState(
-        status=ResearchStatus.COMPLETED,
-        session_id=state.session_id,
-        plan=state.plan,
-        conversation_id=state.conversation_id,
-        message_id=state.message_id,
-        metadata=state.metadata,
-    )
     return Response(
         parts=parts,
         message=response.message,
@@ -129,6 +115,8 @@ def build_research_response(
         model=response.model,
         sources=sources,
         artifacts=[artifact],
-        research=completed_state,
+        research=replace(state, status=ResearchStatus.COMPLETED),
+        metadata=response.metadata,
+        timing=response.timing,
         chat=chat,
     )

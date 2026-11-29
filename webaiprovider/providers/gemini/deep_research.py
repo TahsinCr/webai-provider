@@ -11,7 +11,6 @@ from ...resources.response.research import (
     ResearchPlan,
     ResearchState,
     ResearchStatus,
-    build_research_response,
 )
 from ...resources.tools.types import DeepResearchTool, ImageGenerationTool, Tool, WebSearchTool
 from .image import GEMINI_IMAGE_TOOL_FIELDS
@@ -186,23 +185,3 @@ def parse_gemini_research_hnvqhb(turns_payload: Any) -> dict[str, Any] | None:
         "thoughts": "\n".join(thoughts),
         "sources": tuple(sources),
     }
-
-
-def build_gemini_research_response(
-    chat: Any,
-    response: Any,
-    state: ResearchState,
-    result: dict[str, Any],
-    *,
-    artifact_type: type[Any] | None = None,
-    source_type: type[Any] | None = None,
-) -> Any:
-    """Build a completed Response containing the Gemini Deep Research Markdown artifact."""
-    return build_research_response(
-        chat,
-        response,
-        state,
-        result,
-        artifact_type=artifact_type,
-        source_type=source_type,
-    )

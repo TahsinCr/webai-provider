@@ -26,6 +26,11 @@ from ...resources.model.model import ModelCatalog
 from ...resources.project.mutations import ProjectMutationsMixin
 from ...resources.project.types import ProjectData, ProjectOptions
 from ...resources.response.polling import poll_until
+from ...resources.response.research import (
+    ResearchStatus,
+    build_research_response,
+    with_research_status,
+)
 from ...transport import HTTPTransport, Transport, TransportConfig
 from ...transport.downloader import DownloadSource
 from .auth import BrowserSession
@@ -35,7 +40,6 @@ from .collections import ChatGPTProjectsCollection
 from .constants import DEFAULT_PAGE_SIZE
 from .deep_research import (
     CALL_MCP_PATH,
-    build_chatgpt_research_response,
     call_mcp_payload,
     parse_deep_research_get_state,
 )
@@ -539,7 +543,7 @@ class ChatGPTWebAIProvider(
                 ),
                 timeout=timeout or 900.0,
             )
-        return build_chatgpt_research_response(
+        return build_research_response(
             chat,
             response,
             state,
@@ -549,15 +553,11 @@ class ChatGPTWebAIProvider(
         )
 
     def _pause_research(self, chat: Any, response: Any, state: Any) -> Any:
-        from ...resources.response.research import ResearchStatus, with_research_status
-
         with self._client_scope() as client:
             self._call_research_mcp(client, "pause", state, chat)
         return with_research_status(chat, response, state, ResearchStatus.PAUSED)
 
     def _cancel_research(self, chat: Any, response: Any, state: Any) -> Any:
-        from ...resources.response.research import ResearchStatus, with_research_status
-
         with self._client_scope() as client:
             self._call_research_mcp(client, "stop", state, chat)
         return with_research_status(chat, response, state, ResearchStatus.CANCELLED)
@@ -572,7 +572,7 @@ class ChatGPTWebAIProvider(
                 ),
                 timeout=timeout or 900.0,
             )
-        return build_chatgpt_research_response(
+        return build_research_response(
             chat,
             response,
             state,
