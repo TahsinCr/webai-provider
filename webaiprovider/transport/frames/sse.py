@@ -91,10 +91,8 @@ class SSEFrameDecoder:
             self._event = value.decode("utf-8", errors="replace") or "message"
         elif field == b"id" and b"\x00" not in value:
             self._id = value.decode("utf-8", errors="replace")
-        elif field == b"retry" and value and all(48 <= char <= 57 for char in value):
-            # Bound integer conversion independently of Python's digit limit.
-            if len(value) <= 10:
-                self._retry = int(value)
+        elif field == b"retry" and len(value) <= 10 and value.isdigit():
+            self._retry = int(value)
 
     def feed(self, chunk: bytes, *, final: bool = False) -> Iterator[SSEFrame]:
         offset = 0
@@ -105,9 +103,11 @@ class SSEFrameDecoder:
             self._append(chunk[offset:])
             return
         for match in _LINE_END.finditer(chunk, offset):
-            self._append(chunk[offset : match.start()])
-            raw = bytes(self._line)
-            self._line.clear()
+            raw = chunk[offset : match.start()]
+            if self._line:
+                self._append(raw)
+                raw = bytes(self._line)
+                self._line.clear()
             yield from self.feed_line(raw)
             offset = match.end()
             self._skip_lf = chunk[match.start()] == 13 and offset == len(chunk)

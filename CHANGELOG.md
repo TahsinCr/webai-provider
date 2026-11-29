@@ -11,6 +11,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Stop scheduling Deep Research polling requests once the polling deadline has passed.
 - Handle missing asset IDs and malformed MIME metadata in ChatGPT generated images without interrupting the response.
 
+### Changed
+
+- Reduce temporary copies when decoding complete SSE lines and reject oversized retry values before inspecting their digits.
+
 ## [2.1.1] - 2026-11-28
 
 ### Added
