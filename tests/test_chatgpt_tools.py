@@ -9,11 +9,19 @@ from webaiprovider import (
     DeepResearchTool,
     ImageGenerationTool,
     MemoryCredentialStore,
+    OutputDelta,
     ResearchStatus,
+    ToolEvent,
+    ToolPart,
     WebAIAccount,
     WebSearchTool,
 )
-from webaiprovider.providers.chatgpt.base import BaseChatGPTClient
+from webaiprovider.base import _StreamEventTranslator
+from webaiprovider.providers.chatgpt.base import (
+    BaseChatGPTClient,
+    BaseChatGPTWebAIProvider,
+    _ChatGPTSSEProcessor,
+)
 from webaiprovider.providers.chatgpt.deep_research import (
     CALL_MCP_PATH,
     call_mcp_payload,
@@ -27,6 +35,7 @@ from webaiprovider.resources.message.protocol import (
     ProviderRequest,
     ResearchPlanReceived,
 )
+from webaiprovider.resources.response.operation import _StreamAccumulator
 from webaiprovider.resources.response.research import build_research_response
 from webaiprovider.resources.response.response import Response
 
@@ -218,6 +227,79 @@ class ChatGPTToolsTests(unittest.TestCase):
         self.assertEqual(resp.artifacts[0].mime_type, "text/markdown")
         self.assertIn("# Final Report", resp.artifacts[0].read_text())
         self.assertEqual(resp.sources[0].url, "https://openai.com/news")
+
+    def test_tool_sdk_and_generic_tool_messages_emit_tool_events_without_leaking_output(
+        self,
+    ) -> None:
+        parser = _ChatGPTSSEProcessor("conv_1", None)
+        events = [
+            {
+                "conversation_id": "conv_1",
+                "message": {
+                    "id": "call_1",
+                    "author": {"role": "assistant"},
+                    "recipient": "web",
+                    "content": {"content_type": "code", "parts": ['search("assistvoxflow")']},
+                },
+            },
+            {
+                "conversation_id": "conv_1",
+                "message": {
+                    "id": "sdk_1",
+                    "author": {"role": "tool", "name": "github"},
+                    "recipient": "all",
+                    "metadata": {"chatgpt_sdk": {"tool_name": "get_releases"}},
+                    "content": {
+                        "content_type": "text",
+                        "parts": ['Page: turn233 [L1] {"content": "release"}'],
+                    },
+                },
+            },
+            {
+                "conversation_id": "conv_1",
+                "message": {
+                    "id": "final_1",
+                    "author": {"role": "assistant"},
+                    "recipient": "all",
+                    "channel": "final",
+                    "content": {"content_type": "text", "parts": ["Clean final answer."]},
+                },
+            },
+        ]
+        relay_events = []
+        acc = _StreamAccumulator(started_at=0.0)
+        from types import SimpleNamespace
+
+        dummy_op = SimpleNamespace(
+            message=SimpleNamespace(id="", remote_id="", model="gpt-5"),
+            _assistant_message_id="",
+            _research=None,
+        )
+        relay = _StreamEventTranslator(None, dummy_op)
+        bound = None
+        import json
+
+        for ev in events:
+            _, raw_items = parser.feed_frame(json.dumps(ev), accepts_bound=False)
+            for raw in raw_items:
+                bound, proto = BaseChatGPTWebAIProvider._translate_raw_event(raw, bound)
+                if proto is not None:
+                    for out_ev in relay.feed(proto):
+                        relay_events.append(out_ev)
+                        acc.record(out_ev)
+        for out_ev in relay.finish():
+            relay_events.append(out_ev)
+            acc.record(out_ev)
+
+        tool_events = [e for e in relay_events if isinstance(e, ToolEvent)]
+        output_text = "".join(e.delta for e in relay_events if isinstance(e, OutputDelta))
+        self.assertEqual(output_text, "Clean final answer.")
+        self.assertEqual([t.tool for t in tool_events], ["web", "get_releases"])
+        self.assertIn("Page: turn233", tool_events[1].text)
+        built_parts = acc._build_parts()
+        tool_parts = [p for p in built_parts if isinstance(p, ToolPart)]
+        self.assertEqual(len(tool_parts), 2)
+        self.assertEqual(tool_parts[1].tool, "get_releases")
 
 
 if __name__ == "__main__":

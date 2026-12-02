@@ -23,7 +23,7 @@ from ...core.types import HookDispatchResult, OperationContext
 from ...errors import OperationCancelledError, WebAIProviderError
 from ..message.message import AsyncMessage, Message
 from .artifact import Artifact, ArtifactsCollection
-from .parts import ResponsePart, TextPart, ThinkingPart
+from .parts import ResponsePart, TextPart, ThinkingPart, ToolPart
 from .research import ResearchPlan, ResearchState, ResearchStatus
 from .response import Response, TimingMetrics
 from .source import Source, SourcesCollection
@@ -87,6 +87,7 @@ class OperationEvent(str, Enum):
     ARTIFACT_DISCOVERED = "artifact.discovered"
     RESEARCH_PLAN_READY = "research.plan.ready"
     RESEARCH_PROGRESS = "research.progress"
+    TOOL_EVENT = "tool.event"
     STATUS_TERMINAL = "status.terminal"
 
 
@@ -219,6 +220,19 @@ class ResearchProgressEvent(StreamEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolEvent(StreamEvent):
+    part_id: str | None = field(default=None, kw_only=True)
+    tool: str = ""
+    role: str = "tool"
+    text: str = ""
+    delta: str = ""
+    content_type: str | None = None
+    recipient: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    event: OperationEvent = field(init=False, default=OperationEvent.TOOL_EVENT)
+
+
+@dataclass(frozen=True, slots=True)
 class TerminalStatus(StreamEvent):
     status: str = "completed"
     error: Any = None
@@ -232,6 +246,7 @@ class _StreamAccumulator:
         self.started_at = started_at
         self.first_token_at: float | None = None
         self.parts: dict[tuple[bool, str | None], list[str]] = {}
+        self.tool_parts: dict[str, ToolPart] = {}
         self.resolved_parts: tuple[ResponsePart, ...] = ()
         self.sources: list[Source] = []
         self.artifacts: list[Artifact] = []
@@ -263,6 +278,17 @@ class _StreamAccumulator:
             self.research = event.state
         elif isinstance(event, ResearchProgressEvent) and event.state is not None:
             self.research = event.state
+        elif isinstance(event, ToolEvent):
+            pid = event.part_id or f"tool:{len(self.tool_parts) + 1}"
+            self.tool_parts[pid] = ToolPart(
+                id=pid,
+                tool=event.tool,
+                role=event.role,
+                text=event.text,
+                content_type=event.content_type,
+                recipient=event.recipient,
+                metadata=dict(event.metadata),
+            )
 
     def _build_timing(self) -> TimingMetrics:
         completed_at = time.perf_counter()
@@ -290,6 +316,11 @@ class _StreamAccumulator:
                     parts.append(part_type(part_id or f"local:{index}", text))
         else:
             parts.extend(self.resolved_parts)
+        if self.tool_parts:
+            existing_ids = {part.id for part in parts}
+            for pid, tpart in self.tool_parts.items():
+                if pid not in existing_ids:
+                    parts.append(tpart)
         return parts
 
     def build_response(self, operation: _BaseMessageOperation, session: Any) -> Response:

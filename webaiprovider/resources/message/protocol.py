@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .types import MessageAction
@@ -112,6 +112,18 @@ class ResearchProgress:
     state: ResearchState | None = None
 
 
+@dataclass(frozen=True)
+class ProviderToolEvent:
+    part_id: str | None = None
+    tool: str = ""
+    role: str = "tool"
+    text: str = ""
+    delta: str = ""
+    content_type: str | None = None
+    recipient: str | None = None
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
 ProviderStreamEvent = (
     TextDelta
     | ThoughtDelta
@@ -123,4 +135,5 @@ ProviderStreamEvent = (
     | MessageMetadata
     | ResearchPlanReceived
     | ResearchProgress
+    | ProviderToolEvent
 )

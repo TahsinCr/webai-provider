@@ -106,9 +106,10 @@ from .resources.response.operation import (
     ThinkingDelta,
     ThinkingEnd,
     ThinkingReplace,
+    ToolEvent,
     VerificationBegin,
 )
-from .resources.response.parts import ResponsePart, ResponseParts, TextPart, ThinkingPart
+from .resources.response.parts import ResponsePart, ResponseParts, TextPart, ThinkingPart, ToolPart
 from .resources.response.research import ResearchPlan, ResearchState, ResearchStatus
 from .resources.response.response import Response, TimingMetrics
 from .resources.response.source import Source, SourcesCollection
@@ -204,6 +205,8 @@ __all__ = [
     "ResponseParts",
     "TextPart",
     "ThinkingPart",
+    "ToolPart",
+    "ToolEvent",
     "VerificationBegin",
     "ResponsePartsResolved",
     "OutputBegin",

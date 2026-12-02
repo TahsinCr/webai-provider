@@ -287,6 +287,7 @@ class _StreamEventTranslator:
         from .resources.message.protocol import (
             MessageMetadata,
             PartClosed,
+            ProviderToolEvent,
             ResearchPlanReceived,
             ResearchProgress,
             ResponseComplete,
@@ -308,6 +309,7 @@ class _StreamEventTranslator:
             ThinkingBegin,
             ThinkingDelta,
             ThinkingReplace,
+            ToolEvent,
             VerificationBegin,
         )
 
@@ -331,6 +333,19 @@ class _StreamEventTranslator:
                     status=event.status,
                     message=event.message,
                     state=event.state,
+                )
+            ]
+        if isinstance(event, ProviderToolEvent):
+            return [
+                ToolEvent(
+                    part_id=event.part_id,
+                    tool=event.tool,
+                    role=event.role,
+                    text=event.text,
+                    delta=event.delta,
+                    content_type=event.content_type,
+                    recipient=event.recipient,
+                    metadata=dict(event.metadata),
                 )
             ]
 

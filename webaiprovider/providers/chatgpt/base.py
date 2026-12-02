@@ -30,6 +30,7 @@ from ...resources.message.protocol import (
     ConversationBound,
     ProviderRequest,
     ProviderStreamEvent,
+    ProviderToolEvent,
     ResponseComplete,
     ResponseVerifying,
     TextDelta,
@@ -138,22 +139,79 @@ class _ChatGPTSSEProcessor:
             return False, emitted
         author = message.get("author")
         role = author.get("role") if isinstance(author, dict) else None
+        author_name = author.get("name") if isinstance(author, dict) else None
         content = message.get("content") or {}
         meta = message.get("metadata") or {}
-        is_tool_media = role == "tool" and content.get("content_type") == "multimodal_text"
-        is_tool_sdk = role == "tool" and isinstance(meta.get("chatgpt_sdk"), dict)
-        if role != "assistant" and not is_tool_media and not is_tool_sdk:
+        recipient = message.get("recipient")
+        content_type = content.get("content_type") if isinstance(content, dict) else None
+        is_tool_media = role == "tool" and content_type == "multimodal_text"
+        is_tool_msg = (role == "tool" and not is_tool_media) or (
+            role == "assistant" and recipient not in (None, "all")
+        )
+        if role != "assistant" and not is_tool_media and not is_tool_msg:
             return False, emitted
         identity = str(message.get("id") or message.get("channel") or "assistant")
         self.streamed_messages[identity] = message
+        if is_tool_msg:
+            if meta.get("is_visually_hidden_from_conversation") and not isinstance(
+                meta.get("chatgpt_sdk"), dict
+            ):
+                return False, emitted
+            sdk = meta.get("chatgpt_sdk") if isinstance(meta.get("chatgpt_sdk"), dict) else {}
+            plugin = (
+                meta.get("invoked_plugin") if isinstance(meta.get("invoked_plugin"), dict) else {}
+            )
+            tool_name = str(
+                sdk.get("tool_name")
+                or sdk.get("app_name")
+                or sdk.get("server_name")
+                or plugin.get("namespace")
+                or author_name
+                or (recipient if recipient not in (None, "all") else "")
+                or content_type
+                or "tool"
+            )
+            text = text_from_parts(message_parts(content))
+            prev = self.rendered_by_channel.get(identity, "")
+            if text and text != prev:
+                delta = text[len(prev) :] if text.startswith(prev) else text
+                tool_meta: dict[str, Any] = {
+                    k: v
+                    for k, v in (
+                        ("tool", tool_name),
+                        ("role", role),
+                        ("recipient", recipient),
+                        ("content_type", content_type),
+                        ("status", message.get("status")),
+                        ("chatgpt_sdk", sdk or None),
+                        ("invoked_plugin", plugin or None),
+                        ("citations", meta.get("citations") or None),
+                    )
+                    if v is not None
+                }
+                emitted.append(
+                    {
+                        "type": "tool",
+                        "tool": tool_name,
+                        "role": role or "tool",
+                        "text": text,
+                        "delta": delta,
+                        "content_type": content_type,
+                        "recipient": recipient,
+                        "message_id": identity,
+                        "metadata": tool_meta,
+                    }
+                )
+                self.rendered_by_channel[identity] = text
+            return False, emitted
         channel = message.get("channel") or (
             "analysis"
-            if content.get("content_type") in ("thoughts", "reasoning_recap", "reasoning_summary")
+            if content_type in ("thoughts", "reasoning_recap", "reasoning_summary")
             else "final"
         )
-        if (message.get("metadata") or {}).get("is_visually_hidden_from_conversation"):
+        if meta.get("is_visually_hidden_from_conversation"):
             return False, emitted
-        if message.get("recipient") not in (None, "all"):
+        if recipient not in (None, "all"):
             return False, emitted
         if channel != "analysis":
             self.final_seen = True
@@ -1770,6 +1828,17 @@ class BaseChatGPTWebAIProvider(BaseWebAIProvider):
         if kind == "replace":
             return bound_emitted, TextReplacement(
                 value.get("text", ""), value.get("channel"), value.get("message_id")
+            )
+        if kind == "tool":
+            return bound_emitted, ProviderToolEvent(
+                part_id=value.get("message_id"),
+                tool=value.get("tool", ""),
+                role=value.get("role", "tool"),
+                text=value.get("text", ""),
+                delta=value.get("delta", ""),
+                content_type=value.get("content_type"),
+                recipient=value.get("recipient"),
+                metadata=dict(value.get("metadata") or {}),
             )
         if kind == "response_complete":
             return bound_emitted, ResponseComplete()
