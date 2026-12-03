@@ -17,7 +17,6 @@ from .base import (
     Capability,
     WebAIProviderType,
     _construct_provider,
-    _StreamEventTranslator,
 )
 from .collections import _async_publish_collection_change
 from .core.async_hooks import AsyncOperationHooks
@@ -42,7 +41,7 @@ from .resources.project.collections import AsyncProjectsCollection
 from .resources.project.project import AsyncProject
 from .resources.project.types import ProjectData, ProjectOptions
 from .resources.response.artifact import Artifact
-from .resources.response.operation import StreamEvent, _async_close_iterator
+from .resources.response.operation import StreamEvent, _async_close_iterator, _StreamEventTranslator
 from .resources.response.response import Response
 from .resources.response.source import Source
 from .transport import AsyncStreamResponse, AsyncTransport, TransportConfig, TransportResponse

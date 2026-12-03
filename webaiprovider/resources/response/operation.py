@@ -22,6 +22,18 @@ from ...core.timing import _STREAM_PAUSED, _stream_deadline, _StreamPause
 from ...core.types import HookDispatchResult, OperationContext
 from ...errors import OperationCancelledError, WebAIProviderError
 from ..message.message import AsyncMessage, Message
+from ..message.protocol import (
+    MessageMetadata,
+    PartClosed,
+    ProviderToolEvent,
+    ResearchPlanReceived,
+    ResearchProgress,
+    ResponseComplete,
+    ResponseVerifying,
+    TextDelta,
+    TextReplacement,
+    ThoughtDelta,
+)
 from .artifact import Artifact, ArtifactsCollection
 from .parts import ResponsePart, TextPart, ThinkingPart, ToolPart
 from .research import ResearchPlan, ResearchState, ResearchStatus
@@ -237,6 +249,149 @@ class TerminalStatus(StreamEvent):
     status: str = "completed"
     error: Any = None
     event: OperationEvent = field(init=False, default=OperationEvent.STATUS_TERMINAL)
+
+
+class _StreamEventTranslator:
+    """Normalize provider blocks and generation milestones for both execution modes."""
+
+    def __init__(self, provider: Any, operation: Any) -> None:
+        self._provider = provider
+        self._operation = operation
+        self._open: dict[str, tuple[bool, list[str]]] = {}
+        self._implicit: tuple[bool, str] | None = None
+        self._next_id = 0
+        self._generated = False
+        self._verifying = False
+
+    def _close(self, part_id: str) -> list[StreamEvent]:
+        block = self._open.pop(part_id, None)
+        if block is None:
+            return []
+        thinking, chunks = block
+        return [
+            ThinkingEnd("".join(chunks), part_id=part_id)
+            if thinking
+            else OutputEnd(part_id=part_id)
+        ]
+
+    def feed(self, event: Any) -> list[StreamEvent]:
+        if isinstance(event, ResponseComplete):
+            return self.finish()
+        if isinstance(event, ResponseVerifying):
+            if self._verifying:
+                return []
+            self._verifying = True
+            return [*self.finish(), VerificationBegin()]
+        if isinstance(event, PartClosed):
+            return self._close(self._native_id(event.part_id, event.channel == "analysis"))
+        if isinstance(event, ResearchPlanReceived):
+            self._operation._research = event.state
+            return [ResearchPlanReady(plan=event.plan, state=event.state)]
+        if isinstance(event, ResearchProgress):
+            if event.state is not None:
+                self._operation._research = event.state
+            return [
+                ResearchProgressEvent(
+                    status=event.status,
+                    message=event.message,
+                    state=event.state,
+                )
+            ]
+        if isinstance(event, ProviderToolEvent):
+            return [
+                ToolEvent(
+                    part_id=event.part_id,
+                    tool=event.tool,
+                    role=event.role,
+                    text=event.text,
+                    delta=event.delta,
+                    content_type=event.content_type,
+                    recipient=event.recipient,
+                    metadata=dict(event.metadata),
+                )
+            ]
+
+        emitted: list[StreamEvent] = []
+        if isinstance(event, (TextDelta, TextReplacement, ThoughtDelta)):
+            if self._generated:
+                raise WebAIProviderError("Provider sent content after generation ended")
+            thinking = isinstance(event, ThoughtDelta) or event.channel == "analysis"
+            replacement = isinstance(event, TextReplacement)
+            if (
+                not event.text
+                and event.part_id is None
+                and (self._implicit is None or self._implicit[0] != thinking)
+            ):
+                return emitted
+            if event.part_id is not None:
+                part_id = self._native_id(event.part_id, thinking)
+                if self._implicit is not None:
+                    emitted.extend(self._close(self._implicit[1]))
+                    self._implicit = None
+            else:
+                if self._implicit is None or self._implicit[0] != thinking:
+                    if self._implicit is not None:
+                        emitted.extend(self._close(self._implicit[1]))
+                    self._next_id += 1
+                    self._implicit = thinking, f"local:{self._next_id}"
+                part_id = self._implicit[1]
+            if part_id not in self._open:
+                if not event.text:
+                    return emitted
+                self._open[part_id] = thinking, []
+                begin = ThinkingBegin if thinking else OutputBegin
+                emitted.append(begin(part_id=part_id))
+            if thinking:
+                chunks = self._open[part_id][1]
+                if replacement:
+                    # Keep append-only snapshots as deltas for stream consumers.
+                    previous = "".join(chunks)
+                    if event.text.startswith(previous):
+                        delta = event.text[len(previous) :]
+                        if delta:
+                            chunks[:] = [event.text]
+                            emitted.append(ThinkingDelta(delta, part_id=part_id))
+                    else:
+                        chunks[:] = [event.text]
+                        emitted.append(ThinkingReplace(event.text, part_id=part_id))
+                elif event.text:
+                    chunks.append(event.text)
+                    emitted.append(ThinkingDelta(event.text, part_id=part_id))
+            elif replacement:
+                emitted.append(OutputReplace(event.text, part_id=part_id))
+            elif event.text:
+                emitted.append(OutputDelta(event.text, part_id=part_id))
+            return emitted
+
+        if isinstance(event, MessageMetadata):
+            from .collections import _build_artifacts, _build_sources
+
+            if event.user_message_id:
+                self._operation.message.id = event.user_message_id
+                self._operation.message.remote_id = event.user_message_id
+            if event.message_id:
+                self._operation._assistant_message_id = event.message_id
+            if event.research is not None:
+                self._operation._research = event.research
+            if event.parts:
+                emitted.append(ResponsePartsResolved(event.parts))
+            for source in _build_sources(event.sources, self._provider._source_type):
+                emitted.append(SourceDiscovered(source))
+            for artifact in _build_artifacts(None, event.files, self._provider._artifact_type):
+                emitted.append(ArtifactDiscovered(artifact))
+        return emitted
+
+    @staticmethod
+    def _native_id(part_id: str, thinking: bool) -> str:
+        return f"{'thinking' if thinking else 'text'}:{part_id}"
+
+    def finish(self) -> list[StreamEvent]:
+        if self._generated:
+            return []
+        self._generated = True
+        emitted = [event for part_id in tuple(self._open) for event in self._close(part_id)]
+        emitted.append(GenerationEnd())
+        return emitted
 
 
 class _StreamAccumulator:

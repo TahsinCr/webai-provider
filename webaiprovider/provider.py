@@ -18,7 +18,6 @@ from .base import (
     Capability,
     WebAIProviderType,
     _construct_provider,
-    _StreamEventTranslator,
 )
 from .collections import _publish_collection_change
 from .core.hooks import OperationHooks
@@ -44,7 +43,7 @@ from .resources.project.collections import ProjectsCollection
 from .resources.project.project import Project
 from .resources.project.types import ProjectData, ProjectOptions
 from .resources.response.artifact import Artifact
-from .resources.response.operation import StreamEvent, _close_iterator
+from .resources.response.operation import StreamEvent, _close_iterator, _StreamEventTranslator
 from .resources.response.response import Response
 from .resources.response.source import Source
 from .transport import StreamResponse, Transport, TransportConfig, TransportResponse

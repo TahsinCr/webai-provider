@@ -19,7 +19,6 @@ from webaiprovider import (
     WebAIAccount,
     WebSearchTool,
 )
-from webaiprovider.base import _StreamEventTranslator
 from webaiprovider.providers.chatgpt.base import (
     BaseChatGPTClient,
     BaseChatGPTWebAIProvider,
@@ -38,7 +37,7 @@ from webaiprovider.resources.message.protocol import (
     ProviderRequest,
     ResearchPlanReceived,
 )
-from webaiprovider.resources.response.operation import _StreamAccumulator
+from webaiprovider.resources.response.operation import _StreamAccumulator, _StreamEventTranslator
 from webaiprovider.resources.response.research import build_research_response
 from webaiprovider.resources.response.response import Response
 
