@@ -10,7 +10,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
-- Map ChatGPT history tool messages into `ToolPart` instead of `TextPart`, and exclude hidden internal messages from public text blocks.
+- Restore ChatGPT history tool messages as `ToolPart`, preserving their sources and artifacts, and exclude hidden internal messages from public text blocks.
 - Route text-bearing `multimodal_text` tool outputs into `ToolEvent` / `ToolPart` rather than `OutputDelta`, bound tool text previews to 512 characters, and emit a single compact tool summary per streamed message.
 
 ## [2.1.3] - 2026-12-03
@@ -33,6 +33,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Remove two unused helpers for filtering attachments and extracting Gemini images.
 - Remove support for shared live-test cleanup journals. Each provider uses its own journal, and an existing shared journal blocks live tests until it is recovered manually.
+- Exclude benchmarks and the standalone Sentinel C test from source distributions.
 
 ## [2.1.2] - 2026-11-29
 
