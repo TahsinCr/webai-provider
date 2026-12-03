@@ -15,22 +15,12 @@ from tests.provider_fakes import provider_account
 from webaiprovider.errors import AccountPaused, WebAIProviderError
 from webaiprovider.providers.gemini import AsyncGeminiWebAIProvider, GeminiWebAIProvider
 from webaiprovider.providers.gemini.async_client import (
-    AsyncGeminiClient as GeminiSession,
-)
-from webaiprovider.providers.gemini.async_client import (
-    AsyncGeminiNotebooks as Notebooks,
-)
-from webaiprovider.providers.gemini.async_client import (
-    AsyncGeminiProjectEditor as GeminiProjectEditor,
-)
-from webaiprovider.providers.gemini.async_client import (
-    AsyncGeminiRPC as GeminiRPC,
-)
-from webaiprovider.providers.gemini.async_client import (
-    async_generate as generate,
-)
-from webaiprovider.providers.gemini.async_client import (
-    async_upload_files as upload_files,
+    AsyncGeminiClient,
+    AsyncGeminiNotebooks,
+    AsyncGeminiProjectEditor,
+    AsyncGeminiRPC,
+    async_generate,
+    async_upload_files,
 )
 from webaiprovider.providers.gemini.catalogs import GeminiModels, parse_model_catalog
 from webaiprovider.providers.gemini.client import GeminiClient
@@ -121,7 +111,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         )
         _enable_streaming_requests(http)
         factory = Mock(return_value=http)
-        session = GeminiSession(Path("unused"), http_factory=factory)
+        session = AsyncGeminiClient(Path("unused"), http_factory=factory)
         with (
             patch(
                 "webaiprovider.providers.gemini.async_client.async_read_session", return_value=saved
@@ -201,7 +191,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         )
         provider._connect = AsyncMock(return_value=client)
 
-        async def generate(*_args, **_kwargs):
+        async def fake_generate(*_args, **_kwargs):
             events.append("generation")
             yield {
                 "cid": "remote",
@@ -214,7 +204,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             }
 
         request = ProviderRequest("question")
-        with patch("webaiprovider.providers.gemini.async_client.async_generate", generate):
+        with patch("webaiprovider.providers.gemini.async_client.async_generate", fake_generate):
             _ = [event async for event in provider._stream(request)]
 
         self.assertEqual(events, ["activity", "generation"])
@@ -243,7 +233,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             ]
 
     async def test_activity_sync_uses_the_web_preference_rpc(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.batch = AsyncMock()
 
         await session.sync_activity()
@@ -283,7 +273,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(provider._chat_metadata.get("conversation"))
 
     async def test_rotated_credentials_are_serialized_and_saved_on_close(self):
-        session = GeminiSession("unused")
+        session = AsyncGeminiClient("unused")
         current = {"__Secure-1PSID": "first"}
         session.verified = True
         session.http = SimpleNamespace(
@@ -377,7 +367,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             "bardModeConfigs": [{"id": "remote", "modeCategory": "FAST"}],
             "geminiModePolicy": {"configs": [policy]},
         }
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.rpc_path_prefix = "/_/BardChatUi/"
         mock_status_response = SimpleNamespace(
             status_code=200,
@@ -498,11 +488,11 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             with patch(
                 "pathlib.Path.read_bytes", side_effect=AssertionError("must stream from disk")
             ):
-                files = await upload_files(session, paths)
+                files = await async_upload_files(session, paths)
             self.assertEqual([item[1] for item in files], ["one.txt", "two.txt"])
             self.assertEqual(http.post.await_count, 2)
 
-            byte_files = await upload_files(
+            byte_files = await async_upload_files(
                 session,
                 [{"bytes": b"inline data", "name": "inline.txt", "mime_type": "text/plain"}],
             )
@@ -511,12 +501,12 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
 
             http.post.reset_mock()
             with self.assertRaisesRegex(ValueError, "empty or exceeds"):
-                await upload_files(
+                await async_upload_files(
                     session,
                     [{"bytes": b"", "name": "empty.txt", "mime_type": "text/plain"}],
                 )
             with self.assertRaisesRegex(ValueError, "Too many Gemini attachments"):
-                await upload_files(
+                await async_upload_files(
                     session,
                     [
                         {"bytes": b"x", "name": f"{i}.txt", "mime_type": "text/plain"}
@@ -526,7 +516,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             http.post.assert_not_awaited()
 
     async def test_upload_transport_owns_a_separate_cookie_free_client(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.http = SimpleNamespace(cookies={"OSID": "synthetic"}, close=AsyncMock())
         auth_client = session.http
         upload_client = SimpleNamespace(close=AsyncMock())
@@ -554,7 +544,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         client = SimpleNamespace(
             batch=AsyncMock(return_value=SimpleNamespace(text='[["wrb.fr","rpc","[]"]]\n'))
         )
-        rpc = GeminiRPC(AsyncMock(return_value=client))
+        rpc = AsyncGeminiRPC(AsyncMock(return_value=client))
         self.assertEqual(await rpc.call("rpc", ["test"]), [[]])
         client.batch.assert_awaited_once()
         client.batch.return_value.text = "invalid"
@@ -597,7 +587,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             text='[["wrb.fr","rpc","[]"]]\n',
         )
         client = SimpleNamespace(batch=AsyncMock(return_value=response))
-        rpc = GeminiRPC(AsyncMock(return_value=client))
+        rpc = AsyncGeminiRPC(AsyncMock(return_value=client))
         threads = []
 
         def decode(*args):
@@ -612,7 +602,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(threads[0], threading.get_ident())
 
     async def test_close_cancels_and_joins_refresh_then_closes_http(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.http = SimpleNamespace(close=AsyncMock())
         http = session.http
         task = session.refresh_task = asyncio.create_task(asyncio.sleep(3600))
@@ -622,7 +612,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         await session.close()
 
     async def test_cookie_refresh_retries_transient_network_error_with_backoff(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         response = SimpleNamespace(status_code=200, headers={}, content=b"")
         requests = 0
 
@@ -652,7 +642,7 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
         session.persist.assert_awaited_once_with()
 
     async def test_cookie_refresh_stops_on_expired_session(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.http = _enable_streaming_requests(
             SimpleNamespace(
                 post=AsyncMock(
@@ -737,7 +727,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         response = self.response([f")]}}'\n\n{size}\n{payload}".encode()])
         session = self.session(response)
         with self.assertRaises(GeminiGenerationRejected):
-            _ = [chunk async for chunk in generate(session, ProviderRequest("test"), [])]
+            _ = [chunk async for chunk in async_generate(session, ProviderRequest("test"), [])]
         session.http.request.assert_awaited_once()
 
     async def test_completed_stream_preserves_text_thoughts_and_cid(self):
@@ -767,7 +757,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         session = self.session(response)
         timing = SendTiming("gemini")
         with use_send_timing(timing):
-            result = [c async for c in generate(session, ProviderRequest("question"), [])]
+            result = [c async for c in async_generate(session, ProviderRequest("question"), [])]
         self.assertEqual(
             (result[1]["cid"], result[1]["text"], result[1]["thoughts"]),
             ("c_new", "answer", "thought\nSearching the web"),
@@ -831,7 +821,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             with patch(
                 "webaiprovider.providers.gemini.async_client.BASE", f"http://127.0.0.1:{port}/"
             ):
-                stream = generate(session, ProviderRequest("question"), [])
+                stream = async_generate(session, ProviderRequest("question"), [])
                 pending = asyncio.create_task(anext(stream))
                 await asyncio.wait_for(accepted.wait(), 2)
                 pending.cancel()
@@ -854,7 +844,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         response = self.response([b""])
         session = self.session(response)
         with self.assertRaises(WebAIProviderError):
-            _ = [c async for c in generate(session, ProviderRequest("question"), [])]
+            _ = [c async for c in async_generate(session, ProviderRequest("question"), [])]
         self.assertTrue(response.closed)
         session.persist.assert_not_awaited()
 
@@ -872,7 +862,10 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 
         async def consume():
             return [
-                c async for c in generate(self.session(response), ProviderRequest("question"), [])
+                c
+                async for c in async_generate(
+                    self.session(response), ProviderRequest("question"), []
+                )
             ]
 
         task = asyncio.create_task(consume())
@@ -1013,7 +1006,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selector[16], "session-1")
 
     async def test_sync_activity_is_throttled_unless_forced(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.batch = AsyncMock()
         with patch(
             "webaiprovider.providers.gemini.async_client.time.monotonic",
@@ -1116,7 +1109,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             ],
             "geminiModePolicy": {"configs": policies},
         }
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.rpc_path_prefix = "/_/BardChatUi/"
         mock_status_response = SimpleNamespace(
             status_code=200,
@@ -1210,7 +1203,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(files, [{"name": filename}])
 
     async def test_rename_conversation_uses_muazcd_batch_and_confirms_title(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.http = SimpleNamespace(cookies=SimpleNamespace(get_dict=dict))
         session.token = "tok-1"
         session.sid = "sid-1"
@@ -1252,7 +1245,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             await session.rename_conversation("conv_1", "Renamed")
 
     async def test_discover_models_refreshes_xsrf_token_on_400(self):
-        session = GeminiSession(Path("unused"))
+        session = AsyncGeminiClient(Path("unused"))
         session.http = object()
         session.rpc_path_prefix = "/_/BardChatUi/"
         session.token = "stale-token"
@@ -1325,7 +1318,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
                 close=AsyncMock(),
             )
         )
-        session = GeminiSession(Path("unused"), http_factory=lambda **_kwargs: http)
+        session = AsyncGeminiClient(Path("unused"), http_factory=lambda **_kwargs: http)
         with (
             patch(
                 "webaiprovider.providers.gemini.async_client.async_read_session",
@@ -1356,7 +1349,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
                 close=AsyncMock(),
             )
         )
-        session = GeminiSession(Path("unused"), http_factory=lambda **_kwargs: http)
+        session = AsyncGeminiClient(Path("unused"), http_factory=lambda **_kwargs: http)
         with (
             patch(
                 "webaiprovider.providers.gemini.async_client.async_read_session",
@@ -1402,7 +1395,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
                 save_calls.append(dict(record))
                 await original_save(target_path, record)
 
-            session = GeminiSession(path)
+            session = AsyncGeminiClient(path)
             session.http = http
             session.verified = True
             session.token = "tok-1"
@@ -1534,7 +1527,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
             {"bytes": b"data", "name": f"f{i}.txt", "mime_type": "text/plain"} for i in range(4)
         ]
         with patch("curl_cffi.CurlMime", FakeMime):
-            uploaded = await upload_files(session, items)
+            uploaded = await async_upload_files(session, items)
 
         self.assertEqual(max_active, 2)
         self.assertEqual(
@@ -1563,7 +1556,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
         session = object()
         rpc = SimpleNamespace(connect=AsyncMock(return_value=session), call=AsyncMock())
         rpc.call.return_value = [[[project_id, detail]]]
-        editor = GeminiProjectEditor(rpc, None)
+        editor = AsyncGeminiProjectEditor(rpc, None)
         self.assertIn(
             "file", {source["id"] for source in (await editor.options(project_id)).sources}
         )
@@ -1613,7 +1606,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
         )
         rpc = SimpleNamespace(call=AsyncMock(return_value=True))
         notebooks = SimpleNamespace(get=AsyncMock())
-        await GeminiProjectEditor(rpc, notebooks).update(
+        await AsyncGeminiProjectEditor(rpc, notebooks).update(
             "notebooks/abcdef", name="New Name", current=current
         )
         notebooks.get.assert_not_awaited()
@@ -1635,7 +1628,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
         )
         rpc = SimpleNamespace(call=AsyncMock(return_value=[]))
         notebooks = SimpleNamespace(get=AsyncMock())
-        editor = GeminiProjectEditor(rpc, notebooks)
+        editor = AsyncGeminiProjectEditor(rpc, notebooks)
 
         updated = await editor.update("notebooks/abcdef", name="New Name", current=current)
         self.assertIsInstance(updated, NativeProject)
@@ -1770,7 +1763,7 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
                 save_calls.append(dict(record))
                 await original_save(target_path, record)
 
-            session = GeminiSession(path)
+            session = AsyncGeminiClient(path)
             session.http = http
             session.verified = True
             session.token = "tok-1"
@@ -1867,8 +1860,8 @@ class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
         client = SimpleNamespace(
             batch=AsyncMock(return_value=SimpleNamespace(text='[["wrb.fr","HcT8bb",null]]'))
         )
-        rpc = GeminiRPC(AsyncMock(return_value=client))
-        notebooks = Notebooks("acc")
+        rpc = AsyncGeminiRPC(AsyncMock(return_value=client))
+        notebooks = AsyncGeminiNotebooks("acc")
         notebooks.reader = rpc.read
 
         with self.assertRaises(RemoteNotFound):
@@ -2060,7 +2053,7 @@ class NotebookDeleteVerificationTests(unittest.IsolatedAsyncioTestCase):
 # Notebook contracts
 class NotebookTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_notebook_details_and_resources_are_normalized(self):
-        service = Notebooks("account")
+        service = AsyncGeminiNotebooks("account")
         service.read = AsyncMock(return_value=[[None, None, [notebook()]]])
         page = await service.list()
         project = page.items[0]
@@ -2078,7 +2071,7 @@ class NotebookTests(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_native_contract_fails_without_inventing_data(self):
         with self.assertRaises(WebAIProviderError):
             project_from_native(["wrong-id", []], "account")
-        service = Notebooks("account")
+        service = AsyncGeminiNotebooks("account")
         service.read = AsyncMock(return_value=[[]])
         with self.assertRaises(WebAIProviderError):
             await service.get("notebooks/missing")

@@ -12,6 +12,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Route ChatGPT `role="tool"` (excluding multimodal image outputs) and non-public-recipient assistant tool calls into `ToolEvent` / `ToolPart` instead of leaking raw connector/tool JSON into `OutputDelta`.
 
+### Removed
+
+- Drop the unused attachment-filtering and Gemini image-extraction helpers. The public attachment policy and the active Gemini artifact parser remain available.
+
 ## [2.1.2] - 2026-11-29
 
 ### Fixed

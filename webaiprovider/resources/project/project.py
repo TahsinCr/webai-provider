@@ -18,14 +18,16 @@ def _is_project_attachment(resource: Attachment) -> bool:
 
 
 class _BaseProject:
-    id: str
-    title: str
-    provider: Any
-    remote_id: str | None
-    _provider_project: ProviderProject | None
     instruction: Any
     attachments: Any
     chats: Any
+
+    def __init__(self, id: str | None, title: str, provider: Any, remote_id: str | None) -> None:
+        self.id = id or str(uuid.uuid4())
+        self.title = title
+        self.provider = provider
+        self.remote_id = remote_id
+        self._provider_project: ProviderProject | None = None
 
     def _apply_provider_project(
         self,
@@ -86,11 +88,7 @@ class AsyncProject(_BaseProject):
         provider: AsyncWebAIProvider[Any, Any] | None = None,
         remote_id: str | None = None,
     ) -> None:
-        self.id = id or str(uuid.uuid4())
-        self.title = title
-        self.provider = provider
-        self.remote_id = remote_id
-        self._provider_project: ProviderProject | None = None
+        super().__init__(id, title, provider, remote_id)
         self.instruction = AsyncProjectInstruction(self)
         from .chats import AsyncProjectChatsCollection
         from .collections import AsyncProjectAttachments
@@ -149,11 +147,7 @@ class Project(_BaseProject):
         provider: WebAIProvider[Any, Any] | None = None,
         remote_id: str | None = None,
     ) -> None:
-        self.id = id or str(uuid.uuid4())
-        self.title = title
-        self.provider = provider
-        self.remote_id = remote_id
-        self._provider_project: ProviderProject | None = None
+        super().__init__(id, title, provider, remote_id)
         self.instruction = ProjectInstruction(self)
         from .chats import ProjectChatsCollection
         from .collections import ProjectAttachments

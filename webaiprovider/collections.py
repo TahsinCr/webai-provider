@@ -56,11 +56,19 @@ def validate_predicate(predicate: Any) -> None:
 class _QueryRules(Generic[T]):
     """Shared matching and extraction contract across local and remote collections."""
 
+    def _mark_remote_read(self, started_ns: int | None = None) -> None:
+        read = _active_read.get()
+        if read is not None and read.collection is self and read.started_ns is None:
+            read.started_ns = monotonic_ns() if started_ns is None else started_ns
+
     @staticmethod
     def _extract_id(item: Any) -> str:
         if isinstance(item, dict):
             return str(item.get("id") or "")
         return str(getattr(item, "id", None) or "")
+
+    def _item_key(self, item: object) -> str:
+        return getattr(item, "remote_id", None) or self._extract_id(item) or str(id(item))
 
     @staticmethod
     def _extract_name(item: Any) -> str:
@@ -425,11 +433,6 @@ class AsyncBaseCollection(_QueryRules[T], ABC):
     def _read_context(self) -> tuple[AsyncWebAIProvider[Any, Any] | None, str | None]:
         return None, None
 
-    def _mark_remote_read(self, started_ns: int | None = None) -> None:
-        read = _active_read.get()
-        if read is not None and read.collection is self and read.started_ns is None:
-            read.started_ns = monotonic_ns() if started_ns is None else started_ns
-
     @abstractmethod
     def _iter_batches(
         self, *, limit: int | None = None, **options: Any
@@ -739,9 +742,6 @@ class AsyncRemoteCollection(AsyncBaseCollection[T]):
     _default_page_size = 50
     _followup_page_size: int | None = None
 
-    def _item_key(self, item: object) -> str:
-        return getattr(item, "remote_id", None) or self._extract_id(item) or str(id(item))
-
     async def _fetch_page(
         self,
         cursor: str | None,
@@ -793,14 +793,6 @@ class RemoteCollection(BaseCollection[T]):
     @property
     def _scope_id(self) -> str | None:
         return None
-
-    def _mark_remote_read(self, started_ns: int | None = None) -> None:
-        read = _active_read.get()
-        if read is not None and read.collection is self and read.started_ns is None:
-            read.started_ns = monotonic_ns() if started_ns is None else started_ns
-
-    def _item_key(self, item: object) -> str:
-        return getattr(item, "remote_id", None) or self._extract_id(item) or str(id(item))
 
     def _fetch_page(
         self,

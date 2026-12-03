@@ -6,7 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from copy import copy
 from dataclasses import replace
 from pathlib import Path
@@ -61,7 +61,9 @@ def _account(name: str = "test") -> WebAIAccount:
     )
 
 
-class _ScriptedAsyncProvider(AsyncWebAIProvider):
+class _ScriptedFixture:
+    """In-memory provider behavior shared by the blocking and async contracts."""
+
     capabilities = frozenset(
         {
             Capability.CHAT,
@@ -97,18 +99,6 @@ class _ScriptedAsyncProvider(AsyncWebAIProvider):
         self.received_requests: list[ProviderRequest] = []
         self.stream_error: Exception | None = None
 
-    async def _prepare_session(self) -> None:
-        self.prepare_calls += 1
-        if self.fail_prepare is not None:
-            raise self.fail_prepare
-
-    async def _close_session(self) -> None:
-        self.close_calls += 1
-
-    async def _load_catalog(self, *, force: bool = False) -> ModelCatalog:
-        del force
-        return ModelCatalog(ModelCatalogState.AVAILABLE)
-
     def seed_paginated(self, count: int, *, page_size: int = 50, overlap: bool = False) -> None:
         items = [Conversation(id=f"c-{i}", title=f"Chat {i:03d}") for i in range(count)]
         for conv in items:
@@ -121,40 +111,6 @@ class _ScriptedAsyncProvider(AsyncWebAIProvider):
                 chunk.insert(0, items[start - 1])
             next_cursor = str(end) if end < count else None
             self.pages.append((chunk, next_cursor))
-
-    async def _list_chats_data(
-        self, *, cursor: str | None = None, limit: int = 50
-    ) -> Page[Conversation]:
-        self.loop_threads.add(threading.get_ident())
-        call_index = len(self.list_calls) + 1
-        self.list_calls.append((cursor, limit))
-        if self.page_error_at is not None and call_index == self.page_error_at:
-            raise WebAIProviderError(f"Simulated pagination failure on call {call_index}")
-        start = int(cursor) if cursor is not None else 0
-        if not self.pages:
-            return Page((), None)
-        for chunk, next_cursor in self.pages:
-            chunk_ids = [c.id for c in chunk]
-            target_id = f"c-{start}"
-            if target_id in chunk_ids or (cursor is None and chunk is self.pages[0][0]):
-                return Page(tuple(chunk[:limit]), next_cursor)
-        return Page((), None)
-
-    async def _get_chat_data(self, conversation_id: str) -> Conversation:
-        self.get_chat_calls.append(conversation_id)
-        if conversation_id not in self.conversations:
-            raise RemoteNotFound(f"Missing chat: {conversation_id}")
-        return self.conversations[conversation_id]
-
-    async def _rename_chat_data(self, conversation_id: str, title: str) -> None:
-        self.rename_calls.append((conversation_id, title))
-        conv = self.conversations.get(conversation_id)
-        if conv is not None:
-            self.conversations[conversation_id] = replace(conv, title=title)
-
-    async def _delete_chat_data(self, conversation_id: str) -> None:
-        self.delete_calls.append(conversation_id)
-        self.conversations.pop(conversation_id, None)
 
     def seed_project(
         self,
@@ -174,35 +130,147 @@ class _ScriptedAsyncProvider(AsyncWebAIProvider):
             self.project_chats[project_id] = list(chats)
         return data
 
-    async def _list_projects_data(
+    def _prepare_scripted_session(self) -> None:
+        self.prepare_calls += 1
+        if self.fail_prepare is not None:
+            raise self.fail_prepare
+
+    def _close_scripted_session(self) -> None:
+        self.close_calls += 1
+
+    def _load_scripted_catalog(self, *, force: bool = False) -> ModelCatalog:
+        del force
+        return ModelCatalog(ModelCatalogState.AVAILABLE)
+
+    def _page_scripted_chats(
+        self, *, cursor: str | None = None, limit: int = 50
+    ) -> Page[Conversation]:
+        self.loop_threads.add(threading.get_ident())
+        call_index = len(self.list_calls) + 1
+        self.list_calls.append((cursor, limit))
+        if self.page_error_at is not None and call_index == self.page_error_at:
+            raise WebAIProviderError(f"Simulated pagination failure on call {call_index}")
+        start = int(cursor) if cursor is not None else 0
+        if not self.pages:
+            return Page((), None)
+        for chunk, next_cursor in self.pages:
+            chunk_ids = [c.id for c in chunk]
+            target_id = f"c-{start}"
+            if target_id in chunk_ids or (cursor is None and chunk is self.pages[0][0]):
+                return Page(tuple(chunk[:limit]), next_cursor)
+        return Page((), None)
+
+    def _get_scripted_chat(self, conversation_id: str) -> Conversation:
+        self.get_chat_calls.append(conversation_id)
+        if conversation_id not in self.conversations:
+            raise RemoteNotFound(f"Missing chat: {conversation_id}")
+        return self.conversations[conversation_id]
+
+    def _rename_scripted_chat(self, conversation_id: str, title: str) -> None:
+        self.rename_calls.append((conversation_id, title))
+        conv = self.conversations.get(conversation_id)
+        if conv is not None:
+            self.conversations[conversation_id] = replace(conv, title=title)
+
+    def _delete_scripted_chat(self, conversation_id: str) -> None:
+        self.delete_calls.append(conversation_id)
+        self.conversations.pop(conversation_id, None)
+
+    def _page_scripted_projects(
         self, *, cursor: str | None = None, limit: int = 50
     ) -> Page[ProjectData]:
         del cursor, limit
         return Page(tuple(self.projects_data.values()), None)
 
-    async def _get_project_data(self, project_id: str) -> ProjectData:
+    def _get_scripted_project(self, project_id: str) -> ProjectData:
         if project_id not in self.projects_data:
             raise RemoteNotFound(f"Missing project: {project_id}")
         return self.projects_data[project_id]
 
-    async def _list_project_chats_data(
+    def _page_scripted_project_chats(
         self, project_id: str, *, cursor: str | None = None, limit: int | None = None
     ) -> Page[Conversation]:
         del cursor, limit
         return Page(tuple(self.project_chats.get(project_id, ())), None)
 
-    async def _create_project_data(
+    def _create_scripted_project(
         self, name: str, instructions: str = "", **options: object
     ) -> ProjectData:
         del options
         pid = f"p-{len(self.projects_data) + 1}"
-        data = ProjectData(
-            id=pid,
-            name=name,
-            instructions=instructions or None,
-        )
+        data = ProjectData(id=pid, name=name, instructions=instructions or None)
         self.projects_data[pid] = data
         return data
+
+    def _scripted_events(self, request: ProviderRequest) -> Iterator[ProviderStreamEvent]:
+        self.received_requests.append(request)
+        if self.stream_error is not None:
+            raise self.stream_error
+        cid = request.conversation_id or f"c-live-{len(self.received_requests)}"
+        if cid not in self.conversations:
+            self.conversations[cid] = Conversation(id=cid, title="Live Chat")
+            yield ConversationBound(cid)
+        yield MessageMetadata(
+            message_id="m-live-1",
+            user_message_id="u-live-1",
+            model="gpt-5",
+            sources=(
+                {"id": "src-live", "url": "https://example.com/live", "title": "Live Source"},
+            ),
+            files=(
+                {
+                    "id": "art-live",
+                    "name": "output.txt",
+                    "media_type": "text/plain",
+                    "url": "https://example.com/output.txt",
+                },
+            ),
+        )
+        yield TextDelta(f"Echo: {request.prompt}")
+        yield ResponseComplete()
+
+
+class _ScriptedAsyncProvider(_ScriptedFixture, AsyncWebAIProvider):
+    async def _prepare_session(self) -> None:
+        self._prepare_scripted_session()
+
+    async def _close_session(self) -> None:
+        self._close_scripted_session()
+
+    async def _load_catalog(self, *, force: bool = False) -> ModelCatalog:
+        return self._load_scripted_catalog(force=force)
+
+    async def _list_chats_data(
+        self, *, cursor: str | None = None, limit: int = 50
+    ) -> Page[Conversation]:
+        return self._page_scripted_chats(cursor=cursor, limit=limit)
+
+    async def _get_chat_data(self, conversation_id: str) -> Conversation:
+        return self._get_scripted_chat(conversation_id)
+
+    async def _rename_chat_data(self, conversation_id: str, title: str) -> None:
+        self._rename_scripted_chat(conversation_id, title)
+
+    async def _delete_chat_data(self, conversation_id: str) -> None:
+        self._delete_scripted_chat(conversation_id)
+
+    async def _list_projects_data(
+        self, *, cursor: str | None = None, limit: int = 50
+    ) -> Page[ProjectData]:
+        return self._page_scripted_projects(cursor=cursor, limit=limit)
+
+    async def _get_project_data(self, project_id: str) -> ProjectData:
+        return self._get_scripted_project(project_id)
+
+    async def _list_project_chats_data(
+        self, project_id: str, *, cursor: str | None = None, limit: int | None = None
+    ) -> Page[Conversation]:
+        return self._page_scripted_project_chats(project_id, cursor=cursor, limit=limit)
+
+    async def _create_project_data(
+        self, name: str, instructions: str = "", **options: object
+    ) -> ProjectData:
+        return self._create_scripted_project(name, instructions, **options)
 
     async def _add_project_resource(
         self, project_id: str, kind: str, **values: object
@@ -235,34 +303,8 @@ class _ScriptedAsyncProvider(AsyncWebAIProvider):
     async def _stream_provider_events(
         self, request: ProviderRequest
     ) -> AsyncIterator[ProviderStreamEvent]:
-        self.received_requests.append(request)
-        if self.stream_error is not None:
-            raise self.stream_error
-        cid = request.conversation_id or f"c-live-{len(self.received_requests)}"
-        if cid not in self.conversations:
-            self.conversations[cid] = Conversation(
-                id=cid,
-                title="Live Chat",
-            )
-            yield ConversationBound(cid)
-        yield MessageMetadata(
-            message_id="m-live-1",
-            user_message_id="u-live-1",
-            model="gpt-5",
-            sources=(
-                {"id": "src-live", "url": "https://example.com/live", "title": "Live Source"},
-            ),
-            files=(
-                {
-                    "id": "art-live",
-                    "name": "output.txt",
-                    "media_type": "text/plain",
-                    "url": "https://example.com/output.txt",
-                },
-            ),
-        )
-        yield TextDelta(f"Echo: {request.prompt}")
-        yield ResponseComplete()
+        for event in self._scripted_events(request):
+            yield event
 
 
 class _PagedRecordsAsyncProvider(_ScriptedAsyncProvider):
@@ -287,138 +329,48 @@ class _PagedRecordsAsyncProvider(_ScriptedAsyncProvider):
         return Page(tuple(items), next_cursor)
 
 
-class _ScriptedSyncProvider(WebAIProvider):
-    capabilities = _ScriptedAsyncProvider.capabilities
-
-    def __init__(self, account: WebAIAccount, **options: object) -> None:
-        super().__init__(account, **options)  # type: ignore[arg-type]
-        self.prepare_calls = 0
-        self.close_calls = 0
-        self.fail_prepare: Exception | None = None
-        self.pages: list[tuple[list[Conversation], str | None]] = []
-        self.conversations: dict[str, Conversation] = {}
-        self.list_calls: list[tuple[str | None, int | None]] = []
-        self.get_chat_calls: list[str] = []
-        self.rename_calls: list[tuple[str, str]] = []
-        self.delete_calls: list[str] = []
-        self.loop_threads: set[int] = set()
-        self.page_error_at: int | None = None
-        self.projects_data: dict[str, ProjectData] = {}
-        self.project_chats: dict[str, list[Conversation]] = {}
-        self.upload_calls: list[tuple[str, Path]] = []
-        self.remove_calls: list[tuple[str, str]] = []
-        self.received_requests: list[ProviderRequest] = []
-        self.stream_error: Exception | None = None
-
+class _ScriptedSyncProvider(_ScriptedFixture, WebAIProvider):
     def _prepare_session(self) -> None:
-        self.prepare_calls += 1
-        if self.fail_prepare is not None:
-            raise self.fail_prepare
+        self._prepare_scripted_session()
 
     def _close_session(self) -> None:
-        self.close_calls += 1
+        self._close_scripted_session()
 
     def _load_catalog(self, *, force: bool = False) -> ModelCatalog:
-        del force
-        return ModelCatalog(ModelCatalogState.AVAILABLE)
-
-    def seed_paginated(self, count: int, *, page_size: int = 50, overlap: bool = False) -> None:
-        items = [Conversation(id=f"c-{i}", title=f"Chat {i:03d}") for i in range(count)]
-        for conv in items:
-            self.conversations[conv.id] = conv
-        self.pages.clear()
-        for start in range(0, count, page_size):
-            end = min(start + page_size, count)
-            chunk = list(items[start:end])
-            if overlap and start > 0:
-                chunk.insert(0, items[start - 1])
-            next_cursor = str(end) if end < count else None
-            self.pages.append((chunk, next_cursor))
+        return self._load_scripted_catalog(force=force)
 
     def _list_chats_data(self, *, cursor: str | None = None, limit: int = 50) -> Page[Conversation]:
-        self.loop_threads.add(threading.get_ident())
-        call_index = len(self.list_calls) + 1
-        self.list_calls.append((cursor, limit))
-        if self.page_error_at is not None and call_index == self.page_error_at:
-            raise WebAIProviderError(f"Simulated pagination failure on call {call_index}")
-        start = int(cursor) if cursor is not None else 0
-        if not self.pages:
-            return Page((), None)
-        for chunk, next_cursor in self.pages:
-            chunk_ids = [c.id for c in chunk]
-            target_id = f"c-{start}"
-            if target_id in chunk_ids or (cursor is None and chunk is self.pages[0][0]):
-                return Page(tuple(chunk[:limit]), next_cursor)
-        return Page((), None)
+        return self._page_scripted_chats(cursor=cursor, limit=limit)
 
     def _get_chat_data(self, conversation_id: str) -> Conversation:
-        self.get_chat_calls.append(conversation_id)
-        if conversation_id not in self.conversations:
-            raise RemoteNotFound(f"Missing chat: {conversation_id}")
-        return self.conversations[conversation_id]
+        return self._get_scripted_chat(conversation_id)
 
     def _rename_chat_data(self, conversation_id: str, title: str) -> None:
-        self.rename_calls.append((conversation_id, title))
-        conv = self.conversations.get(conversation_id)
-        if conv is not None:
-            self.conversations[conversation_id] = replace(conv, title=title)
+        self._rename_scripted_chat(conversation_id, title)
 
     def _delete_chat_data(self, conversation_id: str) -> None:
-        self.delete_calls.append(conversation_id)
-        self.conversations.pop(conversation_id, None)
+        self._delete_scripted_chat(conversation_id)
 
     def _list_projects_data(
         self, *, cursor: str | None = None, limit: int = 50
     ) -> Page[ProjectData]:
-        del cursor, limit
-        return Page(tuple(self.projects_data.values()), None)
+        return self._page_scripted_projects(cursor=cursor, limit=limit)
 
     def _get_project_data(self, project_id: str) -> ProjectData:
-        if project_id not in self.projects_data:
-            raise RemoteNotFound(f"Missing project: {project_id}")
-        return self.projects_data[project_id]
+        return self._get_scripted_project(project_id)
 
     def _list_project_chats_data(
         self, project_id: str, *, cursor: str | None = None, limit: int | None = None
     ) -> Page[Conversation]:
-        del cursor, limit
-        return Page(tuple(self.project_chats.get(project_id, ())), None)
+        return self._page_scripted_project_chats(project_id, cursor=cursor, limit=limit)
 
     def _create_project_data(
         self, name: str, instructions: str = "", **options: object
     ) -> ProjectData:
-        del options
-        pid = f"p-{len(self.projects_data) + 1}"
-        data = ProjectData(id=pid, name=name, instructions=instructions or None)
-        self.projects_data[pid] = data
-        return data
+        return self._create_scripted_project(name, instructions, **options)
 
-    def _stream_provider_events(self, request: ProviderRequest):
-        self.received_requests.append(request)
-        if self.stream_error is not None:
-            raise self.stream_error
-        cid = request.conversation_id or f"c-live-{len(self.received_requests)}"
-        if cid not in self.conversations:
-            self.conversations[cid] = Conversation(id=cid, title="Live Chat")
-            yield ConversationBound(cid)
-        yield MessageMetadata(
-            message_id="m-live-1",
-            user_message_id="u-live-1",
-            model="gpt-5",
-            sources=(
-                {"id": "src-live", "url": "https://example.com/live", "title": "Live Source"},
-            ),
-            files=(
-                {
-                    "id": "art-live",
-                    "name": "output.txt",
-                    "media_type": "text/plain",
-                    "url": "https://example.com/output.txt",
-                },
-            ),
-        )
-        yield TextDelta(f"Echo: {request.prompt}")
-        yield ResponseComplete()
+    def _stream_provider_events(self, request: ProviderRequest) -> Iterator[ProviderStreamEvent]:
+        yield from self._scripted_events(request)
 
 
 class _PagedSyncProvider(_ScriptedSyncProvider):
