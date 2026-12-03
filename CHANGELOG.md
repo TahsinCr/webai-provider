@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.1.4] - 2026-12-03
+
 ### Changed
 
 - Reduce stream event translation overhead and reuse the latest cumulative thinking snapshot.
