@@ -202,15 +202,17 @@ edited = msg.edit("List schema errors only.").wait()
 
 Models may emit both reasoning (thinking) blocks and user-visible output blocks in sequence:
 
-- **`response.text` (`str`):** Joins user-visible `TextPart` blocks with `\n` in provider order (never includes `ThinkingPart` text).
-- **`response.parts` (`ResponseParts`):** Order-preserving read-only collection containing `ThinkingPart(id, text)` and `TextPart(id, text)`.
+- **`response.text` (`str`):** Joins user-visible `TextPart` blocks with `\n` in provider order (never includes `ThinkingPart` or `ToolPart` text).
+- **`response.parts` (`ResponseParts`):** Order-preserving read-only collection containing `ThinkingPart(id, text)`, `ToolPart(id, tool, role, text, content_type, recipient, metadata)`, and `TextPart(id, text)`.
 
 ```python
-from webaiprovider import TextPart, ThinkingPart
+from webaiprovider import TextPart, ThinkingPart, ToolPart
 
 for part in response.parts:
     if isinstance(part, ThinkingPart):
         print(f"[Thinking {part.id}] {part.text[:80]}...")
+    elif isinstance(part, ToolPart):
+        print(f"[Tool {part.tool}] {part.text[:80]}...")
     elif isinstance(part, TextPart):
         print(part.text)
 
@@ -265,6 +267,7 @@ Every item yielded from `stream()` is a `StreamEvent` subclass whose `.event` ma
 | `OUTPUT_DELTA` | `OutputDelta` | `part_id`, `delta` | Incremental output text arrived. |
 | `OUTPUT_REPLACE` | `OutputReplace` | `part_id`, `text` | Full text of the output block changed. |
 | `OUTPUT_END` | `OutputEnd` | `part_id`, `text` | Visible output block finished. |
+| `TOOL_EVENT` | `ToolEvent` | `part_id`, `tool`, `role`, `text`, `delta`, `content_type`, `recipient`, `metadata` | Tool, connector, or `chatgpt_sdk` call/output arrived. |
 | `GENERATION_END` | `GenerationEnd` | — | Model finished generating content. |
 | `VERIFICATION_BEGIN` | `VerificationBegin` | — | Post-generation server reconciliation began. |
 | `RESPONSE_PARTS_RESOLVED` | `ResponsePartsResolved` | `parts` | Final verified part sequence resolved. |

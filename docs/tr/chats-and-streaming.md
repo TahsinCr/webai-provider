@@ -204,15 +204,17 @@ edited = msg.edit("Sadece şema hatalarını listele.").wait()
 
 Modeller tek bir yanıtta hem akıl yürütme (düşünme) hem de görünür metin bloklarını art arda üretebilir.
 
-- **`response.text` (`str`):** Yalnızca kullanıcıya görünür `TextPart` bloklarını sağlayıcının ürettiği sırada `\n` ile birleştirir (`ThinkingPart` metinlerini içermez).
-- **`response.parts` (`ResponseParts`):** Sağlayıcı sırasını koruyan, salt okunur yerel koleksiyondur. İçinde `ThinkingPart(id, text)` ve `TextPart(id, text)` öğeleri yer alır.
+- **`response.text` (`str`):** Yalnızca kullanıcıya görünür `TextPart` bloklarını sağlayıcının ürettiği sırada `\n` ile birleştirir (`ThinkingPart` veya `ToolPart` metinlerini içermez).
+- **`response.parts` (`ResponseParts`):** Sağlayıcı sırasını koruyan, salt okunur yerel koleksiyondur. İçinde `ThinkingPart(id, text)`, `ToolPart(id, tool, role, text, content_type, recipient, metadata)` ve `TextPart(id, text)` öğeleri yer alır.
 
 ```python
-from webaiprovider import TextPart, ThinkingPart
+from webaiprovider import TextPart, ThinkingPart, ToolPart
 
 for part in response.parts:
     if isinstance(part, ThinkingPart):
         print(f"[Düşünme {part.id}] {part.text[:80]}...")
+    elif isinstance(part, ToolPart):
+        print(f"[Araç {part.tool}] {part.text[:80]}...")
     elif isinstance(part, TextPart):
         print(part.text)
 
@@ -267,6 +269,7 @@ Akıştan dönen her nesne `StreamEvent` alt sınıfıdır ve `.event` alanında
 | `OUTPUT_DELTA` | `OutputDelta` | `part_id`, `delta` | Görünür yanıta yeni parça eklendi. |
 | `OUTPUT_REPLACE` | `OutputReplace` | `part_id`, `text` | Görünür yanıt bloğu tam metinle değişti. |
 | `OUTPUT_END` | `OutputEnd` | `part_id`, `text` | Görünür yanıt bloğu kapandı. |
+| `TOOL_EVENT` | `ToolEvent` | `part_id`, `tool`, `role`, `text`, `delta`, `content_type`, `recipient`, `metadata` | Araç, bağlayıcı veya `chatgpt_sdk` çağrısı/çıktısı geldi. |
 | `GENERATION_END` | `GenerationEnd` | — | Model üretimi bitti. |
 | `VERIFICATION_BEGIN` | `VerificationBegin` | — | Sunucu tarafı doğrulama okuması başladı. |
 | `RESPONSE_PARTS_RESOLVED` | `ResponsePartsResolved` | `parts` | Doğrulanmış nihai bloklar geldi. |

@@ -109,7 +109,7 @@ Remote collections fetch records from the provider. A response's `parts`, `sourc
 - **`AttachmentPolicy`** (`webaiprovider.resources.message.attachment`): Describes upload constraints. The public `provider.attachment_policy()` method returns a dictionary or `None`.
 - **`Attachments`:** `create(item, *, name=None, mime_type=None)`, `update(target, *, name=None, mime_type=None)`, `delete(target) -> bool`, `total_size -> int`
 - **`Message` / `AsyncMessage`:** `(content="", *, role="user", id=None, remote_id=None, attachments=None, model=None, metadata=None, chat=None, response=None)` · `text`, `response`, `sources`, `artifacts`, `edit(new_content, *, model=None)`
-- **`Response`:** `id`, `remote_id`, `text`, `parts -> ResponseParts` (`ThinkingPart`, `TextPart`), `message`, `model`, `sources`, `artifacts`, `research -> ResearchState | None`, `timing`, `metadata`, `chat`, `retry(*, model=None, **options)`, `branch(*, title=None)`, `start_research(*, timeout=None)`, `pause_research()`, `cancel_research()`, `wait_research(*, timeout=None)`
+- **`Response`:** `id`, `remote_id`, `text`, `parts -> ResponseParts` (`ThinkingPart`, `ToolPart`, `TextPart`), `message`, `model`, `sources`, `artifacts`, `research -> ResearchState | None`, `timing`, `metadata`, `chat`, `retry(*, model=None, **options)`, `branch(*, title=None)`, `start_research(*, timeout=None)`, `pause_research()`, `cancel_research()`, `wait_research(*, timeout=None)`
 - **`Source`:** `(id, url, title="", snippet="", kind="web", cited=None, metadata={})`
 - **`Artifact`:** `(id, kind, name, mime_type="application/octet-stream", size=None, download_url=None, content=None, metadata={})`, `read_bytes() -> bytes`, `read_text(encoding="utf-8") -> str`, `save(path) -> Path`, `files_from`
 - **`TimingMetrics`:** `(started_at=0.0, first_token_at=None, completed_at=None, first_token_ms=None, duration_ms=0.0, metrics={})`
@@ -144,6 +144,7 @@ See [07 · Tools and Deep Research](tools-and-deep-research.md) for capability m
   - `OUTPUT_DELTA` → `OutputDelta(delta="", part_id=None)`
   - `OUTPUT_REPLACE` → `OutputReplace(text="", part_id=None)`
   - `OUTPUT_END` → `OutputEnd(text="", part_id=None)`
+  - `TOOL_EVENT` → `ToolEvent(part_id=None, tool="", role="tool", text="", delta="", content_type=None, recipient=None, metadata={})`
   - `GENERATION_END` → `GenerationEnd()`
   - `VERIFICATION_BEGIN` → `VerificationBegin()`
   - `RESPONSE_PARTS_RESOLVED` → `ResponsePartsResolved(parts=())`

@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Add `ToolPart` (`ResponsePart` subclass) and `ToolEvent` (`OperationEvent.TOOL_EVENT`) across the streaming relay, accumulator, and ChatGPT SSE/post-send pipelines to expose tool, connector, and `chatgpt_sdk` invocations/outputs with `tool`, `role`, `text`, `delta`, `content_type`, `recipient`, and `metadata`.
+
+### Fixed
+
+- Route ChatGPT `role="tool"` (excluding multimodal image outputs) and non-public-recipient assistant tool calls into `ToolEvent` / `ToolPart` instead of leaking raw connector/tool JSON into `OutputDelta`.
+
 ## [2.1.2] - 2026-11-29
 
 ### Fixed

@@ -92,6 +92,71 @@ def text_from_parts(parts: Iterable[Any]) -> str:
     return "\n".join(rendered)
 
 
+def extract_chatgpt_tool_info(message: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract normalized tool metadata and text from a ChatGPT tool/connector message."""
+    if not isinstance(message, dict):
+        return None
+    author = message.get("author")
+    role = author.get("role") if isinstance(author, dict) else None
+    author_name = author.get("name") if isinstance(author, dict) else None
+    content = message.get("content") or {}
+    meta = message.get("metadata") or {}
+    recipient = message.get("recipient")
+    content_type = content.get("content_type") if isinstance(content, dict) else None
+    is_tool_media = role == "tool" and content_type == "multimodal_text"
+    is_tool_msg = (role == "tool" and not is_tool_media) or (
+        role == "assistant" and recipient not in (None, "all")
+    )
+    if not is_tool_msg:
+        return None
+    sdk = meta.get("chatgpt_sdk") if isinstance(meta.get("chatgpt_sdk"), dict) else {}
+    plugin = meta.get("invoked_plugin") if isinstance(meta.get("invoked_plugin"), dict) else {}
+    if meta.get("is_visually_hidden_from_conversation") and not sdk:
+        return None
+
+    text = text_from_parts(message_parts(content))
+    if not text and isinstance(content, dict):
+        for key in ("text", "result", "content"):
+            raw_val = content.get(key)
+            if isinstance(raw_val, str) and raw_val:
+                text = raw_val
+                break
+
+    tool_name = str(
+        sdk.get("tool_name")
+        or sdk.get("app_name")
+        or sdk.get("server_name")
+        or sdk.get("connector_id")
+        or plugin.get("namespace")
+        or author_name
+        or (recipient if recipient not in (None, "all") else "")
+        or content_type
+        or "tool"
+    )
+    tool_meta: dict[str, Any] = {
+        k: v
+        for k, v in (
+            ("tool", tool_name),
+            ("role", role or "tool"),
+            ("recipient", recipient),
+            ("content_type", content_type),
+            ("status", message.get("status")),
+            ("chatgpt_sdk", sdk or None),
+            ("invoked_plugin", plugin or None),
+            ("citations", meta.get("citations") or None),
+        )
+        if v is not None
+    }
+    return {
+        "tool": tool_name,
+        "role": role or "tool",
+        "text": text,
+        "content_type": content_type,
+        "recipient": recipient,
+        "metadata": tool_meta,
+    }
+
+
 def emit_post_send_events(
     remote_id: str,
     completed: dict[str, Any],
