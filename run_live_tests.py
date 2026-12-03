@@ -58,10 +58,9 @@ class _PhaseOutcome:
 
 def _provider_cleanup_pending(provider: str) -> bool:
     try:
-        state, _ = read_cleanup_journal(provider)
+        return read_cleanup_journal(provider) is not None
     except SafetyError:
         return True
-    return state is not None
 
 
 def _selected_apis() -> tuple[str, ...] | None:

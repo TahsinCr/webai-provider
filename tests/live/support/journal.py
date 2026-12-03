@@ -18,19 +18,19 @@ _REQUIRED_RESOURCE_KEYS = {"kind", "markers", "remote_id", "attempted"}
 _OPTIONAL_RESOURCE_KEYS = {"exclude_ids"}
 
 
-def _provider(provider: str | None) -> str:
-    selected = (provider or os.environ.get("WEBAI_LIVE_PROVIDER", "")).casefold()
-    return selected if selected in PROVIDERS else ""
+def _provider(provider: str) -> str:
+    selected = provider.casefold()
+    if selected not in PROVIDERS:
+        raise SafetyError("Cleanup requires a valid provider")
+    return selected
 
 
-def cleanup_file(provider: str | None = None) -> Path:
-    selected = _provider(provider)
-    return CONFIG_DIR / (f"live-cleanup-{selected}.json" if selected else "live-cleanup.json")
+def cleanup_file(provider: str) -> Path:
+    return CONFIG_DIR / f"live-cleanup-{_provider(provider)}.json"
 
 
-def lock_file(provider: str | None = None) -> Path:
-    selected = _provider(provider)
-    return CONFIG_DIR / (f"live-run-{selected}.lock" if selected else "live-run.lock")
+def lock_file(provider: str) -> Path:
+    return CONFIG_DIR / f"live-run-{_provider(provider)}.lock"
 
 
 def _contains_credentials(value: Any) -> bool:
@@ -66,12 +66,9 @@ def write_private_json(path: Path, data: dict[str, Any]) -> None:
             temporary.unlink()
 
 
-def write_cleanup_state(
-    state: dict[str, Any], *, provider: str | None = None, path: Path | None = None
-) -> None:
+def write_cleanup_state(state: dict[str, Any], *, path: Path) -> None:
     _validate_cleanup_state(state)
-    target = path or cleanup_file(provider or state.get("provider"))
-    write_private_json(target, state)
+    write_private_json(path, state)
 
 
 def _validate_cleanup_state(data: Any) -> dict[str, Any]:
@@ -126,33 +123,25 @@ def _validate_cleanup_state(data: Any) -> dict[str, Any]:
     return data
 
 
-def _read_journal_file(path: Path) -> dict[str, Any] | None:
+def read_cleanup_journal(provider: str) -> dict[str, Any] | None:
+    selected = _provider(provider)
+    shared_path = CONFIG_DIR / "live-cleanup.json"
+    with suppress(FileNotFoundError):
+        shared_path.lstat()
+        raise SafetyError(f"Pending shared cleanup journal requires manual recovery: {shared_path}")
+    path = cleanup_file(selected)
     try:
         path.lstat()
     except FileNotFoundError:
         return None
-    return _validate_cleanup_state(read_private_json(path, require_ignored=True))
-
-
-def read_cleanup_journal(provider: str | None = None) -> tuple[dict[str, Any] | None, Path | None]:
-    selected = _provider(provider)
-    path = cleanup_file(provider)
-    data = _read_journal_file(path)
-    if data is not None:
-        if selected and data["provider"] != selected:
-            raise SafetyError("Cleanup journal provider does not match the selected provider")
-        return data, path
-
-    if selected:
-        shared_path = CONFIG_DIR / "live-cleanup.json"
-        data = _read_journal_file(shared_path)
-        if data is not None and data["provider"] == selected:
-            return data, shared_path
-    return None, None
+    data = _validate_cleanup_state(read_private_json(path, require_ignored=True))
+    if data["provider"] != selected:
+        raise SafetyError("Cleanup journal provider does not match the selected provider")
+    return data
 
 
 class RunLock:
-    def __init__(self, provider: str | None = None) -> None:
+    def __init__(self, provider: str) -> None:
         self._identity: tuple[int, int] | None = None
         self._path = lock_file(provider)
 

@@ -175,37 +175,35 @@ class LiveSession:
         self.lock = RunLock(provider)
         self.lock.__enter__()
         try:
-            account = load_or_import_account(
-                provider,
-                alias,
-                browser=os.environ.get("WEBAI_LIVE_BROWSER"),
-            )
-            state, journal_path = read_cleanup_journal(provider)
+            state = read_cleanup_journal(provider)
             recover = os.environ.get("WEBAI_LIVE_RECOVER") == "1"
-            if state and (state["provider"] != provider or state["account"] != account.alias):
-                raise SafetyError("Pending cleanup belongs to a different account")
             if state and not recover:
                 raise SafetyError("Recover pending test data before starting another live run")
             if recover and state is None:
                 raise SafetyError("No pending cleanup journal exists")
 
+            account = load_or_import_account(
+                provider,
+                alias,
+                browser=os.environ.get("WEBAI_LIVE_BROWSER"),
+            )
+            if state and state["account"] != account.alias:
+                raise SafetyError("Pending cleanup belongs to a different account")
+
             for logger_name in ("curl_cffi", "websockets", "urllib3"):
                 logging.getLogger(logger_name).setLevel(logging.WARNING)
-            return self._new_context(account, state, journal_path=journal_path)
+            return self._new_context(account, state)
         except BaseException:
             self._release_lock()
             raise
 
-    def _new_context(
-        self, account: LiveAccount, state=None, *, journal_path: Path | None = None
-    ) -> LiveContext:
+    def _new_context(self, account: LiveAccount, state=None) -> LiveContext:
         self.session = self._create_provider_session(account)
         self.context = LiveContext(
             self.session,
             account,
             state=state,
             gate=_resolve_action_gate(),
-            journal_path=journal_path,
         )
         return self.context
 
@@ -268,7 +266,7 @@ class LiveSession:
                     raise SafetyError(
                         f"{account.provider} rejected the browser credentials ({reason}) and the refresh returned the same cookies"
                     ) from None
-                context = self._new_context(refreshed, state, journal_path=context._journal_path)
+                context = self._new_context(refreshed, state)
                 try:
                     context.call(
                         "session.open.after_cookie_refresh",
@@ -388,7 +386,7 @@ class LiveSession:
                     raise SafetyError(
                         f"{account.provider} rejected the browser credentials ({reason}) and the refresh returned the same cookies"
                     ) from None
-                context = self._new_context(refreshed, state, journal_path=context._journal_path)
+                context = self._new_context(refreshed, state)
                 try:
                     await context.call_async(
                         "session.open.after_cookie_refresh",

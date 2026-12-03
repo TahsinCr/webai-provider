@@ -100,12 +100,10 @@ class LiveContext:
         *,
         state=None,
         gate=None,
-        journal_path: Path | None = None,
     ):
         self.session = session
         self.account = account
         self.gate = gate or ActionGate()
-        self._journal_path = journal_path
         self.marker = state["run_id"] if state else f"webai-live-{secrets.token_hex(16)}"
         self.state = state or {
             "version": 1,
@@ -211,7 +209,7 @@ class LiveContext:
         self.skipped.append(label)
 
     def _cleanup_path(self) -> Path:
-        return self._journal_path or cleanup_file(self.account.provider)
+        return cleanup_file(self.account.provider)
 
     def save(self) -> None:
         write_cleanup_state(self.state, path=self._cleanup_path())

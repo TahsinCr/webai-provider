@@ -25,7 +25,7 @@ from tests.live.support.config import (
 )
 from tests.live.support.context import LiveContext
 from tests.live.support.errors import CleanupError, SafetyError
-from tests.live.support.journal import write_private_json
+from tests.live.support.journal import read_cleanup_journal, write_private_json
 from webaiprovider import Artifact, Source
 from webaiprovider.collections import Page
 from webaiprovider.errors import RateLimited, RemoteNotFound, WebAIProviderError
@@ -283,8 +283,6 @@ class LiveCredentialTests(unittest.TestCase):
             write_private_json(self.path, {"resources": [{"credentials": {"token": "secret"}}]})
 
     def test_cleanup_journal_accepts_live_marker_formats(self) -> None:
-        from tests.live.support.journal import read_cleanup_journal
-
         run_id = "webai-live-" + "0" * 32
         state = {
             "version": 1,
@@ -307,14 +305,13 @@ class LiveCredentialTests(unittest.TestCase):
             ],
         }
         with tempfile.TemporaryDirectory() as temporary:
-            journal = Path(temporary) / "live-cleanup.json"
+            journal = Path(temporary) / "live-cleanup-chatgpt.json"
             journal.touch()
             with (
-                patch.dict(os.environ, {}, clear=True),
                 patch("tests.live.support.journal.CONFIG_DIR", journal.parent),
                 patch("tests.live.support.journal.read_private_json", return_value=state),
             ):
-                self.assertEqual(read_cleanup_journal()[0], state)
+                self.assertEqual(read_cleanup_journal("chatgpt"), state)
 
 
 class ActionGateTests(unittest.TestCase):
@@ -1003,14 +1000,15 @@ class BranchRecoverySafetyTests(unittest.IsolatedAsyncioTestCase):
 
 class RateLimitAndUncertainMutationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_queued_action_does_not_require_remote_cleanup(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            journal = Path(directory) / "cleanup.json"
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("tests.live.support.journal.CONFIG_DIR", Path(directory)),
+        ):
+            journal = Path(directory) / "live-cleanup-chatgpt.json"
             provider = SimpleNamespace(get_chat=AsyncMock(), delete_chat=AsyncMock())
             gate = ActionGate(interval=0)
             case = LiveAsyncTestCase("runTest")
-            case.context = LiveContext(
-                provider, LiveAccount("personal", "chatgpt", {}), gate=gate, journal_path=journal
-            )
+            case.context = LiveContext(provider, LiveAccount("personal", "chatgpt", {}), gate=gate)
             entry = case.context.new_remote("chat", f"{case.context.marker}-chat")
             started, release = asyncio.Event(), asyncio.Event()
 
@@ -1133,14 +1131,17 @@ class RateLimitAndUncertainMutationTests(unittest.IsolatedAsyncioTestCase):
             raise RateLimited(1.0, message_submitted=False)
 
         for remote_id in (None, "c_bound"):
-            with self.subTest(remote_id=remote_id), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(remote_id=remote_id),
+                tempfile.TemporaryDirectory() as directory,
+                patch("tests.live.support.journal.CONFIG_DIR", Path(directory)),
+            ):
                 journal = Path(directory) / "live-cleanup-chatgpt.json"
                 provider = SimpleNamespace(delete_chat=AsyncMock())
                 context = LiveContext(
                     provider,
                     LiveAccount("personal", "chatgpt", {}),
                     gate=ActionGate(interval=0),
-                    journal_path=journal,
                 )
                 case = LiveAsyncTestCase()
                 case.context = context
@@ -1159,124 +1160,46 @@ class RateLimitAndUncertainMutationTests(unittest.IsolatedAsyncioTestCase):
                 provider.delete_chat.assert_not_awaited()
 
 
-class LegacyAndPerProviderRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_legacy_journal_routes_to_owning_provider_without_touching_others(self) -> None:
-        from tests.live.support.journal import read_cleanup_journal
-
-        with tempfile.TemporaryDirectory() as directory:
-            cfg = Path(directory) / ".config"
-            cfg.mkdir(mode=0o700)
-            legacy = cfg / "live-cleanup.json"
-            claude_journal = cfg / "live-cleanup-claude.json"
-            gemini_run = "webai-live-" + "a" * 32
-            claude_run = "webai-live-" + "b" * 32
-            gemini_state = {
-                "version": 1,
-                "provider": "gemini",
-                "account": "personal",
-                "run_id": gemini_run,
-                "resources": [
-                    {
-                        "kind": "chat",
-                        "markers": [f"{gemini_run}-chat"],
-                        "remote_id": "c_gem",
-                        "attempted": True,
-                    }
-                ],
-            }
-            claude_state = {
-                "version": 1,
-                "provider": "claude",
-                "account": "personal",
-                "run_id": claude_run,
-                "resources": [
-                    {
-                        "kind": "chat",
-                        "markers": [f"{claude_run}-chat"],
-                        "remote_id": "c_cl",
-                        "attempted": True,
-                    }
-                ],
-            }
-            write_private_json(legacy, gemini_state)
-            write_private_json(claude_journal, claude_state)
-
-            with (
-                patch("tests.live.support.journal.CONFIG_DIR", cfg),
-                patch("tests.live.support.config._require_ignored"),
-            ):
-                self.assertEqual(read_cleanup_journal("chatgpt"), (None, None))
-                loaded_state, loaded_path = read_cleanup_journal("gemini")
-                self.assertEqual(loaded_path, legacy)
-                self.assertEqual(loaded_state, gemini_state)
-
-                provider = SimpleNamespace(
-                    get_chat=AsyncMock(
-                        side_effect=(
-                            Conversation("c_gem", f"{gemini_run}-chat"),
-                            RemoteNotFound("missing"),
-                        )
-                    ),
-                    delete_chat=AsyncMock(),
-                )
-                context = LiveContext(
-                    provider,
-                    LiveAccount("personal", "gemini", {}),
-                    state=loaded_state,
-                    journal_path=loaded_path,
-                    gate=ActionGate(interval=0),
-                )
-                await context.cleanup_pending_async()
-                self.assertFalse(legacy.exists())
-                self.assertTrue(claude_journal.exists())
-
-    def test_legacy_journal_mismatch_or_corruption_refuses_silent_deletion(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            cfg = Path(directory) / ".config"
-            cfg.mkdir(mode=0o700)
-            legacy = cfg / "live-cleanup.json"
-            state = {
-                "version": 1,
-                "provider": "gemini",
-                "account": "work",
-                "run_id": "webai-live-" + "c" * 32,
-                "resources": [],
-            }
-            write_private_json(legacy, state)
-
-            live = LiveSession()
-            with (
-                patch.dict(
-                    os.environ,
-                    {
-                        "WEBAI_LIVE_PROVIDER": "gemini",
-                        "WEBAI_LIVE_ACCOUNT": "personal",
-                        "WEBAI_LIVE_RECOVER": "1",
-                    },
-                ),
-                patch("tests.live.support.journal.CONFIG_DIR", cfg),
-                patch("tests.live.support.config._require_ignored"),
-                patch(
-                    "tests.live.support.case.load_or_import_account",
-                    return_value=LiveAccount("personal", "gemini", {"cookies": {"sid": "x"}}),
-                ),
-                patch("tests.live.support.case.RunLock", return_value=MagicMock()),
-                self.assertRaisesRegex(SafetyError, "different account"),
-            ):
-                live._prepare()
-            self.assertTrue(legacy.exists())
-
-            legacy.write_text("{corrupt", encoding="utf-8")
-            with (
-                patch.dict(os.environ, {"WEBAI_LIVE_PROVIDER": "gemini"}),
-                patch("tests.live.support.journal.CONFIG_DIR", cfg),
-                patch("tests.live.support.config._require_ignored"),
-            ):
-                from tests.live.support.journal import read_cleanup_journal
-
+class CleanupJournalTests(unittest.TestCase):
+    def test_recovery_rejects_wrong_account_provider_and_invalid_journal(self) -> None:
+        state = {
+            "version": 1,
+            "provider": "gemini",
+            "account": "work",
+            "run_id": "webai-live-" + "c" * 32,
+            "resources": [],
+        }
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(
+                os.environ,
+                {
+                    "WEBAI_LIVE_PROVIDER": "gemini",
+                    "WEBAI_LIVE_ACCOUNT": "personal",
+                    "WEBAI_LIVE_RECOVER": "1",
+                },
+            ),
+            patch("tests.live.support.config._require_ignored"),
+            patch(
+                "tests.live.support.case.load_or_import_account",
+                return_value=LiveAccount("personal", "gemini", {}),
+            ) as load_account,
+        ):
+            cfg = Path(directory)
+            journal = cfg / "live-cleanup-gemini.json"
+            write_private_json(journal, state)
+            with patch("tests.live.support.journal.CONFIG_DIR", cfg):
+                with self.assertRaisesRegex(SafetyError, "different account"):
+                    LiveSession()._prepare()
+                load_account.reset_mock()
+                write_private_json(journal, {**state, "provider": "grok"})
+                with self.assertRaisesRegex(SafetyError, "does not match"):
+                    LiveSession()._prepare()
+                journal.write_text("{corrupt", encoding="utf-8")
                 with self.assertRaises(SafetyError):
-                    read_cleanup_journal("gemini")
-            self.assertTrue(legacy.exists())
+                    LiveSession()._prepare()
+                load_account.assert_not_called()
+            self.assertTrue(journal.exists())
 
 
 class CredentialLockAndConcurrencyTests(unittest.TestCase):

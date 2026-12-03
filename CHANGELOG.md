@@ -14,7 +14,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Removed
 
-- Drop the unused attachment-filtering and Gemini image-extraction helpers. The public attachment policy and the active Gemini artifact parser remain available.
+- Remove two unused helpers for filtering attachments and extracting Gemini images.
+- Remove support for shared live-test cleanup journals. Each provider uses its own journal, and an existing shared journal blocks live tests until it is recovered manually.
 
 ## [2.1.2] - 2026-11-29
 

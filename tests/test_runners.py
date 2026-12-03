@@ -423,16 +423,16 @@ class TestRunnerTests(unittest.TestCase):
             self.assertEqual(run_live_tests.main(), 0)
         self.assertEqual(recorded_workers, [1])
 
-    def test_live_runner_detects_legacy_cleanup_journal_for_owning_provider(self) -> None:
+    def test_live_runner_detects_pending_provider_journal_only_for_its_owner(self) -> None:
         from tests.live.support.journal import write_private_json
 
         with tempfile.TemporaryDirectory() as directory:
             cfg = Path(directory) / ".config"
             cfg.mkdir(mode=0o700)
-            legacy = cfg / "live-cleanup.json"
+            journal = cfg / "live-cleanup-gemini.json"
             run_id = "webai-live-" + "a" * 32
             write_private_json(
-                legacy,
+                journal,
                 {
                     "version": 1,
                     "provider": "gemini",
