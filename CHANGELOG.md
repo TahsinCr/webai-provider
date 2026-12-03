@@ -10,7 +10,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
-- Route ChatGPT `role="tool"` (excluding multimodal image outputs) and non-public-recipient assistant tool calls into `ToolEvent` / `ToolPart` instead of leaking raw connector/tool JSON into `OutputDelta`.
+- Route ChatGPT `role="tool"` (excluding multimodal image outputs) and assistant tool calls outside private analysis into `ToolEvent` / `ToolPart`, keeping connector payloads out of `OutputDelta`.
+- Preserve ChatGPT tool part order in streamed and confirmed responses, and handle unexpected metadata shapes without interrupting otherwise readable messages.
 
 ### Removed
 

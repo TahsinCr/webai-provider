@@ -47,7 +47,14 @@ from .discovery import page as parse_page
 from .discovery import project as parse_project
 from .discovery import project_id as extract_project_id
 from .errors import ChatGPTAuthenticationError, ChatGPTError, SentinelCompatibilityError
-from .formats import extract_chatgpt_tool_info, message_files, message_parts, text_from_parts
+from .formats import (
+    THINKING_CONTENT_TYPES,
+    _message_metadata,
+    extract_chatgpt_tool_info,
+    message_files,
+    message_parts,
+    text_from_parts,
+)
 from .image import apply_image_tool_payload
 from .sentinel import SentinelRuntime
 
@@ -140,7 +147,6 @@ class _ChatGPTSSEProcessor:
         author = message.get("author")
         role = author.get("role") if isinstance(author, dict) else None
         content = message.get("content") or {}
-        meta = message.get("metadata") or {}
         recipient = message.get("recipient")
         content_type = content.get("content_type") if isinstance(content, dict) else None
         is_tool_media = role == "tool" and content_type == "multimodal_text"
@@ -165,11 +171,9 @@ class _ChatGPTSSEProcessor:
                 self.rendered_by_channel[identity] = text
             return False, emitted
         channel = message.get("channel") or (
-            "analysis"
-            if content_type in ("thoughts", "reasoning_recap", "reasoning_summary")
-            else "final"
+            "analysis" if content_type in THINKING_CONTENT_TYPES else "final"
         )
-        if meta.get("is_visually_hidden_from_conversation"):
+        if _message_metadata(message).get("is_visually_hidden_from_conversation"):
             return False, emitted
         if recipient not in (None, "all"):
             return False, emitted

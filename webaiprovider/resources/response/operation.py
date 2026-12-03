@@ -245,7 +245,7 @@ class _StreamAccumulator:
     def __init__(self, started_at: float) -> None:
         self.started_at = started_at
         self.first_token_at: float | None = None
-        self.parts: dict[tuple[bool, str | None], list[str]] = {}
+        self.parts: dict[tuple[bool | None, str | None], list[str]] = {}
         self.tool_parts: dict[str, ToolPart] = {}
         self.resolved_parts: tuple[ResponsePart, ...] = ()
         self.sources: list[Source] = []
@@ -280,6 +280,8 @@ class _StreamAccumulator:
             self.research = event.state
         elif isinstance(event, ToolEvent):
             pid = event.part_id or f"tool:{len(self.tool_parts) + 1}"
+            if pid not in self.tool_parts:
+                self.parts[None, pid] = []
             self.tool_parts[pid] = ToolPart(
                 id=pid,
                 tool=event.tool,
@@ -305,22 +307,23 @@ class _StreamAccumulator:
         )
 
     def _build_parts(self) -> list[ResponsePart]:
-        parts: list[ResponsePart] = []
-        if not any(isinstance(part, TextPart) for part in self.resolved_parts):
-            recovered = {part.id for part in self.resolved_parts}
-            parts.extend(self.resolved_parts)
-            for index, ((thinking, part_id), chunks) in enumerate(self.parts.items(), 1):
-                text = "".join(chunks)
-                if text and part_id not in recovered:
-                    part_type = ThinkingPart if thinking else TextPart
-                    parts.append(part_type(part_id or f"local:{index}", text))
-        else:
-            parts.extend(self.resolved_parts)
-        if self.tool_parts:
-            existing_ids = {part.id for part in parts}
-            for pid, tpart in self.tool_parts.items():
-                if pid not in existing_ids:
-                    parts.append(tpart)
+        parts = list(self.resolved_parts)
+        recovered = {part.id for part in parts}
+        if any(isinstance(part, TextPart) for part in parts):
+            parts.extend(part for pid, part in self.tool_parts.items() if pid not in recovered)
+            return parts
+
+        index = 0
+        for (thinking, part_id), chunks in self.parts.items():
+            if thinking is None:
+                if part_id is not None and part_id not in recovered:
+                    parts.append(self.tool_parts[part_id])
+                continue
+            index += 1
+            text = "".join(chunks)
+            if text and part_id not in recovered:
+                part_type = ThinkingPart if thinking else TextPart
+                parts.append(part_type(part_id or f"local:{index}", text))
         return parts
 
     def build_response(self, operation: _BaseMessageOperation, session: Any) -> Response:

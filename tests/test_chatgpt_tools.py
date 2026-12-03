@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import unittest
+from types import SimpleNamespace
 
 from webaiprovider import (
     Artifact,
@@ -11,6 +13,7 @@ from webaiprovider import (
     MemoryCredentialStore,
     OutputDelta,
     ResearchStatus,
+    ResponsePartsResolved,
     ToolEvent,
     ToolPart,
     WebAIAccount,
@@ -236,6 +239,25 @@ class ChatGPTToolsTests(unittest.TestCase):
             {
                 "conversation_id": "conv_1",
                 "message": {
+                    "id": "thought_1",
+                    "author": {"role": "assistant"},
+                    "channel": "analysis",
+                    "content": {"content_type": "text", "parts": ["Check recent releases."]},
+                },
+            },
+            {
+                "conversation_id": "conv_1",
+                "message": {
+                    "id": "internal_1",
+                    "author": {"role": "assistant"},
+                    "recipient": "web",
+                    "channel": "analysis",
+                    "content": {"content_type": "text", "parts": ["Internal protocol"]},
+                },
+            },
+            {
+                "conversation_id": "conv_1",
+                "message": {
                     "id": "call_1",
                     "author": {"role": "assistant"},
                     "recipient": "web",
@@ -268,7 +290,6 @@ class ChatGPTToolsTests(unittest.TestCase):
         ]
         relay_events = []
         acc = _StreamAccumulator(started_at=0.0)
-        from types import SimpleNamespace
 
         dummy_op = SimpleNamespace(
             message=SimpleNamespace(id="", remote_id="", model="gpt-5"),
@@ -277,7 +298,6 @@ class ChatGPTToolsTests(unittest.TestCase):
         )
         relay = _StreamEventTranslator(None, dummy_op)
         bound = None
-        import json
 
         for ev in events:
             _, raw_items = parser.feed_frame(json.dumps(ev), accepts_bound=False)
@@ -297,9 +317,44 @@ class ChatGPTToolsTests(unittest.TestCase):
         self.assertEqual([t.tool for t in tool_events], ["web", "get_releases"])
         self.assertIn("Page: turn233", tool_events[1].text)
         built_parts = acc._build_parts()
-        tool_parts = [p for p in built_parts if isinstance(p, ToolPart)]
-        self.assertEqual(len(tool_parts), 2)
-        self.assertEqual(tool_parts[1].tool, "get_releases")
+        self.assertEqual(
+            [part.id for part in built_parts],
+            ["thinking:thought_1", "call_1", "sdk_1", "text:final_1"],
+        )
+        self.assertIsInstance(built_parts[2], ToolPart)
+        self.assertEqual(built_parts[2].tool, "get_releases")
+
+        post_send = []
+        emit_post_send_events(
+            "conv_1",
+            {"messages": [event["message"] for event in events]},
+            None,
+            ProviderRequest("Check recent releases"),
+            post_send.append,
+        )
+        verified = next(value for _, value in post_send if isinstance(value, MessageMetadata))
+        self.assertEqual(verified.parts, tuple(built_parts))
+        acc.record(ResponsePartsResolved(verified.parts))
+        self.assertEqual(acc._build_parts(), built_parts)
+
+    def test_tool_with_non_object_metadata_preserves_text(self) -> None:
+        parser = _ChatGPTSSEProcessor("conv_1", None)
+        _, emitted = parser.feed_frame(
+            json.dumps(
+                {
+                    "message": {
+                        "id": "tool_1",
+                        "author": {"role": "tool", "name": "search"},
+                        "content": {"parts": ["Result"]},
+                        "metadata": ["unknown"],
+                    }
+                }
+            ),
+            accepts_bound=False,
+        )
+        self.assertEqual(
+            [(event["tool"], event["text"]) for event in emitted], [("search", "Result")]
+        )
 
 
 if __name__ == "__main__":

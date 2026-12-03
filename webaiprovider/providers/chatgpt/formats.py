@@ -11,13 +11,14 @@ from ...resources.message.protocol import (
     ResearchPlanReceived,
 )
 from ...resources.response.artifact import FileTargetRule, files_from
-from ...resources.response.parts import ResponsePart, TextPart, ThinkingPart
+from ...resources.response.parts import ResponsePart, TextPart, ThinkingPart, ToolPart
 from ...resources.response.source import sources_from
 from .deep_research import parse_venus_plan_message
 from .image import extract_chatgpt_image_artifacts
 
 _FILE_SERVICE_RE = re.compile(r"file[-_][A-Za-z0-9_-]+")
 _CHATGPT_SANDBOX_RE = re.compile(r"\[([^\]\n]{1,200})\]\(((?:sandbox:)?/mnt/data/[^\s)]+)\)")
+THINKING_CONTENT_TYPES = ("thoughts", "reasoning_recap", "reasoning_summary")
 
 CHATGPT_FILE_RULE = FileTargetRule(
     parse_target=lambda _target, parsed: (
@@ -92,6 +93,11 @@ def text_from_parts(parts: Iterable[Any]) -> str:
     return "\n".join(rendered)
 
 
+def _message_metadata(message: dict[str, Any]) -> dict[str, Any]:
+    metadata = message.get("metadata")
+    return metadata if isinstance(metadata, dict) else {}
+
+
 def extract_chatgpt_tool_info(message: dict[str, Any]) -> dict[str, Any] | None:
     """Extract normalized tool metadata and text from a ChatGPT tool/connector message."""
     if not isinstance(message, dict):
@@ -100,17 +106,22 @@ def extract_chatgpt_tool_info(message: dict[str, Any]) -> dict[str, Any] | None:
     role = author.get("role") if isinstance(author, dict) else None
     author_name = author.get("name") if isinstance(author, dict) else None
     content = message.get("content") or {}
-    meta = message.get("metadata") or {}
     recipient = message.get("recipient")
     content_type = content.get("content_type") if isinstance(content, dict) else None
     is_tool_media = role == "tool" and content_type == "multimodal_text"
     is_tool_msg = (role == "tool" and not is_tool_media) or (
-        role == "assistant" and recipient not in (None, "all")
+        role == "assistant"
+        and recipient not in (None, "all")
+        and message.get("channel") != "analysis"
+        and content_type not in THINKING_CONTENT_TYPES
     )
     if not is_tool_msg:
         return None
-    sdk = meta.get("chatgpt_sdk") if isinstance(meta.get("chatgpt_sdk"), dict) else {}
-    plugin = meta.get("invoked_plugin") if isinstance(meta.get("invoked_plugin"), dict) else {}
+    meta = _message_metadata(message)
+    sdk = meta.get("chatgpt_sdk")
+    sdk = sdk if isinstance(sdk, dict) else {}
+    plugin = meta.get("invoked_plugin")
+    plugin = plugin if isinstance(plugin, dict) else {}
     if meta.get("is_visually_hidden_from_conversation") and not sdk:
         return None
 
@@ -183,6 +194,9 @@ def emit_post_send_events(
         if not item.get("id") or item["id"] in previous_ids:
             continue
         role = (item.get("author") or {}).get("role")
+        tool_info = extract_chatgpt_tool_info(item)
+        if tool_info is not None and tool_info["text"]:
+            parts.append(ToolPart(id=str(item["id"]), **tool_info))
         if role == "tool":
             tool_images.extend(extract_chatgpt_image_artifacts(item))
             if research_state is None:
@@ -190,15 +204,16 @@ def emit_post_send_events(
             continue
         if (
             item.get("recipient") not in (None, "all")
-            or (item.get("metadata") or {}).get("is_visually_hidden_from_conversation")
+            or _message_metadata(item).get("is_visually_hidden_from_conversation")
             or role != "assistant"
         ):
             continue
-        content = item.get("content") or {}
-        thinking = item.get("channel") == "analysis" or content.get("content_type") in (
-            "thoughts",
-            "reasoning_recap",
-            "reasoning_summary",
+        content = item.get("content")
+        if not isinstance(content, dict):
+            content = {}
+        thinking = (
+            item.get("channel") == "analysis"
+            or content.get("content_type") in THINKING_CONTENT_TYPES
         )
         if not thinking:
             final = item
@@ -209,7 +224,7 @@ def emit_post_send_events(
     if research_state is not None and research_state.plan is not None:
         publish(("event", ResearchPlanReceived(plan=research_state.plan, state=research_state)))
     if final or tool_images or research_state is not None:
-        metadata = (final or {}).get("metadata") or {}
+        metadata = _message_metadata(final) if final is not None else {}
         combined_files = tuple(tool_images) + message_files(*response_messages[turn_start:])
         publish(
             (

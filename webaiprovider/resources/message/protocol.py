@@ -25,6 +25,7 @@ __all__ = [
     "MessageMetadata",
     "ResearchPlanReceived",
     "ResearchProgress",
+    "ProviderToolEvent",
 ]
 
 
@@ -40,8 +41,6 @@ class ProviderRequest:
     action: MessageAction | None = None
     message_id: str | None = None
     draft_title: str | None = None
-    tool: Tool | None = None
-    tool_timeout: float | None = None
     tool: Tool | None = None
     tool_timeout: float | None = None
 
