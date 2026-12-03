@@ -149,22 +149,20 @@ class _ChatGPTSSEProcessor:
         content = message.get("content") or {}
         recipient = message.get("recipient")
         content_type = content.get("content_type") if isinstance(content, dict) else None
-        is_tool_media = role == "tool" and content_type == "multimodal_text"
         tool_info = extract_chatgpt_tool_info(message)
-        if role != "assistant" and not is_tool_media and tool_info is None:
+        if role != "assistant" and tool_info is None:
             return False, emitted
         identity = str(message.get("id") or message.get("channel") or "assistant")
         self.streamed_messages[identity] = message
         if tool_info is not None:
             text = tool_info["text"]
-            prev = self.rendered_by_channel.get(identity, "")
-            if text and text != prev:
-                delta = text[len(prev) :] if text.startswith(prev) else text
+            prev = self.rendered_by_channel.get(identity)
+            if text and prev is None:
                 emitted.append(
                     {
                         "type": "tool",
                         "message_id": identity,
-                        "delta": delta,
+                        "delta": text,
                         **tool_info,
                     }
                 )

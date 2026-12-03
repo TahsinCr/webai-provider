@@ -108,8 +108,7 @@ def extract_chatgpt_tool_info(message: dict[str, Any]) -> dict[str, Any] | None:
     content = message.get("content") or {}
     recipient = message.get("recipient")
     content_type = content.get("content_type") if isinstance(content, dict) else None
-    is_tool_media = role == "tool" and content_type == "multimodal_text"
-    is_tool_msg = (role == "tool" and not is_tool_media) or (
+    is_tool_msg = role == "tool" or (
         role == "assistant"
         and recipient not in (None, "all")
         and message.get("channel") != "analysis"
@@ -132,6 +131,10 @@ def extract_chatgpt_tool_info(message: dict[str, Any]) -> dict[str, Any] | None:
             if isinstance(raw_val, str) and raw_val:
                 text = raw_val
                 break
+    if role == "tool" and content_type == "multimodal_text" and not text:
+        return None
+    if len(text) > 512:
+        text = text[:512]
 
     tool_name = str(
         sdk.get("tool_name")
