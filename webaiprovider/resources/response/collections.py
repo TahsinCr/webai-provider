@@ -31,7 +31,7 @@ from .operation import (
     AsyncMessageOperation,
     MessageOperation,
 )
-from .parts import ResponsePart, TextPart, ThinkingPart
+from .parts import ResponsePart, TextPart, ThinkingPart, ToolPart
 from .response import Response
 from .source import Source
 
@@ -403,6 +403,18 @@ class _BaseResponsesCollection:
             sources: list[Source] = []
             artifacts: list[Artifact] = []
             for row in items:
+                if row.channel == "tool" or row.role == "tool":
+                    tool_info = row.metadata.get("_tool_info")
+                    if isinstance(tool_info, dict) and tool_info.get("text"):
+                        response_parts.append(ToolPart(id=f"tool:{row.id}", **tool_info))
+                    raw_sources = row.metadata.get("sources")
+                    if raw_sources:
+                        sources.extend(_build_sources(raw_sources, provider._source_type))
+                    raw_files = row.metadata.get("files") or ()
+                    parts = row.content
+                    if raw_files or len(parts) > 1 or (parts and parts[0].resource is not None):
+                        artifacts.extend(_build_artifacts(row, raw_files, provider._artifact_type))
+                    continue
                 thinking = row.channel == "analysis"
                 parts = row.content
                 text = "\n".join(part.text for part in parts if part.kind == "text" and part.text)

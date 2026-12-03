@@ -1511,14 +1511,20 @@ class BaseChatGPTWebAIProvider(BaseWebAIProvider):
         role = author.get("role", "unknown") if isinstance(author, dict) else "unknown"
         channel = item.get("channel")
         public_recipient = item.get("recipient") in (None, "all")
+        tool_info = extract_chatgpt_tool_info(item)
+        hidden = bool(_message_metadata(item).get("is_visually_hidden_from_conversation"))
         summary = isinstance(content, dict) and content.get("content_type") in (
             "thoughts",
             "reasoning_recap",
             "reasoning_summary",
         )
-        if summary or (role == "assistant" and not public_recipient):
+        if tool_info is not None:
+            channel = "tool"
+        elif summary or (role == "assistant" and not public_recipient):
             channel = "analysis"
-        if len(parts) == 1 and isinstance(parts[0], str):
+        if hidden and tool_info is None:
+            blocks: tuple[Content, ...] = ()
+        elif len(parts) == 1 and isinstance(parts[0], str):
             blocks = (Content("text", text=parts[0]),)
         else:
             blocks = tuple(
@@ -1529,15 +1535,21 @@ class BaseChatGPTWebAIProvider(BaseWebAIProvider):
                 else Content("provider", metadata={"value": part})
                 for part in parts
             )
+        meta = dict(item)
+        if tool_info is not None:
+            meta["_tool_info"] = tool_info
         message_id = item.get("id", "")
         return MessageData(
             str(message_id),
             role,
             blocks,
             channel,
-            dict(item),
+            meta,
             actions=actions_for(role, branch=True)
-            if allow_actions and message_id and channel != "analysis" and public_recipient
+            if allow_actions
+            and message_id
+            and channel not in ("analysis", "tool")
+            and public_recipient
             else (),
         )
 
