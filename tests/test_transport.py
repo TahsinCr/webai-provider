@@ -1489,6 +1489,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(parse_retry_after("   "))
         self.assertIsNone(parse_retry_after("not-a-number-or-date"))
         self.assertEqual(parse_retry_after(45), 45.0)
+        self.assertIsNone(parse_retry_after(10**400))
         self.assertEqual(parse_retry_after("120"), 120.0)
         self.assertEqual(parse_retry_after("15.5"), 15.5)
 

@@ -159,7 +159,9 @@ class BoundedLinesTests(unittest.IsolatedAsyncioTestCase):
     async def test_sync_and_async_readers_share_boundaries_and_limits(self):
         wire = "é\r\n\nend".encode()
         cases = (
+            ([wire], {"max_line_bytes": 4}, ["é", "", "end"]),
             ([wire[:1], wire[1:3], wire[3:]], {"max_line_bytes": 4}, ["é", "", "end"]),
+            ([b"abc\r\n"], {"max_line_bytes": 3}, None),
             ([b"early\n", b"too-long"], {"max_line_bytes": 5}, None),
             ([b"early\n", b"late"], {"max_stream_bytes": 8}, None),
             ([b"broken: \xff"], {}, None),
@@ -167,7 +169,7 @@ class BoundedLinesTests(unittest.IsolatedAsyncioTestCase):
         for chunks, limits, expected in cases:
             with self.subTest(chunks=chunks, limits=limits):
 
-                async def asynchronous_chunks():
+                async def asynchronous_chunks(chunks=chunks):
                     for chunk in chunks:
                         yield chunk
 

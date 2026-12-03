@@ -164,20 +164,27 @@ class _BoundedLineDecoder:
         self.total += len(chunk)
         if self.total > self.max_stream_bytes:
             raise FrameDecodeError(f"{self.error_label} response exceeds the size limit")
+        buffer = self.buffer
+        max_line_bytes = self.max_line_bytes
         start = 0
         while (end := chunk.find(b"\n", start)) >= 0:
-            if len(self.buffer) + end - start > self.max_line_bytes:
+            if len(buffer) + end - start > max_line_bytes:
                 raise FrameDecodeError(f"{self.error_label} response exceeds the size limit")
-            self.buffer.extend(chunk[start:end])
-            line = bytes(self.buffer)
-            self.buffer.clear()
-            if line.endswith(b"\r"):
-                line = line[:-1]
+            if not buffer:
+                stop = end - 1 if end > start and chunk[end - 1] == 13 else end
+                line = chunk[start:stop]
+            else:
+                buffer.extend(chunk[start:end])
+                line = bytes(buffer)
+                buffer.clear()
+                if line.endswith(b"\r"):
+                    line = line[:-1]
             yield self.decode(line)
             start = end + 1
-        if len(self.buffer) + len(chunk) - start > self.max_line_bytes:
+        if len(buffer) + len(chunk) - start > max_line_bytes:
             raise FrameDecodeError(f"{self.error_label} response exceeds the size limit")
-        self.buffer.extend(chunk[start:])
+        if start < len(chunk):
+            buffer.extend(chunk[start:])
 
 
 def iter_bounded_lines(

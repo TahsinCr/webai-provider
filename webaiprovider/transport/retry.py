@@ -9,9 +9,11 @@ def parse_retry_after(value: Any, *, now: float | None = None) -> float | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        if math.isfinite(value) and value >= 0:
-            return float(value)
-        return None
+        try:
+            seconds = float(value)
+        except OverflowError:
+            return None
+        return seconds if math.isfinite(seconds) and seconds >= 0 else None
     if not isinstance(value, str):
         return None
     stripped = value.strip()

@@ -12,6 +12,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Route ChatGPT `role="tool"` (excluding multimodal image outputs) and assistant tool calls outside private analysis into `ToolEvent` / `ToolPart`, keeping connector payloads out of `OutputDelta`.
 - Preserve ChatGPT tool part order in streamed and confirmed responses, and handle unexpected metadata shapes without interrupting otherwise readable messages.
+- Ignore numeric `Retry-After` values that cannot be represented as a float.
+
+### Changed
+
+- Decode complete lines directly from the incoming chunk in Grok streams to avoid copying through the partial-line buffer.
 
 ### Removed
 
