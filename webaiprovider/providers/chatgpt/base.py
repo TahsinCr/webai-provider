@@ -848,6 +848,7 @@ class BaseChatGPTClient:
             project_id = extract_project_id(conversation)
             if project_id:
                 body["gizmo_id"] = project_id
+                body["conversation_mode"] = {"kind": "gizmo_interaction", "gizmo_id": project_id}
             conversation_id = conversation.get("conversation_id") or conversation.get("id")
             if isinstance(conversation_id, str) and conversation_id:
                 body["conversation_id"] = conversation_id
@@ -1117,8 +1118,11 @@ class BaseChatGPTClient:
             body.pop("thinking_effort", None)
         if effort:
             body["thinking_effort"] = effort
-        if previous and extract_project_id(previous):
-            body["gizmo_id"] = extract_project_id(previous)
+        if previous:
+            project_id = extract_project_id(previous)
+            if project_id:
+                body["gizmo_id"] = project_id
+                body["conversation_mode"] = {"kind": "gizmo_interaction", "gizmo_id": project_id}
         body["history_and_training_disabled"] = temporary
         if isinstance(tool, WebSearchTool):
             body["system_hints"] = ["search"]

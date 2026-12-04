@@ -2050,6 +2050,10 @@ class SendOptionsTests(unittest.IsolatedAsyncioTestCase):
             None, "Project", project_id="g-p-work", model="account-thinking"
         )
         self.assertEqual(self.requests[0]["gizmo_id"], "g-p-work")
+        self.assertEqual(
+            self.requests[0]["conversation_mode"],
+            {"kind": "gizmo_interaction", "gizmo_id": "g-p-work"},
+        )
 
     async def test_existing_continuation_uses_complete_stream_without_post_send_get(self):
         previous = {
