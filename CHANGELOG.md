@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.1.5] - 2026-12-04
+
 ### Fixed
 
 - Include `conversation_mode: {"kind": "gizmo_interaction", "gizmo_id": <project_id>}` alongside `gizmo_id` in `BaseChatGPTClient.create_conversation_body()` and `_finalize_send_payload()` so new project chats are created directly inside the target ChatGPT project.
