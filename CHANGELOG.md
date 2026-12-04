@@ -4,6 +4,17 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.1.6] - 2026-12-04
+
+### Added
+
+- Support multi-profile discovery (`list_profiles(browser=None)`, `list_all_profiles()`), profile metadata (`id`, `name`, `browser`, `is_default`) on `BrowserProfile`, and explicit `profile=` selection in `default_profile()` and `WebAIAccount.from_browser()`.
+- Add `arc` (`company.thebrowser.browser`) Chromium profile support and macOS Safari multi-profile (`WebKit/WebsiteDataStore/<UUID>`) discovery.
+
+### Fixed
+
+- Fall back sequentially across detected browser profiles when importing cookies without an explicit `profile`, and prevent Firefox multi-install / multi-profile setups from failing with `"Could not identify the default profile"`.
+
 ## [2.1.5] - 2026-12-04
 
 ### Fixed

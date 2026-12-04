@@ -27,6 +27,7 @@ from .profiles import (
     BrowserProfile,
     ProfileError,
     default_profile,
+    list_all_profiles,
     list_profiles,
     snapshot_sqlite_file,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "BrowserProfile",
     "ProfileError",
     "default_profile",
+    "list_all_profiles",
     "list_profiles",
     "snapshot_sqlite_file",
     "select_cookies",

@@ -30,6 +30,7 @@ from ..errors import (
 __all__ = [
     "BrowserProfile",
     "default_profile",
+    "list_all_profiles",
     "list_profiles",
     "snapshot_sqlite_file",
     "ProfileError",
@@ -93,6 +94,10 @@ class BrowserProfile:
     cookie_backend: str | None
     cookies: Path
     key_file: Path | None = None
+    id: str = "default"
+    name: str = ""
+    browser: str = ""
+    is_default: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,11 +118,17 @@ _BROWSER_SOURCES = (
     ),
     (("chromium",), _BrowserSource("chromium", "chromium", "chromium")),
     (("chrome",), _BrowserSource("chromium", "chrome", "chrome")),
+    (("arc", "company.thebrowser.browser"), _BrowserSource("chromium", "arc", "arc")),
     (("vivaldi",), _BrowserSource("chromium", "vivaldi", "vivaldi")),
     (("safari",), _BrowserSource("safari", "safari", "safari")),
 )
 
 _CHROMIUM_PROFILE_ROOTS = {
+    "arc": {
+        "win32": "Arc/User Data",
+        "darwin": "Arc/User Data",
+        "linux": "arc",
+    },
     "chrome": {
         "win32": "Google/Chrome/User Data",
         "darwin": "Google/Chrome",
@@ -318,7 +329,241 @@ def _firefox_root(location, browser_name, home):
     return next((root for root in roots if (root / "profiles.ini").is_file()), roots[0])
 
 
-def default_profile(browser: str | None = None) -> BrowserProfile:
+def _safe_mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _valid_chromium_dir_name(name: str) -> bool:
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and name not in (".", "..")
+        and "/" not in name
+        and "\\" not in name
+    )
+
+
+def _chromium_cookie_file(directory: Path) -> Path | None:
+    for rel in ("Network/Cookies", "Cookies"):
+        candidate = directory / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _chromium_profiles(root: Path, source: _BrowserSource) -> list[BrowserProfile]:
+    key = root / "Local State"
+    state = _read_json(key)
+    if key.is_file() and not state:
+        raise ProfileNotFoundError("The default browser profile was not found")
+    profile_obj = state.get("profile", {})
+    selected = (
+        profile_obj.get("last_used", "Default") if isinstance(profile_obj, dict) else "Default"
+    )
+    if not _valid_chromium_dir_name(selected):
+        raise ProfileNotFoundError("The default browser profile was not found")
+
+    info_cache = profile_obj.get("info_cache", {}) if isinstance(profile_obj, dict) else {}
+    if not isinstance(info_cache, dict):
+        info_cache = {}
+
+    dir_names: list[str] = [selected]
+    for name in info_cache:
+        if _valid_chromium_dir_name(name) and name not in dir_names:
+            dir_names.append(name)
+    if root.is_dir():
+        try:
+            for entry in sorted(root.iterdir(), key=lambda p: p.name):
+                if (
+                    entry.is_dir()
+                    and _valid_chromium_dir_name(entry.name)
+                    and entry.name not in dir_names
+                ):
+                    dir_names.append(entry.name)
+        except OSError:
+            pass
+
+    found: list[BrowserProfile] = []
+    for dirname in dir_names:
+        cookies = _chromium_cookie_file(root / dirname)
+        if cookies is None:
+            continue
+        info = info_cache.get(dirname, {})
+        raw_name = info.get("name") if isinstance(info, dict) else None
+        user_name = info.get("user_name") if isinstance(info, dict) else None
+        display = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else dirname
+        if isinstance(user_name, str) and user_name.strip() and user_name.strip() not in display:
+            display = f"{display} ({user_name.strip()})"
+        found.append(
+            BrowserProfile(
+                source.family,
+                source.cookie_backend,
+                cookies,
+                key,
+                id=dirname,
+                name=display,
+                browser=source.location,
+                is_default=(dirname == selected),
+            )
+        )
+    found.sort(key=lambda p: (0 if p.is_default else 1, -_safe_mtime_ns(p.cookies), p.id))
+    return found
+
+
+def _firefox_profiles(root: Path, source: _BrowserSource) -> list[BrowserProfile]:
+    parser = configparser.ConfigParser(interpolation=None)
+    installs = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(root / "profiles.ini", encoding="utf-8")
+        installs.read(root / "installs.ini", encoding="utf-8")
+    except (OSError, configparser.Error):
+        return []
+
+    preferred: set[str] = set()
+    for section in parser.sections():
+        if section.startswith("Install") and parser[section].get("Default"):
+            preferred.add(parser[section]["Default"])
+    if not preferred:
+        for section in installs.sections():
+            if installs[section].get("Default"):
+                preferred.add(installs[section]["Default"])
+    if not preferred:
+        for section in parser.sections():
+            if section.startswith("Profile") and parser[section].get("Default") == "1":
+                path_val = parser[section].get("Path")
+                if path_val:
+                    preferred.add(path_val)
+
+    found: list[BrowserProfile] = []
+    seen_paths: set[Path] = set()
+    for section in parser.sections():
+        if not section.startswith("Profile"):
+            continue
+        raw_path = parser[section].get("Path")
+        if not raw_path:
+            continue
+        is_rel = parser[section].get("IsRelative", "1") != "0"
+        prof_dir = (root / raw_path) if is_rel else Path(raw_path)
+        cookies = prof_dir / "cookies.sqlite"
+        if not cookies.is_file() or cookies in seen_paths:
+            continue
+        seen_paths.add(cookies)
+        prof_name = (parser[section].get("Name") or prof_dir.name).strip()
+        found.append(
+            BrowserProfile(
+                source.family,
+                source.cookie_backend,
+                cookies,
+                None,
+                id=prof_dir.name,
+                name=prof_name,
+                browser=source.location,
+                is_default=(raw_path in preferred),
+            )
+        )
+    found.sort(key=lambda p: (0 if p.is_default else 1, -_safe_mtime_ns(p.cookies), p.name))
+    return found
+
+
+def _safari_profiles(home: Path) -> list[BrowserProfile]:
+    library = home / "Library/Containers/com.apple.Safari/Data/Library"
+    active_profile = ""
+    try:
+        result = subprocess.run(
+            ["defaults", "read", "com.apple.Safari", "SafariProfilesLastActiveProfileUUIDString"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if result.returncode == 0:
+            active_profile = result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    active_uuid = ""
+    if active_profile and active_profile.casefold() != "defaultprofile":
+        try:
+            active_uuid = str(uuid.UUID(active_profile)).lower()
+        except ValueError:
+            active_uuid = ""
+
+    found: list[BrowserProfile] = []
+    profile_store = library / "WebKit/WebsiteDataStore"
+    if profile_store.is_dir():
+        try:
+            for entry in sorted(profile_store.iterdir(), key=lambda p: p.name):
+                if not entry.is_dir() or not _is_safari_profile_id(entry.name):
+                    continue
+                cookies = entry / "Cookies/Cookies.binarycookies"
+                if cookies.is_file():
+                    pid = entry.name.lower()
+                    found.append(
+                        BrowserProfile(
+                            "safari",
+                            "safari",
+                            cookies,
+                            None,
+                            id=pid,
+                            name=pid,
+                            browser="safari",
+                            is_default=(pid == active_uuid),
+                        )
+                    )
+        except OSError:
+            pass
+
+    for default_cookies in (
+        library / "Cookies/Cookies.binarycookies",
+        home / "Library/Cookies/Cookies.binarycookies",
+    ):
+        if default_cookies.is_file():
+            found.append(
+                BrowserProfile(
+                    "safari",
+                    "safari",
+                    default_cookies,
+                    None,
+                    id="default",
+                    name="Default",
+                    browser="safari",
+                    is_default=(not active_uuid),
+                )
+            )
+            break
+
+    found.sort(key=lambda p: (0 if p.is_default else 1, -_safe_mtime_ns(p.cookies), p.id))
+    return found
+
+
+def _match_profile(profiles_list: list[BrowserProfile], selector: str) -> BrowserProfile:
+    needle = selector.strip().casefold()
+    if not needle:
+        raise ProfileNotFoundError("The browser profile was not found")
+    for prof in profiles_list:
+        if prof.id.casefold() == needle or prof.name.casefold() == needle:
+            return prof
+    prefix_matches = [
+        prof
+        for prof in profiles_list
+        if prof.id.casefold().startswith(needle) or prof.name.casefold().startswith(needle)
+    ]
+    if len(prefix_matches) == 1:
+        return prefix_matches[0]
+    sub_matches = [
+        prof
+        for prof in profiles_list
+        if needle in prof.id.casefold() or needle in prof.name.casefold()
+    ]
+    if len(sub_matches) == 1:
+        return sub_matches[0]
+    raise ProfileNotFoundError(f"Browser profile not found: {selector}")
+
+
+def _resolve_browser(browser: str | None) -> tuple[str, _BrowserSource]:
     try:
         name = (browser or _default_id()).lower()
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -326,46 +571,46 @@ def default_profile(browser: str | None = None) -> BrowserProfile:
     source = _browser_source(name)
     if source is None:
         raise ProfileError(f"The browser profile is not supported: {name}")
+    return name, source
+
+
+def list_profiles(browser: str | None = None) -> list[BrowserProfile]:
+    name, source = _resolve_browser(browser)
     home = Path.home()
     if source.family == "safari":
         if sys.platform != "darwin":
             raise ProfileError("Safari profiles are supported only on macOS")
-        return BrowserProfile("safari", "safari", _safari_cookie_file(home))
+        return _safari_profiles(home)
     if source.family == "firefox":
         root = _firefox_root(source.location, name, home)
-        cookies, key = _firefox_profile(root) / "cookies.sqlite", None
-    else:
-        root = _chromium_root(source.location, name, home)
-        state = _read_json(root / "Local State")
-        if (root / "Local State").is_file() and not state:
-            raise ProfileNotFoundError("The default browser profile was not found")
-        profile = state.get("profile", {})
-        selected = profile.get("last_used", "Default") if isinstance(profile, dict) else "Default"
-        if (
-            not isinstance(selected, str)
-            or selected in (".", "..")
-            or "/" in selected
-            or "\\" in selected
-        ):
-            raise ProfileNotFoundError("The default browser profile was not found")
-        directory = root / selected
-        cookies = directory / "Network/Cookies"
-        if not cookies.is_file():
-            cookies = directory / "Cookies"
-        key = root / "Local State"
-    if not cookies.is_file():
+        return _firefox_profiles(root, source)
+    root = _chromium_root(source.location, name, home)
+    return _chromium_profiles(root, source)
+
+
+def list_all_profiles() -> list[BrowserProfile]:
+    seen_locations: set[str] = set()
+    all_found: list[BrowserProfile] = []
+    for _tokens, source in _BROWSER_SOURCES:
+        if source.location in seen_locations:
+            continue
+        seen_locations.add(source.location)
+        if source.family == "safari" and sys.platform != "darwin":
+            continue
+        try:
+            all_found.extend(list_profiles(source.location))
+        except ProfileError:
+            continue
+    return all_found
+
+
+def default_profile(browser: str | None = None, profile: str | None = None) -> BrowserProfile:
+    found = list_profiles(browser)
+    if not found:
         raise ProfileNotFoundError("The default browser profile was not found")
-    return BrowserProfile(source.family, source.cookie_backend, cookies, key)
-
-
-def list_profiles() -> list[BrowserProfile]:
-    profiles: list[BrowserProfile] = []
-    try:
-        prof = default_profile()
-        profiles.append(prof)
-    except ProfileError:
-        pass
-    return profiles
+    if profile is not None:
+        return _match_profile(found, profile)
+    return found[0]
 
 
 def _firefox_profile(root):

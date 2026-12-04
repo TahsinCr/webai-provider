@@ -10,6 +10,7 @@ from pathlib import Path
 from ..errors import (
     ProfileError,
     ProfileInvalidResultError,
+    ProfileNotFoundError,
     ProfileSessionNotFoundError,
     ProfileTimeoutError,
 )
@@ -62,17 +63,7 @@ def select_cookies(jar, provider):
     return values
 
 
-def import_cookies(
-    provider: str,
-    browser: str | None = None,
-    *,
-    profile: BrowserProfile | None = None,
-):
-    if provider not in PROVIDER_COOKIE_POLICIES:
-        raise ValueError("unsupported provider")
-    from . import profiles
-
-    profile = profile or profiles.default_profile(browser)
+def _import_from_profile(provider: str, profile: BrowserProfile) -> tuple[str, dict[str, str]]:
     try:
         result = subprocess.run(
             [sys.executable, "-m", "webaiprovider.accounts.cookies"],
@@ -116,6 +107,40 @@ def import_cookies(
     except ValueError:
         raise ProfileInvalidResultError() from None
     return profile.family, values
+
+
+def import_cookies(
+    provider: str,
+    browser: str | None = None,
+    *,
+    profile: BrowserProfile | str | None = None,
+):
+    if provider not in PROVIDER_COOKIE_POLICIES:
+        raise ValueError("unsupported provider")
+    from . import profiles
+
+    if isinstance(profile, BrowserProfile):
+        return _import_from_profile(provider, profile)
+    if isinstance(profile, str):
+        selected = profiles.default_profile(browser, profile=profile)
+        return _import_from_profile(provider, selected)
+
+    candidates = profiles.list_profiles(browser)
+    if not candidates:
+        raise ProfileNotFoundError("The default browser profile was not found")
+
+    last_error: ProfileError | None = None
+    for candidate in candidates:
+        try:
+            return _import_from_profile(provider, candidate)
+        except ProfileSessionNotFoundError as exc:
+            last_error = exc
+        except ProfileError as exc:
+            if last_error is None or isinstance(last_error, ProfileSessionNotFoundError):
+                last_error = exc
+    if last_error is not None:
+        raise last_error
+    raise ProfileSessionNotFoundError()
 
 
 def _main():

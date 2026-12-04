@@ -200,3 +200,86 @@ class CookieImportBoundaryTests(unittest.TestCase):
             self.assertRaises(ProfileTimeoutError),
         ):
             import_cookies("claude", profile=self.profile)
+
+    def test_chromium_lists_multiple_profiles_and_matches_by_name_or_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / ".config/google-chrome"
+            state = root / "Local State"
+            state.parent.mkdir(parents=True)
+            state.write_text(
+                json.dumps(
+                    {
+                        "profile": {
+                            "last_used": "Profile 1",
+                            "info_cache": {
+                                "Default": {"name": "Personal", "user_name": "me@example.com"},
+                                "Profile 1": {"name": "Work", "user_name": "work@example.com"},
+                            },
+                        }
+                    }
+                )
+            )
+            for name in ("Default", "Profile 1"):
+                cookies = root / name / "Network/Cookies"
+                cookies.parent.mkdir(parents=True)
+                cookies.touch()
+
+            with (
+                patch.object(profiles.Path, "home", return_value=home),
+                patch.object(profiles.sys, "platform", "linux"),
+                patch.dict("os.environ", {"XDG_CONFIG_HOME": str(home / ".config")}),
+            ):
+                found = profiles.list_profiles("chrome")
+                self.assertEqual([p.id for p in found], ["Profile 1", "Default"])
+                self.assertTrue(found[0].is_default)
+                self.assertFalse(found[1].is_default)
+                self.assertEqual(found[0].name, "Work (work@example.com)")
+                self.assertEqual(
+                    profiles.default_profile("chrome", profile="Personal").id, "Default"
+                )
+                self.assertEqual(
+                    profiles.default_profile("chrome", profile="Profile 1").id, "Profile 1"
+                )
+
+    def test_firefox_lists_multiple_profiles_without_failing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / ".mozilla/firefox"
+            p1 = root / "Profiles/one"
+            p2 = root / "Profiles/two"
+            p1.mkdir(parents=True)
+            p2.mkdir(parents=True)
+            (p1 / "cookies.sqlite").touch()
+            (p2 / "cookies.sqlite").touch()
+            (root / "profiles.ini").write_text(
+                "[Install1]\nDefault=Profiles/one\n"
+                "[Install2]\nDefault=Profiles/two\n"
+                "[Profile0]\nName=Personal\nIsRelative=1\nPath=Profiles/one\n"
+                "[Profile1]\nName=Work\nIsRelative=1\nPath=Profiles/two\n",
+                encoding="utf-8",
+            )
+
+            with (
+                patch.object(profiles.Path, "home", return_value=home),
+                patch.object(profiles.sys, "platform", "linux"),
+            ):
+                found = profiles.list_profiles("firefox")
+                self.assertEqual(len(found), 2)
+                self.assertEqual(profiles.default_profile("firefox", profile="Work").id, "two")
+
+    def test_import_cookies_falls_back_across_profiles_until_session_found(self):
+        p1 = BrowserProfile("chromium", "chrome", Path("/tmp/p1/Cookies"), id="Default")
+        p2 = BrowserProfile("chromium", "chrome", Path("/tmp/p2/Cookies"), id="Profile 1")
+        responses = [
+            SimpleNamespace(returncode=2, stdout=""),
+            SimpleNamespace(returncode=0, stdout=json.dumps({"sessionKey": "ok"})),
+        ]
+        with (
+            patch("webaiprovider.accounts.profiles.list_profiles", return_value=[p1, p2]),
+            patch("webaiprovider.accounts.cookies.subprocess.run", side_effect=responses) as run,
+        ):
+            family, cookies = import_cookies("claude", browser="chrome")
+            self.assertEqual(family, "chromium")
+            self.assertEqual(cookies, {"sessionKey": "ok"})
+            self.assertEqual(run.call_count, 2)

@@ -35,7 +35,7 @@ from webaiprovider import (
 
 - `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`).
 - `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`
-  - `WebAIAccount.from_browser(provider, *, browser=None, id=None, name=None) -> WebAIAccount`
+  - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None) -> WebAIAccount`
   - `WebAIAccount.from_cookies(provider, cookies, *, id=None, name=None) -> WebAIAccount`
   - `account.store() -> CredentialStore`
 - `CredentialStore` *(Protocol)*: `load() -> dict`, `save(value: dict) -> None`, `exists() -> bool`, `delete() -> None`

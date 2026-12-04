@@ -7,10 +7,13 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..base import Capability, WebAIProviderType
 from .credentials import CredentialStore, FileCredentialStore, MemoryCredentialStore
+
+if TYPE_CHECKING:
+    from .profiles import BrowserProfile
 
 
 def credential_fingerprint(data: Any) -> str | None:
@@ -103,11 +106,15 @@ class WebAIAccount:
         provider: WebAIProviderType | str,
         *,
         browser: str | None = None,
+        profile: BrowserProfile | str | None = None,
         id: str | None = None,
         name: str | None = None,
     ) -> WebAIAccount:
         from .importer import import_cookies
 
         provider_type = WebAIProviderType.parse(provider)
-        _, cookies = import_cookies(provider_type.value, browser=browser)
+        if profile is None:
+            _, cookies = import_cookies(provider_type.value, browser=browser)
+        else:
+            _, cookies = import_cookies(provider_type.value, browser=browser, profile=profile)
         return cls.from_cookies(provider, cookies, id=id, name=name)
