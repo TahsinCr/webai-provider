@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.1.7] - 2026-12-05
+
 ### Fixed
 
 - Include Microsoft Edge profiles in `list_all_profiles()` and accept `browser="edge"` in profile lookups. Callers can pass the browser and profile IDs returned by discovery directly to `default_profile()` or `WebAIAccount.from_browser()`.

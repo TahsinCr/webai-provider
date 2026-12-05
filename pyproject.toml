@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "webai-provider"
-version = "2.1.6"
+version = "2.1.7"
 description = "Independent Python clients for ChatGPT, Gemini, Claude and Grok web sessions"
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
