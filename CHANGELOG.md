@@ -4,6 +4,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+
+- Restore `lz4>=4.4.5,<5` (`lz4.block.decompress`) for Firefox `recovery.jsonlz4` session decompression and remove the temporary custom pure-Python LZ4 decoder (`browser-cookie3` already requires `lz4`).
+
 ## [2.2.0] - 2026-12-05
 
 ### Added
