@@ -286,7 +286,11 @@ def _browser_source(name):
     ):
         raise ProfileError("The default browser profile is not supported")
     return next(
-        (source for tokens, source in _BROWSER_SOURCES if any(token in name for token in tokens)),
+        (
+            source
+            for tokens, source in _BROWSER_SOURCES
+            if name == source.location or any(token in name for token in tokens)
+        ),
         None,
     )
 
@@ -543,23 +547,24 @@ def _match_profile(profiles_list: list[BrowserProfile], selector: str) -> Browse
     needle = selector.strip().casefold()
     if not needle:
         raise ProfileNotFoundError("The browser profile was not found")
-    for prof in profiles_list:
-        if prof.id.casefold() == needle or prof.name.casefold() == needle:
-            return prof
-    prefix_matches = [
-        prof
-        for prof in profiles_list
-        if prof.id.casefold().startswith(needle) or prof.name.casefold().startswith(needle)
-    ]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]
-    sub_matches = [
-        prof
-        for prof in profiles_list
-        if needle in prof.id.casefold() or needle in prof.name.casefold()
-    ]
-    if len(sub_matches) == 1:
-        return sub_matches[0]
+    matches: list[list[BrowserProfile]] = [[], [], [], []]
+    for profile in profiles_list:
+        profile_id, name = profile.id.casefold(), profile.name.casefold()
+        if needle == profile_id:
+            matches[0].append(profile)
+        elif needle == name:
+            matches[1].append(profile)
+        elif profile_id.startswith(needle) or name.startswith(needle):
+            matches[2].append(profile)
+        elif needle in profile_id or needle in name:
+            matches[3].append(profile)
+    for candidates in matches:
+        if len(candidates) == 1:
+            return candidates[0]
+        if candidates:
+            raise ProfileNotFoundError(
+                "The browser profile selector is ambiguous; use a profile ID"
+            )
     raise ProfileNotFoundError(f"Browser profile not found: {selector}")
 
 
@@ -611,42 +616,6 @@ def default_profile(browser: str | None = None, profile: str | None = None) -> B
     if profile is not None:
         return _match_profile(found, profile)
     return found[0]
-
-
-def _firefox_profile(root):
-    parser = configparser.ConfigParser(interpolation=None)
-    installs = configparser.ConfigParser(interpolation=None)
-    try:
-        parser.read(root / "profiles.ini", encoding="utf-8")
-        installs.read(root / "installs.ini", encoding="utf-8")
-        defaults = {
-            parser[s]["Default"]
-            for s in parser.sections()
-            if s.startswith("Install") and parser[s].get("Default")
-        }
-        if not defaults:
-            defaults = {
-                installs[s]["Default"] for s in installs.sections() if installs[s].get("Default")
-            }
-        if not defaults:
-            defaults = {
-                parser[s]["Path"]
-                for s in parser.sections()
-                if s.startswith("Profile") and parser[s].get("Default") == "1"
-            }
-        if not defaults:
-            defaults = {
-                parser[s]["Path"]
-                for s in parser.sections()
-                if s.startswith("Profile") and parser[s].get("Path")
-            }
-        if len(defaults) != 1:
-            raise ProfileError(
-                "Could not identify the default profile; select a default profile in the browser."
-            )
-        return root / defaults.pop()
-    except (OSError, configparser.Error, KeyError):
-        raise ProfileNotFoundError("The default browser profile was not found") from None
 
 
 def snapshot_sqlite_file(

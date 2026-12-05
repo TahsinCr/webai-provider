@@ -73,16 +73,21 @@ class BrowserProfileTests(unittest.TestCase):
             self.assertEqual(profile.cookies, profile_dir / "cookies.sqlite")
             self.assertIsNone(profile.key_file)
 
-    def test_firefox_ambiguous_default_is_rejected(self):
+    def test_edge_profiles_are_discoverable_and_selectable_by_returned_browser(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "profiles.ini").write_text(
-                "[Profile0]\nPath=one\nDefault=1\n[Profile1]\nPath=two\nDefault=1\n",
-                encoding="utf-8",
-            )
+            home = Path(directory)
+            cookies = home / ".config/microsoft-edge/Default/Network/Cookies"
+            cookies.parent.mkdir(parents=True)
+            cookies.touch()
 
-            with self.assertRaises(ProfileError):
-                profiles._firefox_profile(root)
+            with (
+                patch.object(profiles.Path, "home", return_value=home),
+                patch.object(profiles.sys, "platform", "linux"),
+                patch.dict("os.environ", {"XDG_CONFIG_HOME": str(home / ".config")}),
+            ):
+                profile = profiles.default_profile("microsoft-edge.desktop")
+                self.assertIn(profile, profiles.list_all_profiles())
+                self.assertEqual(profiles.default_profile(profile.browser, profile.id), profile)
 
     def test_firefox_cookie_rows_exclude_containers_and_other_hosts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -241,6 +246,18 @@ class CookieImportBoundaryTests(unittest.TestCase):
                 self.assertEqual(
                     profiles.default_profile("chrome", profile="Profile 1").id, "Profile 1"
                 )
+
+    def test_profile_id_takes_precedence_and_ambiguous_names_are_rejected(self):
+        personal = BrowserProfile(
+            "chromium", "chrome", Path("/personal"), id="Default", name="Work"
+        )
+        shared = BrowserProfile("chromium", "chrome", Path("/shared"), id="Profile 1", name="Work")
+        work = BrowserProfile("chromium", "chrome", Path("/work"), id="Work", name="Office")
+        with patch.object(profiles, "list_profiles", return_value=[personal, shared, work]):
+            self.assertEqual(profiles.default_profile("chrome", "work"), work)
+        with patch.object(profiles, "list_profiles", return_value=[personal, shared]):
+            with self.assertRaisesRegex(ProfileError, "ambiguous"):
+                profiles.default_profile("chrome", "Work")
 
     def test_firefox_lists_multiple_profiles_without_failing(self):
         with tempfile.TemporaryDirectory() as directory:

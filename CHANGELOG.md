@@ -4,6 +4,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Fixed
+
+- Include Microsoft Edge in browser profile discovery and accept its returned browser identifier when selecting a profile.
+- Prefer exact profile IDs over display names and reject ambiguous profile selectors.
+
 ## [2.1.6] - 2026-12-04
 
 ### Added
