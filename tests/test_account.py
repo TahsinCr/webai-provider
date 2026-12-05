@@ -16,8 +16,10 @@ from webaiprovider.accounts import (
     SessionState,
     SessionStatus,
     WebAIAccount,
+    extract_cookie_map,
     read_session,
     session_exists,
+    session_fingerprint,
 )
 from webaiprovider.accounts.cookie_policy import ALLOWED_PROVIDER_ORIGINS
 from webaiprovider.accounts.credentials import _SESSION_WRITE_LOCKS, _session_write_lock
@@ -397,3 +399,54 @@ class AuthTests(unittest.TestCase):
                 self.assertEqual(imported, mock_cookies)
                 self.assertTrue(store.exists())
                 self.assertEqual(store.load(), mock_cookies)
+
+    def test_extract_cookie_map_and_session_fingerprint_dedupe_rotating_noise(self):
+        payload_a = {
+            "headers": {
+                "Cookie": (
+                    "__Secure-next-auth.session-token.0=part0; "
+                    "__Secure-next-auth.session-token.1=part1; "
+                    "cf_clearance=cf_1; oai-did=did_1"
+                )
+            },
+            "url": "https://chatgpt.com",
+            "version": 1,
+        }
+        payload_b = {
+            "headers": {
+                "Cookie": (
+                    "__Secure-next-auth.session-token.0=part0; "
+                    "__Secure-next-auth.session-token.1=part1; "
+                    "cf_clearance=cf_2; oai-did=did_2"
+                )
+            },
+            "url": "https://chatgpt.com",
+            "version": 2,
+        }
+        payload_other = {
+            "headers": {
+                "Cookie": (
+                    "__Secure-next-auth.session-token.0=other0; "
+                    "__Secure-next-auth.session-token.1=other1"
+                )
+            }
+        }
+        extracted = extract_cookie_map(payload_a)
+        self.assertEqual(extracted["__Secure-next-auth.session-token.0"], "part0")
+        self.assertEqual(extracted["cf_clearance"], "cf_1")
+
+        fp_a = session_fingerprint("chatgpt", payload_a)
+        fp_b = session_fingerprint("chatgpt", payload_b)
+        fp_other = session_fingerprint("chatgpt", payload_other)
+        self.assertIsNotNone(fp_a)
+        self.assertEqual(fp_a, fp_b)
+        self.assertEqual(fp_a, WebAIAccount.fingerprint_for("chatgpt", payload_a))
+        self.assertNotEqual(fp_a, fp_other)
+
+        acc_a = WebAIAccount.from_cookies("chatgpt", payload_a, id="a")
+        acc_b = WebAIAccount.from_cookies("chatgpt", payload_b, id="b")
+        acc_other = WebAIAccount.from_cookies("chatgpt", payload_other, id="c")
+        self.assertEqual(acc_a.session_fingerprint(), fp_a)
+        self.assertTrue(acc_a.same_session(acc_b))
+        self.assertTrue(acc_a.same_session(payload_b))
+        self.assertFalse(acc_a.same_session(acc_other))

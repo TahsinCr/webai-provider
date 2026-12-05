@@ -16,6 +16,69 @@ if TYPE_CHECKING:
     from .profiles import BrowserProfile
 
 
+_AUTH_COOKIE_KEYS: dict[str, tuple[str, ...]] = {
+    "chatgpt": (
+        "__Secure-next-auth.session-token",
+        "__Secure-next-auth.session-token.0",
+        "__Secure-next-auth.session-token.1",
+    ),
+    "claude": ("sessionKey",),
+    "gemini": ("__Secure-1PSID", "__Secure-3PSID", "SID"),
+    "grok": ("sso", "sso-rw"),
+}
+
+_NOISE_COOKIE_KEYS: frozenset[str] = frozenset(
+    {"__cf_bm", "cf_clearance", "_ga", "_gid", "_gat", "oai-did"}
+)
+
+
+def extract_cookie_map(data: Any) -> dict[str, str]:
+    """Extract normalized cookie name/value pairs from a credential payload."""
+    if not isinstance(data, Mapping):
+        return {}
+    cookies: dict[str, str] = {}
+    headers = data.get("headers")
+    if isinstance(headers, Mapping):
+        cookie_header = headers.get("Cookie") or headers.get("cookie")
+        if isinstance(cookie_header, str) and cookie_header.strip():
+            for part in cookie_header.split(";"):
+                if "=" not in part:
+                    continue
+                ck_name, ck_val = part.split("=", 1)
+                ck_name = ck_name.strip()
+                ck_val = ck_val.strip()
+                if ck_name and ck_val:
+                    cookies[ck_name] = ck_val
+    for key, value in data.items():
+        if key in {"headers", "url", "version"}:
+            continue
+        if isinstance(value, (str, int, float)) and str(value):
+            cookies[str(key)] = str(value)
+    return cookies
+
+
+def session_fingerprint(provider: WebAIProviderType | str, data: Any) -> str | None:
+    """Return a deterministic SHA-256 fingerprint of a provider's persistent session cookies."""
+    try:
+        provider_name = WebAIProviderType.parse(provider).value
+    except ValueError:
+        provider_name = str(provider).strip().lower()
+    cookie_map = extract_cookie_map(data)
+    if not cookie_map:
+        return None
+    auth_keys = _AUTH_COOKIE_KEYS.get(provider_name, ())
+    selected = {k: cookie_map[k] for k in auth_keys if k in cookie_map and cookie_map[k]}
+    if not selected:
+        selected = {
+            k: v
+            for k, v in cookie_map.items()
+            if k not in _NOISE_COOKIE_KEYS and v not in (None, "")
+        }
+    if not selected:
+        return None
+    return credential_fingerprint(selected)
+
+
 def credential_fingerprint(data: Any) -> str | None:
     """Return a non-reversible SHA-256 digest of a credential mapping."""
     if not isinstance(data, Mapping):
@@ -118,3 +181,41 @@ class WebAIAccount:
         else:
             _, cookies = import_cookies(provider_type.value, browser=browser, profile=profile)
         return cls.from_cookies(provider, cookies, id=id, name=name)
+
+    @staticmethod
+    def default_browser() -> str | None:
+        """Return the canonical name of the OS default browser, or None if unknown."""
+        from .profiles import default_browser
+
+        return default_browser()
+
+    @staticmethod
+    def fingerprint_for(provider: WebAIProviderType | str, data: Any) -> str | None:
+        """Compute the persistent session fingerprint for raw credential data."""
+        return session_fingerprint(provider, data)
+
+    def session_fingerprint(self) -> str | None:
+        """Return the persistent session fingerprint for this account's stored credentials."""
+        from ..errors import AccountPaused
+
+        if isinstance(self.credentials, Mapping):
+            data: Any = self.credentials
+        else:
+            try:
+                data = self.store().load()
+            except AccountPaused:
+                return None
+        return session_fingerprint(self.provider, data)
+
+    def same_session(self, other: WebAIAccount | Mapping[str, Any]) -> bool:
+        """Return True when both accounts/payloads represent the same underlying session."""
+        fp = self.session_fingerprint()
+        if fp is None:
+            return False
+        if isinstance(other, WebAIAccount):
+            if self.provider != other.provider:
+                return False
+            other_fp = other.session_fingerprint()
+        else:
+            other_fp = session_fingerprint(self.provider, other)
+        return other_fp is not None and fp == other_fp

@@ -29,6 +29,7 @@ from ..errors import (
 
 __all__ = [
     "BrowserProfile",
+    "default_browser",
     "default_profile",
     "list_all_profiles",
     "list_profiles",
@@ -607,6 +608,16 @@ def list_all_profiles() -> list[BrowserProfile]:
         except ProfileError:
             continue
     return all_found
+
+
+def default_browser() -> str | None:
+    """Return the canonical browser name of the OS default browser, or None if unknown."""
+    try:
+        name = _default_id().lower()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    source = _browser_source(name)
+    return source.location if source is not None else None
 
 
 def default_profile(browser: str | None = None, profile: str | None = None) -> BrowserProfile:

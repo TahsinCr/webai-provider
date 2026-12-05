@@ -1,4 +1,4 @@
-from .account import WebAIAccount
+from .account import WebAIAccount, extract_cookie_map, session_fingerprint
 from .cookie_policy import ALLOWED_PROVIDER_ORIGINS, REQUIRED_PROVIDER_COOKIES
 from .cookies import (
     import_cookies,
@@ -26,6 +26,7 @@ from .importer import (
 from .profiles import (
     BrowserProfile,
     ProfileError,
+    default_browser,
     default_profile,
     list_all_profiles,
     list_profiles,
@@ -35,6 +36,8 @@ from .status import SessionState, SessionStatus
 
 __all__ = [
     "WebAIAccount",
+    "extract_cookie_map",
+    "session_fingerprint",
     "CredentialStore",
     "FileCredentialStore",
     "MemoryCredentialStore",
@@ -48,6 +51,7 @@ __all__ = [
     "SessionStatus",
     "BrowserProfile",
     "ProfileError",
+    "default_browser",
     "default_profile",
     "list_all_profiles",
     "list_profiles",

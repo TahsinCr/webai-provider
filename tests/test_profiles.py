@@ -300,3 +300,20 @@ class CookieImportBoundaryTests(unittest.TestCase):
             self.assertEqual(family, "chromium")
             self.assertEqual(cookies, {"sessionKey": "ok"})
             self.assertEqual(run.call_count, 2)
+
+    def test_default_browser_maps_os_tokens_and_handles_failures(self):
+        with patch("webaiprovider.accounts.profiles._default_id", return_value="MSEdgeHTM"):
+            self.assertEqual(profiles.default_browser(), "edge")
+            self.assertEqual(
+                __import__("webaiprovider").WebAIAccount.default_browser(),
+                "edge",
+            )
+        with patch(
+            "webaiprovider.accounts.profiles._default_id",
+            return_value="google-chrome.desktop",
+        ):
+            self.assertEqual(profiles.default_browser(), "chrome")
+        with patch("webaiprovider.accounts.profiles._default_id", return_value="unknown.desktop"):
+            self.assertIsNone(profiles.default_browser())
+        with patch("webaiprovider.accounts.profiles._default_id", side_effect=OSError("no xdg")):
+            self.assertIsNone(profiles.default_browser())

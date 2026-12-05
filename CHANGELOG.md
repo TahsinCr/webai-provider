@@ -4,6 +4,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- Add `default_browser()` (`WebAIAccount.default_browser()`) to resolve the OS default browser into canonical browser identifiers.
+- Add `extract_cookie_map()`, `session_fingerprint()` (`WebAIAccount.fingerprint_for()`, `account.session_fingerprint()`, `account.same_session()`) to extract normalized cookie maps (including ChatGPT `headers.Cookie` payloads) and compute deterministic fingerprints over persistent auth cookies without rotating noise cookies.
+
 ## [2.1.7] - 2026-12-05
 
 ### Fixed
