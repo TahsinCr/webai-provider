@@ -702,6 +702,73 @@ def _firefox_rows(cookie_file, provider):
     raise sqlite3.OperationalError("Cookie snapshot changed during copy")
 
 
+def _decompress_lz4_block(data: bytes, expected_size: int, *, max_size: int) -> bytes:
+    """Decompress a raw LZ4 block with strict output and bounds checks."""
+    if expected_size < 0 or expected_size > max_size:
+        raise ValueError("Invalid LZ4 uncompressed size")
+    if expected_size == 0:
+        return b""
+    src_len = len(data)
+    pos = 0
+    out = bytearray()
+    while pos < src_len:
+        token = data[pos]
+        pos += 1
+        literal_len = token >> 4
+        if literal_len == 15:
+            while True:
+                if pos >= src_len:
+                    raise ValueError("Truncated LZ4 literal length")
+                extra = data[pos]
+                pos += 1
+                literal_len += extra
+                if literal_len > expected_size - len(out):
+                    raise ValueError("LZ4 literal length exceeds expected size")
+                if extra != 255:
+                    break
+        if pos + literal_len > src_len:
+            raise ValueError("Truncated LZ4 literal payload")
+        if len(out) + literal_len > expected_size:
+            raise ValueError("LZ4 output exceeds expected size")
+        if literal_len:
+            out.extend(data[pos : pos + literal_len])
+            pos += literal_len
+        if pos >= src_len:
+            break
+        if pos + 2 > src_len:
+            raise ValueError("Truncated LZ4 match offset")
+        offset = data[pos] | (data[pos + 1] << 8)
+        pos += 2
+        if offset == 0 or offset > len(out):
+            raise ValueError("Invalid LZ4 match offset")
+        match_len = (token & 0x0F) + 4
+        if (token & 0x0F) == 15:
+            while True:
+                if pos >= src_len:
+                    raise ValueError("Truncated LZ4 match length")
+                extra = data[pos]
+                pos += 1
+                match_len += extra
+                if match_len > expected_size - len(out):
+                    raise ValueError("LZ4 match length exceeds expected size")
+                if extra != 255:
+                    break
+        if len(out) + match_len > expected_size:
+            raise ValueError("LZ4 match exceeds expected size")
+        start = len(out) - offset
+        if offset >= match_len:
+            out.extend(out[start : start + match_len])
+        else:
+            chunk = bytes(out[start:])
+            full, rem = divmod(match_len, offset)
+            out.extend(chunk * full)
+            if rem:
+                out.extend(chunk[:rem])
+    if len(out) != expected_size:
+        raise ValueError("LZ4 output size mismatch")
+    return bytes(out)
+
+
 def _firefox_session_cookies(directory, provider):
     from .cookie_policy import PROVIDER_COOKIE_POLICIES
 
@@ -721,13 +788,12 @@ def _firefox_session_cookies(directory, provider):
         if len(raw) > limit:
             return []
         if path.suffix == ".jsonlz4":
-            import lz4.block
-
             if not raw.startswith(b"mozLz40\0") or len(raw) < 12:
                 return []
-            if int.from_bytes(raw[8:12], "little") > limit:
+            expected_size = int.from_bytes(raw[8:12], "little")
+            if expected_size > limit:
                 return []
-            raw = lz4.block.decompress(raw[8:])
+            raw = _decompress_lz4_block(raw[12:], expected_size, max_size=limit)
         data = json.loads(raw)
         if not isinstance(data, dict):
             return []

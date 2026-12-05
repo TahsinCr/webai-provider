@@ -10,6 +10,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Add `extract_cookie_map()`, `session_fingerprint()` (`WebAIAccount.fingerprint_for()`, `account.session_fingerprint()`, `account.same_session()`) to extract normalized cookie maps (including ChatGPT `headers.Cookie` payloads) and compute deterministic fingerprints over persistent auth cookies without rotating noise cookies.
 - Add `login_browser_session()` (`WebAIAccount.from_login()`) to launch an isolated temporary Chromium profile with CDP debugging and capture provider session cookies interactively (bypassing offline cookie encryption such as Windows v20 App-Bound Encryption).
 
+### Changed
+
+- Replace the `lz4` C-extension dependency with a bounds-checked pure-Python LZ4 block decompressor in `webaiprovider.accounts.profiles` for Firefox `recovery.jsonlz4` session files, eliminating native compilation failures on Windows / Python 3.15+.
+
 ## [2.1.7] - 2026-12-05
 
 ### Fixed

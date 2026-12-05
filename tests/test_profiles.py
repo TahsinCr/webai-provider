@@ -317,3 +317,48 @@ class CookieImportBoundaryTests(unittest.TestCase):
             self.assertIsNone(profiles.default_browser())
         with patch("webaiprovider.accounts.profiles._default_id", side_effect=OSError("no xdg")):
             self.assertIsNone(profiles.default_browser())
+
+    def test_pure_python_lz4_block_decompress_and_bounds_safety(self):
+        # Overlapping RLE match: literal "AB" (len=2) + match offset=2, match_len=6 -> "ABABABAB"
+        rle_block = bytes([(2 << 4) | (6 - 4)]) + b"AB" + (2).to_bytes(2, "little")
+        self.assertEqual(profiles._decompress_lz4_block(rle_block, 8, max_size=1024), b"ABABABAB")
+
+        # Full Firefox recovery.jsonlz4 round-trip (literal-only block)
+        payload = json.dumps(
+            {
+                "cookies": [
+                    {"host": "claude.ai", "name": "sessionKey", "value": "sk-ff-123"},
+                    {"host": "example.com", "name": "other", "value": "drop"},
+                ]
+            }
+        ).encode("utf-8")
+        # Encode as pure literal LZ4 block: token=(15<<4)|0 + extended literal length + payload
+        rem_len = len(payload) - 15
+        ext = bytearray()
+        while rem_len >= 255:
+            ext.append(255)
+            rem_len -= 255
+        ext.append(rem_len)
+        lz4_block = bytes([0xF0]) + bytes(ext) + payload
+        moz_file = b"mozLz40\0" + len(payload).to_bytes(4, "little") + lz4_block
+
+        with tempfile.TemporaryDirectory() as directory:
+            prof_dir = Path(directory)
+            backups = prof_dir / "sessionstore-backups"
+            backups.mkdir()
+            (backups / "recovery.jsonlz4").write_bytes(moz_file)
+            cookies = profiles._firefox_session_cookies(prof_dir, "claude")
+            self.assertEqual(len(cookies), 1)
+            self.assertEqual(cookies[0]["value"], "sk-ff-123")
+
+        # Bounds / bomb safety checks
+        with self.assertRaises(ValueError):
+            profiles._decompress_lz4_block(rle_block, 2048, max_size=1024)
+        with self.assertRaises(ValueError):
+            profiles._decompress_lz4_block(rle_block, 4, max_size=1024)
+        with self.assertRaises(ValueError):
+            # offset=0 invalid
+            profiles._decompress_lz4_block(bytes([0x10]) + b"A" + b"\x00\x00", 5, max_size=1024)
+        with self.assertRaises(ValueError):
+            # offset > len(out) invalid
+            profiles._decompress_lz4_block(bytes([0x10]) + b"A" + b"\x05\x00", 5, max_size=1024)

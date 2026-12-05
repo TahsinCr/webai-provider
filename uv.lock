@@ -1407,7 +1407,6 @@ dependencies = [
     { name = "flowcoord" },
     { name = "flowevent" },
     { name = "flowpipeline" },
-    { name = "lz4" },
     { name = "orjson" },
 ]
 
@@ -1430,7 +1429,6 @@ requires-dist = [
     { name = "flowcoord", specifier = ">=1.0.0,<2" },
     { name = "flowevent", specifier = ">=2.0.0,<3" },
     { name = "flowpipeline", specifier = ">=1.0.0,<2" },
-    { name = "lz4", specifier = ">=4.4.5,<5" },
     { name = "orjson", specifier = ">=3.10,<4" },
     { name = "pyperf", marker = "extra == 'benchmark'", specifier = ">=2.7,<3" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
