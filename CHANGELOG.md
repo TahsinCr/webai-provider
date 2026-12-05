@@ -6,8 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
-- Include Microsoft Edge in browser profile discovery and accept its returned browser identifier when selecting a profile.
-- Prefer exact profile IDs over display names and reject ambiguous profile selectors.
+- Include Microsoft Edge profiles in `list_all_profiles()` and accept `browser="edge"` in profile lookups. Callers can pass the browser and profile IDs returned by discovery directly to `default_profile()` or `WebAIAccount.from_browser()`.
+- Resolve explicit profile selectors case-insensitively, checking exact IDs first, then exact display names, prefixes, and substrings. If multiple profiles match at the best available level, raise `ProfileNotFoundError` so a shared name or partial match cannot silently select a different browser profile.
 
 ## [2.1.6] - 2026-12-04
 
