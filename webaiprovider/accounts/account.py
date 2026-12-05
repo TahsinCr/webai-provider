@@ -182,6 +182,26 @@ class WebAIAccount:
             _, cookies = import_cookies(provider_type.value, browser=browser, profile=profile)
         return cls.from_cookies(provider, cookies, id=id, name=name)
 
+    @classmethod
+    def from_login(
+        cls,
+        provider: WebAIProviderType | str,
+        *,
+        browser: str | None = None,
+        timeout: float = 300.0,
+        id: str | None = None,
+        name: str | None = None,
+    ) -> WebAIAccount:
+        from .login import login_browser_session
+
+        provider_type = WebAIProviderType.parse(provider)
+        cookies = login_browser_session(
+            provider_type.value,
+            browser=browser,
+            timeout=timeout,
+        )
+        return cls.from_cookies(provider_type, cookies, id=id, name=name)
+
     @staticmethod
     def default_browser() -> str | None:
         """Return the canonical name of the OS default browser, or None if unknown."""

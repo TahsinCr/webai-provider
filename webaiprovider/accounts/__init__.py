@@ -23,6 +23,7 @@ from .importer import (
     CookieReader,
     import_browser_session,
 )
+from .login import login_browser_session
 from .profiles import (
     BrowserProfile,
     ProfileError,
@@ -64,4 +65,5 @@ __all__ = [
     "filter_provider_cookies",
     "CookieReader",
     "import_browser_session",
+    "login_browser_session",
 ]
