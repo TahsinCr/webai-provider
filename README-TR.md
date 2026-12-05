@@ -172,7 +172,6 @@ durations_ms, counters = timing.snapshot()
 - [curl-cffi][curl-cffi-repo] — Tarayıcı taklitli HTTPS ve akış katmanı
 - [browser-cookie3][browser-cookie3-repo] — Yerel tarayıcı çerez okuma
 - [orjson][orjson-repo] — Hızlı JSON serileştirme ve çözme
-- [lz4][lz4-repo] — Tarayıcı oturum açma/çözümleme sıkıştırması
 
 GPL-3.0-only lisanslıdır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 
@@ -199,4 +198,3 @@ GPL-3.0-only lisanslıdır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT]
 [curl-cffi-repo]: https://github.com/lexiforest/curl_cffi
 [browser-cookie3-repo]: https://github.com/borisbabic/browser_cookie3
 [orjson-repo]: https://github.com/ijl/orjson
-[lz4-repo]: https://github.com/python-lz4/python-lz4

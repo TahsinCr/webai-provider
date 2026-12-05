@@ -52,7 +52,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`WebAIAccount.from_browser()` uses the default browser when `browser` is omitted. Browser-cookie access may require the browser to be closed or the operating system keyring to be unlocked. To supply credentials directly, use `WebAIAccount.from_cookies(provider, cookies)` and keep the cookie values in your own secure store.
+`WebAIAccount.from_browser()` uses the default browser when `browser` is omitted. Browser-cookie access may require the browser to be closed or the operating system keyring to be unlocked. When offline cookie decryption is blocked (such as Windows v20 App-Bound Encryption), use `WebAIAccount.from_login(provider)` to sign in interactively via a temporary Chromium profile. To supply credentials directly, use `WebAIAccount.from_cookies(provider, cookies)` and keep the cookie values in your own secure store.
 
 For blocking code, use the provider-specific sync class. Blocking providers run directly on the calling thread:
 
@@ -177,7 +177,6 @@ durations_ms, counters = timing.snapshot()
 - [curl-cffi][curl-cffi-repo] — Browser-impersonating HTTPS and streaming transport
 - [browser-cookie3][browser-cookie3-repo] — Local browser cookie extraction
 - [orjson][orjson-repo] — Fast JSON serialization and decoding
-- [lz4][lz4-repo] — Browser session decompression
 
 Licensed under GPL-3.0-only. See [LICENSE][license] and [COPYRIGHT][copyright].
 
@@ -204,4 +203,3 @@ Licensed under GPL-3.0-only. See [LICENSE][license] and [COPYRIGHT][copyright].
 [curl-cffi-repo]: https://github.com/lexiforest/curl_cffi
 [browser-cookie3-repo]: https://github.com/borisbabic/browser_cookie3
 [orjson-repo]: https://github.com/ijl/orjson
-[lz4-repo]: https://github.com/python-lz4/python-lz4

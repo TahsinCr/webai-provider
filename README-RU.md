@@ -172,7 +172,6 @@ durations_ms, counters = timing.snapshot()
 - [curl-cffi][curl-cffi-repo] — HTTPS- и потоковый транспорт с имитацией браузера
 - [browser-cookie3][browser-cookie3-repo] — Локальное извлечение cookies из браузера
 - [orjson][orjson-repo] — Быстрая сериализация и разбор JSON
-- [lz4][lz4-repo] — Распаковка данных сессий браузера
 
 Лицензия GPL-3.0-only. Подробности см. в файлах [LICENSE][license] и [COPYRIGHT][copyright].
 
@@ -199,4 +198,3 @@ durations_ms, counters = timing.snapshot()
 [curl-cffi-repo]: https://github.com/lexiforest/curl_cffi
 [browser-cookie3-repo]: https://github.com/borisbabic/browser_cookie3
 [orjson-repo]: https://github.com/ijl/orjson
-[lz4-repo]: https://github.com/python-lz4/python-lz4

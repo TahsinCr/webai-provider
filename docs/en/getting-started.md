@@ -60,7 +60,7 @@ asyncio.run(main())
 
 ## Installation and System Notes
 
-`webai-provider` requires **Python 3.10 or newer**. Runtime dependencies (`curl-cffi`, `flowevent`, `orjson`, `browser-cookie3`, `lz4`) are installed automatically.
+`webai-provider` requires **Python 3.10 or newer**. Runtime dependencies (`curl-cffi`, `flowevent`, `flowpipeline`, `flowcoord`, `orjson`, `browser-cookie3`) are installed automatically.
 
 ```bash
 # Install the published package

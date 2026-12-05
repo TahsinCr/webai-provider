@@ -60,7 +60,7 @@ asyncio.run(main())
 
 ## Kurulum ve Sistem Notları
 
-`webai-provider` için **Python 3.10 veya üzeri** gerekir. Çalışma zamanı bağımlılıkları (`curl-cffi`, `flowevent`, `orjson`, `browser-cookie3`, `lz4`) kurulum sırasında otomatik yüklenir.
+`webai-provider` için **Python 3.10 veya üzeri** gerekir. Çalışma zamanı bağımlılıkları (`curl-cffi`, `flowevent`, `flowpipeline`, `flowcoord`, `orjson`, `browser-cookie3`) kurulum sırasında otomatik yüklenir.
 
 ```bash
 # Yayımlanmış paketi kur

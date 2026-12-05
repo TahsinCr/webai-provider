@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-05
+
 ### Added
 
 - Add `default_browser()` (`WebAIAccount.default_browser()`) to resolve the OS default browser into canonical browser identifiers.

@@ -36,7 +36,12 @@ from webaiprovider import (
 - `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`).
 - `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`
   - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None) -> WebAIAccount`
+  - `WebAIAccount.from_login(provider, *, browser=None, timeout=300.0, id=None, name=None) -> WebAIAccount`
   - `WebAIAccount.from_cookies(provider, cookies, *, id=None, name=None) -> WebAIAccount`
+  - `WebAIAccount.default_browser() -> str | None`
+  - `WebAIAccount.fingerprint_for(provider, data) -> str | None`
+  - `account.session_fingerprint() -> str | None`
+  - `account.same_session(other) -> bool`
   - `account.store() -> CredentialStore`
 - `CredentialStore` *(Protocol)*: `load() -> dict`, `save(value: dict) -> None`, `exists() -> bool`, `delete() -> None`
 - `FileCredentialStore(path)`: `save(value, *, ensure_ascii=False, newline=False)` *(1 MiB max, atomic, `0o600`)*
