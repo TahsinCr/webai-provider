@@ -1,4 +1,4 @@
-# WebAI Provider Documentation (v2.2.1)
+# WebAI Provider Documentation (v2.2.2)
 
 `webai-provider` is an independent Python client library for working with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. It exposes both blocking synchronous and `asyncio`-native asynchronous interfaces over the same resource model.
 
