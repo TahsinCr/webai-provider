@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .base import Capability
@@ -81,98 +81,6 @@ class ChatRateLimit(WebAIProviderError):
         super().__init__(f"{subject} chat limit reached. Start a new chat to continue.")
         self.message_submitted = message_submitted
         self.provider = provider
-
-
-_CHAT_LIMIT_CODES = (
-    "conversation_limit",
-    "conversation_length_limit",
-    "context_length_exceeded",
-    "chat_limit_exceeded",
-)
-_CHAT_LIMIT_PHRASES = (
-    "length limit for this chat",
-    "maximum length for this conversation",
-    "exceed the length limit",
-    "conversation is too long",
-    "context length exceeded",
-    "reached the maximum length",
-)
-_RATE_LIMIT_CODES = (
-    "rate_limit",
-    "model_rate_limit",
-    "too_many_requests",
-    "quota",
-    "overloaded",
-    "message_cap",
-)
-_RATE_LIMIT_PHRASES = (
-    "rate limit",
-    "too many requests",
-    "usage limit",
-    "usage cap",
-    "message cap",
-    "quota exceeded",
-)
-
-
-def classify_limit_error(
-    error: Any,
-    *,
-    provider: str | None = None,
-    message_submitted: bool | None = None,
-) -> RateLimited | ChatRateLimit | None:
-    """Classify a provider error payload into `ChatRateLimit` or `RateLimited` when certain."""
-    if error is None:
-        return None
-    if isinstance(error, dict) and isinstance(error.get("error"), (dict, str)):
-        inner = classify_limit_error(
-            error["error"], provider=provider, message_submitted=message_submitted
-        )
-        if inner is not None:
-            return inner
-
-    if isinstance(error, dict):
-        code = str(error.get("code") or error.get("type") or "").strip().lower()
-        detail = error.get("detail")
-        if isinstance(detail, dict):
-            nested = classify_limit_error(
-                detail, provider=provider, message_submitted=message_submitted
-            )
-            if nested is not None:
-                return nested
-            detail_text = str(detail.get("message") or detail.get("code") or "")
-        else:
-            detail_text = str(detail or "")
-        msg = " ".join(
-            part for part in (str(error.get("message") or ""), detail_text) if part
-        ).lower()
-        retry_raw = error.get("retry_after")
-        if retry_raw is None:
-            retry_raw = error.get("retryAfter")
-    else:
-        code = ""
-        msg = str(error).lower()
-        retry_raw = None
-
-    if any(token in code for token in _CHAT_LIMIT_CODES) or any(
-        phrase in msg for phrase in _CHAT_LIMIT_PHRASES
-    ):
-        return ChatRateLimit(message_submitted=message_submitted, provider=provider)
-
-    if any(token in code for token in _RATE_LIMIT_CODES) or any(
-        phrase in msg for phrase in _RATE_LIMIT_PHRASES
-    ):
-        delay: float | None = None
-        if retry_raw is not None and not isinstance(retry_raw, bool):
-            try:
-                parsed = float(retry_raw)
-                if math.isfinite(parsed) and parsed > 0:
-                    delay = parsed
-            except (TypeError, ValueError):
-                delay = None
-        return RateLimited(delay, message_submitted=message_submitted, provider=provider)
-
-    return None
 
 
 class CompatibilityError(WebAIProviderError):

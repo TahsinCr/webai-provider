@@ -23,13 +23,7 @@ from ...collections import Page
 from ...core.cache import ContinuationCache
 from ...core.json import json_dumps, json_loads
 from ...core.timing import SendTiming
-from ...errors import (
-    ChatRateLimit,
-    RateLimited,
-    RemoteNotFound,
-    WebAIProviderError,
-    classify_limit_error,
-)
+from ...errors import ChatRateLimit, RateLimited, RemoteNotFound, WebAIProviderError
 from ...resources.chat.types import Conversation
 from ...resources.message.attachment import Attachment
 from ...resources.message.protocol import (
@@ -93,6 +87,35 @@ def system_timezone():
     return _cached_system_timezone(os.environ.get("TZ", ""))
 
 
+def _raise_chatgpt_stream_error(event: dict[str, Any]) -> None:
+    err = event.get("error")
+    err_dict = err if isinstance(err, dict) else {}
+    detail = err_dict.get("detail") if isinstance(err_dict, dict) else None
+    detail = detail if detail is not None else event.get("detail")
+    detail_dict = detail if isinstance(detail, dict) else {}
+    code = str(err_dict.get("code") or detail_dict.get("code") or event.get("code") or "").lower()
+    msg = " ".join(
+        str(part)
+        for part in (
+            err if isinstance(err, str) else err_dict.get("message") or "",
+            detail if isinstance(detail, str) else detail_dict.get("message") or "",
+        )
+        if part
+    ).lower()
+    if code in ("context_length_exceeded", "conversation_limit") or any(
+        phrase in msg for phrase in ("context length exceeded", "maximum length", "too long")
+    ):
+        raise ChatRateLimit(message_submitted=False, provider="ChatGPT")
+    if any(
+        token in code
+        for token in ("rate_limit", "model_rate_limit", "too_many_requests", "message_cap")
+    ) or any(
+        phrase in msg for phrase in ("usage cap", "rate limit", "too many requests", "message cap")
+    ):
+        raise RateLimited(message_submitted=False, provider="ChatGPT")
+    raise ChatGPTError("ChatGPT stream failed; request not retried")
+
+
 class _ChatGPTSSEProcessor:
     """Shared incremental ChatGPT SSE frame parser for sync and async streams."""
 
@@ -139,10 +162,7 @@ class _ChatGPTSSEProcessor:
         if not isinstance(event, dict):
             return False, emitted
         if event.get("error"):
-            classified = classify_limit_error(event, provider="ChatGPT", message_submitted=False)
-            if classified is not None:
-                raise classified
-            raise ChatGPTError("ChatGPT stream failed; request not retried")
+            _raise_chatgpt_stream_error(event)
         event_id = event.get("conversation_id")
         if isinstance(event_id, str) and event_id:
             self.resolved_id = event_id

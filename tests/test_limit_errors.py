@@ -5,14 +5,14 @@ import unittest
 from types import SimpleNamespace
 
 from webaiprovider import ChatRateLimit, RateLimited
-from webaiprovider.errors import classify_limit_error
 from webaiprovider.providers.chatgpt.base import BaseChatGPTClient, _ChatGPTSSEProcessor
 from webaiprovider.providers.claude.base import _ClaudeSSEProcessor
+from webaiprovider.providers.gemini.errors import GeminiGenerationRejected
+from webaiprovider.providers.gemini.generation import _GeminiFrameProcessor
 from webaiprovider.providers.grok.provider import GrokWebAIProvider
-from webaiprovider.transport.base import _TransportPolicy
 
 
-class LimitErrorClassificationTests(unittest.TestCase):
+class LimitErrorTests(unittest.TestCase):
     def test_unified_error_messages_and_metadata(self) -> None:
         r_with_delay = RateLimited(30.0, message_submitted=False, provider="ChatGPT")
         self.assertEqual(
@@ -88,7 +88,7 @@ class LimitErrorClassificationTests(unittest.TestCase):
             "ChatGPT chat limit reached. Start a new chat to continue.",
         )
 
-    def test_claude_sse_and_http_400_chat_limit(self) -> None:
+    def test_claude_sse_rate_and_chat_length_limits(self) -> None:
         proc = _ClaudeSSEProcessor(timing=None, response_opened=None, action=None)
         with self.assertRaises(RateLimited) as rate_ctx:
             list(
@@ -125,21 +125,20 @@ class LimitErrorClassificationTests(unittest.TestCase):
             "Claude chat limit reached. Start a new chat to continue.",
         )
 
-        resp_400 = SimpleNamespace(
-            status_code=400,
-            headers={},
-            content=json.dumps(
-                {
-                    "type": "error",
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": "Your message will exceed the length limit for this chat.",
-                    },
-                }
-            ).encode("utf-8"),
+    def test_gemini_rejection_code_1037_maps_to_rate_limited(self) -> None:
+        req = SimpleNamespace(conversation_id=None)
+        proc = _GeminiFrameProcessor(req, [], None)
+        frame_1037 = [None, None, None, None, None, [None, None, [[None, [1037]]]]]
+        with self.assertRaises(RateLimited) as rate_ctx:
+            list(proc.feed_frame(frame_1037))
+        self.assertEqual(
+            str(rate_ctx.exception),
+            "Gemini rate limit reached. Please try again later.",
         )
-        with self.assertRaises(ChatRateLimit):
-            _TransportPolicy.check(resp_400)
+
+        frame_1060 = [None, None, None, None, None, [None, None, [[None, [1060]]]]]
+        with self.assertRaises(GeminiGenerationRejected):
+            list(proc.feed_frame(frame_1060))
 
     def test_grok_stream_rate_and_chat_limits(self) -> None:
         grok = GrokWebAIProvider.__new__(GrokWebAIProvider)
@@ -152,12 +151,16 @@ class LimitErrorClassificationTests(unittest.TestCase):
             "Grok rate limit reached. Retry after 45 seconds.",
         )
 
-        self.assertIsInstance(
-            classify_limit_error(
-                {"code": "CONTEXT_LENGTH_EXCEEDED", "message": "Conversation is too long"},
-                provider="Grok",
-            ),
-            ChatRateLimit,
+        with self.assertRaises(ChatRateLimit) as chat_ctx:
+            grok._raise_stream_error(
+                {
+                    "code": "INVALID_ARGUMENT",
+                    "message": "The conversation is too long. Try shortening it or starting a new one.",
+                }
+            )
+        self.assertEqual(
+            str(chat_ctx.exception),
+            "Grok chat limit reached. Start a new chat to continue.",
         )
 
 

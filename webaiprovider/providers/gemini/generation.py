@@ -15,6 +15,7 @@ from typing import Any
 from ...core.file_stat import same_file_version
 from ...core.json import json_loads
 from ...core.timing import _STREAM_PAUSED, _StreamPause, current_send_timing
+from ...errors import RateLimited
 from ...resources.message.attachment import GEMINI_ATTACHMENTS
 from ...resources.message.protocol import (
     ConversationBound,
@@ -277,6 +278,8 @@ class _GeminiFrameProcessor:
                 )
         rejection_code = rpc_value(frame, 5, 2, 0, 1, 0)
         if rejection_code:
+            if str(rejection_code) == "1037":
+                raise RateLimited(message_submitted=False, provider="Gemini")
             raise GeminiGenerationRejected(
                 f"Gemini rejected the generation request (code={rejection_code})"
             )

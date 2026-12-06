@@ -19,9 +19,10 @@ from ...core.json import json_loads
 from ...core.timing import SendTiming
 from ...errors import (
     AccountPaused,
+    ChatRateLimit,
     FeatureUnavailable,
+    RateLimited,
     WebAIProviderError,
-    classify_limit_error,
 )
 from ...resources.chat.types import Conversation
 from ...resources.message.attachment import CLAUDE_ATTACHMENTS, Attachment
@@ -99,6 +100,27 @@ def organization_from_bootstrap(data: Any, selected: Any) -> str:
     return org["uuid"]
 
 
+def _raise_claude_stream_error(event: dict[str, Any]) -> None:
+    err = event.get("error")
+    err_dict = err if isinstance(err, dict) else {}
+    err_type = str(err_dict.get("type") or err_dict.get("code") or "").lower()
+    msg = str(err_dict.get("message") or (err if isinstance(err, str) else "")).lower()
+    if any(
+        phrase in msg
+        for phrase in (
+            "length limit for this chat",
+            "maximum length for this conversation",
+            "exceed the length limit",
+        )
+    ):
+        raise ChatRateLimit(message_submitted=False, provider="Claude")
+    if err_type in ("rate_limit_error", "overloaded_error") or any(
+        phrase in msg for phrase in ("rate limit", "usage limit", "too many requests")
+    ):
+        raise RateLimited(message_submitted=False, provider="Claude")
+    raise ClaudeStreamError("Claude stream failed; the request was not retried")
+
+
 class _ClaudeSSEProcessor:
     """Shared incremental Claude SSE state machine for both sync and async streams."""
 
@@ -157,10 +179,7 @@ class _ClaudeSSEProcessor:
             self.parent_id = native.get("parent_uuid")
             self.response_model = native.get("model")
         if kind == "error" or event.get("error"):
-            classified = classify_limit_error(event, provider="Claude", message_submitted=False)
-            if classified is not None:
-                raise classified
-            raise ClaudeStreamError("Claude stream failed; the request was not retried")
+            _raise_claude_stream_error(event)
         if kind == "content_block_start":
             block = event.get("content_block", {})
             block_type = block.get("type")

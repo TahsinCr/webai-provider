@@ -6,12 +6,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
-- Add `ChatRateLimit` (`code="chat_rate_limit"`) and shared `classify_limit_error()` helper exported alongside `RateLimited` for uniform, clear English error messages across providers.
+- Add `ChatRateLimit` (`code="chat_rate_limit"`) exported alongside `RateLimited` as pure shared error symbols with standardized English messages (`provider`, `message_submitted`).
+- Map Gemini `StreamGenerate` rejection code `1037` to `RateLimited(provider="Gemini")` and Grok `"The conversation is too long..."` / context limit errors to `ChatRateLimit(provider="Grok")`.
 
 ### Changed
 
 - Restore `lz4>=4.4.5,<5` (`lz4.block.decompress`) for Firefox `recovery.jsonlz4` session decompression and remove the temporary custom pure-Python LZ4 decoder (`browser-cookie3` already requires `lz4`).
-- Standardize `RateLimited` messages across HTTP 429, ChatGPT SSE/upload/temporary memory limit, Claude SSE/HTTP 400 chat length limit, and Grok stream errors.
+- Standardize `RateLimited` messages and keep provider-specific rate/chat limit detection strictly inside each provider (`chatgpt`, `claude`, `gemini`, `grok`).
 
 ## [2.2.0] - 2026-12-05
 

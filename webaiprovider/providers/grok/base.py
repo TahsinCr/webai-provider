@@ -16,10 +16,10 @@ from ...collections import Page
 from ...core.json import json_loads
 from ...errors import (
     AccountPaused,
+    ChatRateLimit,
     FeatureUnavailable,
     RateLimited,
     WebAIProviderError,
-    classify_limit_error,
 )
 from ...resources.chat.types import Conversation
 from ...resources.message.attachment import GROK_ATTACHMENTS, Attachment
@@ -614,18 +614,31 @@ class BaseGrokWebAIProvider(BaseWebAIProvider):
 
     def _raise_stream_error(self, error: object) -> None:
         code = str(error.get("code") or "").upper() if isinstance(error, dict) else ""
+        msg = str(error.get("message") or "") if isinstance(error, dict) else str(error)
+        lowered = msg.lower()
         if code in ("UNAUTHORIZED", "AUTH_REQUIRED"):
             self.client.session.authenticated = False
             raise AccountPaused("Grok session expired; verify the account again")
-        classified = classify_limit_error(error, provider="Grok", message_submitted=False)
-        if classified is not None:
-            if isinstance(classified, RateLimited):
-                raise RateLimited(
-                    classified.retry_after,
-                    message_submitted=None,
-                    provider="Grok",
-                )
-            raise classified
+        if (
+            "CONTEXT_LENGTH" in code
+            or "CONVERSATION_LIMIT" in code
+            or "conversation is too long" in lowered
+            or "maximum length" in lowered
+        ):
+            raise ChatRateLimit(message_submitted=False, provider="Grok")
+        if (
+            "RATE_LIMIT" in code
+            or "QUOTA" in code
+            or "TOO_MANY_REQUESTS" in code
+            or "rate limit" in lowered
+            or "too many requests" in lowered
+        ):
+            retry_after = error.get("retryAfter") if isinstance(error, dict) else None
+            try:
+                delay = float(retry_after) if retry_after is not None else None
+            except (ValueError, TypeError):
+                delay = None
+            raise RateLimited(delay, provider="Grok")
         raise WebAIProviderError("Grok stream reported an error; the request was not resent")
 
     def _active_transport(self) -> Any:
