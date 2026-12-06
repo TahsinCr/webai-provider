@@ -16,7 +16,13 @@ from urllib.parse import unquote, urlsplit
 
 from ..core.json import json_loads
 from ..core.timing import _STREAM_PAUSED
-from ..errors import AccountPaused, RateLimited, RemoteNotFound, WebAIProviderError
+from ..errors import (
+    AccountPaused,
+    PromptTooLong,
+    RateLimited,
+    RemoteNotFound,
+    WebAIProviderError,
+)
 from .retry import parse_retry_after
 
 _CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -265,6 +271,8 @@ class _TransportPolicy:
             )
         if code == 404:
             raise RemoteNotFound("Remote record was not found")
+        if code == 413:
+            raise PromptTooLong(message_submitted=False)
         if code == 429:
             raise RateLimited(
                 parse_retry_after(response.headers.get("retry-after", ""), now=time.time()),

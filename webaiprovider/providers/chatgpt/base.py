@@ -23,7 +23,13 @@ from ...collections import Page
 from ...core.cache import ContinuationCache
 from ...core.json import json_dumps, json_loads
 from ...core.timing import SendTiming
-from ...errors import ChatRateLimit, RateLimited, RemoteNotFound, WebAIProviderError
+from ...errors import (
+    ChatRateLimit,
+    PromptTooLong,
+    RateLimited,
+    RemoteNotFound,
+    WebAIProviderError,
+)
 from ...resources.chat.types import Conversation
 from ...resources.message.attachment import Attachment
 from ...resources.message.protocol import (
@@ -102,8 +108,18 @@ def _raise_chatgpt_stream_error(event: dict[str, Any]) -> None:
         )
         if part
     ).lower()
+    if code in ("message_length_exceeds_limit", "prompt_too_long", "message_too_long") or any(
+        phrase in msg
+        for phrase in (
+            "message you submitted was too long",
+            "message is too long",
+            "prompt is too long",
+        )
+    ):
+        raise PromptTooLong(message_submitted=False, provider="ChatGPT")
     if code in ("context_length_exceeded", "conversation_limit") or any(
-        phrase in msg for phrase in ("context length exceeded", "maximum length", "too long")
+        phrase in msg
+        for phrase in ("context length exceeded", "maximum length", "conversation is too long")
     ):
         raise ChatRateLimit(message_submitted=False, provider="ChatGPT")
     if any(
@@ -389,6 +405,8 @@ class BaseChatGPTClient:
     def _check_api_response(
         self, method: str, target_path: str, response: Any, *, expect_json: bool = True
     ) -> Any:
+        if response.status_code == 413:
+            raise PromptTooLong(message_submitted=False, provider="ChatGPT")
         if response.status_code == 429:
             delay = parse_retry_after(response.headers.get("retry-after"), now=time.time())
             self._record_rate_limit(delay)
@@ -923,6 +941,8 @@ class BaseChatGPTClient:
             raise ChatGPTError("file exceeds the ChatGPT web upload size limit")
 
     def _check_stream_response(self, response: Any) -> None:
+        if response.status_code == 413:
+            raise PromptTooLong(message_submitted=False, provider="ChatGPT")
         if response.status_code == 429:
             delay = parse_retry_after(response.headers.get("retry-after"), now=time.time())
             self._record_rate_limit(delay)

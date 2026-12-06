@@ -83,6 +83,23 @@ class ChatRateLimit(WebAIProviderError):
         self.provider = provider
 
 
+class PromptTooLong(WebAIProviderError):
+    code = "prompt_too_long"
+
+    def __init__(
+        self,
+        *,
+        message_submitted: bool | None = None,
+        provider: str | None = None,
+    ):
+        subject = provider.strip() if isinstance(provider, str) and provider.strip() else "Provider"
+        super().__init__(
+            f"{subject} prompt exceeds the maximum allowed length. Shorten the prompt and try again."
+        )
+        self.message_submitted = message_submitted
+        self.provider = provider
+
+
 class CompatibilityError(WebAIProviderError):
     code = "compatibility_error"
 

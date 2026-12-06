@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 
 - Add `ChatRateLimit` (`code="chat_rate_limit"`) exported alongside `RateLimited` as pure shared error symbols with standardized English messages (`provider`, `message_submitted`).
+- Add `PromptTooLong` (`code="prompt_too_long"`) shared error symbol mapped from HTTP `413` in transport and ChatGPT, and provider-local prompt length errors in ChatGPT, Claude, and Grok.
 - Map Gemini `StreamGenerate` rejection code `1037` to `RateLimited(provider="Gemini")` and Grok `"The conversation is too long..."` / context limit errors to `ChatRateLimit(provider="Grok")`.
 
 ### Changed

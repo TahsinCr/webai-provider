@@ -4,12 +4,13 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from webaiprovider import ChatRateLimit, RateLimited
+from webaiprovider import ChatRateLimit, PromptTooLong, RateLimited
 from webaiprovider.providers.chatgpt.base import BaseChatGPTClient, _ChatGPTSSEProcessor
 from webaiprovider.providers.claude.base import _ClaudeSSEProcessor
 from webaiprovider.providers.gemini.errors import GeminiGenerationRejected
 from webaiprovider.providers.gemini.generation import _GeminiFrameProcessor
 from webaiprovider.providers.grok.provider import GrokWebAIProvider
+from webaiprovider.transport.base import _TransportPolicy
 
 
 class LimitErrorTests(unittest.TestCase):
@@ -36,7 +37,25 @@ class LimitErrorTests(unittest.TestCase):
         self.assertEqual(c_limit.code, "chat_rate_limit")
         self.assertEqual(c_limit.provider, "Claude")
 
-    def test_chatgpt_sse_and_temporary_memory_limit(self) -> None:
+        p_limit = PromptTooLong(message_submitted=False, provider="Grok")
+        self.assertEqual(
+            str(p_limit),
+            "Grok prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
+        )
+        self.assertEqual(p_limit.code, "prompt_too_long")
+        self.assertEqual(p_limit.provider, "Grok")
+
+    def test_transport_http_413_maps_to_prompt_too_long(self) -> None:
+        resp_413 = SimpleNamespace(status_code=413, headers={})
+        with self.assertRaises(PromptTooLong) as ctx:
+            _TransportPolicy.check(resp_413)
+        self.assertEqual(
+            str(ctx.exception),
+            "Provider prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
+        )
+        self.assertIs(ctx.exception.message_submitted, False)
+
+    def test_chatgpt_sse_413_and_temporary_memory_limit(self) -> None:
         proc = _ChatGPTSSEProcessor("conv-1", None)
         with self.assertRaises(RateLimited) as rate_ctx:
             proc.feed_frame(
@@ -52,6 +71,22 @@ class LimitErrorTests(unittest.TestCase):
         self.assertEqual(
             str(rate_ctx.exception),
             "ChatGPT rate limit reached. Please try again later.",
+        )
+
+        with self.assertRaises(PromptTooLong) as prompt_ctx:
+            proc.feed_frame(
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "message_length_exceeds_limit",
+                            "detail": "The message you submitted was too long, please reload the conversation and submit something shorter.",
+                        }
+                    }
+                )
+            )
+        self.assertEqual(
+            str(prompt_ctx.exception),
+            "ChatGPT prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
         )
 
         with self.assertRaises(ChatRateLimit) as chat_ctx:
@@ -72,6 +107,13 @@ class LimitErrorTests(unittest.TestCase):
 
         fake_client = BaseChatGPTClient.__new__(BaseChatGPTClient)
         fake_client.temporary_conversations = {}
+        with self.assertRaises(PromptTooLong) as http_ctx:
+            fake_client._check_stream_response(SimpleNamespace(status_code=413, headers={}))
+        self.assertEqual(
+            str(http_ctx.exception),
+            "ChatGPT prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
+        )
+
         oversized = [
             {
                 "id": "a1",
@@ -88,7 +130,7 @@ class LimitErrorTests(unittest.TestCase):
             "ChatGPT chat limit reached. Start a new chat to continue.",
         )
 
-    def test_claude_sse_rate_and_chat_length_limits(self) -> None:
+    def test_claude_sse_rate_prompt_and_chat_length_limits(self) -> None:
         proc = _ClaudeSSEProcessor(timing=None, response_opened=None, action=None)
         with self.assertRaises(RateLimited) as rate_ctx:
             list(
@@ -104,6 +146,25 @@ class LimitErrorTests(unittest.TestCase):
         self.assertEqual(
             str(rate_ctx.exception),
             "Claude rate limit reached. Please try again later.",
+        )
+
+        with self.assertRaises(PromptTooLong) as prompt_ctx:
+            list(
+                proc.feed_raw(
+                    json.dumps(
+                        {
+                            "type": "error",
+                            "error": {
+                                "type": "invalid_request_error",
+                                "message": "Prompt is too long: 210000 tokens > 200000 maximum.",
+                            },
+                        }
+                    )
+                )
+            )
+        self.assertEqual(
+            str(prompt_ctx.exception),
+            "Claude prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
         )
 
         with self.assertRaises(ChatRateLimit) as chat_ctx:
@@ -140,7 +201,7 @@ class LimitErrorTests(unittest.TestCase):
         with self.assertRaises(GeminiGenerationRejected):
             list(proc.feed_frame(frame_1060))
 
-    def test_grok_stream_rate_and_chat_limits(self) -> None:
+    def test_grok_stream_rate_prompt_and_chat_limits(self) -> None:
         grok = GrokWebAIProvider.__new__(GrokWebAIProvider)
         with self.assertRaises(RateLimited) as rate_ctx:
             grok._raise_stream_error(
@@ -149,6 +210,15 @@ class LimitErrorTests(unittest.TestCase):
         self.assertEqual(
             str(rate_ctx.exception),
             "Grok rate limit reached. Retry after 45 seconds.",
+        )
+
+        with self.assertRaises(PromptTooLong) as prompt_ctx:
+            grok._raise_stream_error(
+                {"code": "PROMPT_TOO_LONG", "message": "Your message is too long."}
+            )
+        self.assertEqual(
+            str(prompt_ctx.exception),
+            "Grok prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
         )
 
         with self.assertRaises(ChatRateLimit) as chat_ctx:

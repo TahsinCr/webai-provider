@@ -18,6 +18,7 @@ from ...errors import (
     AccountPaused,
     ChatRateLimit,
     FeatureUnavailable,
+    PromptTooLong,
     RateLimited,
     WebAIProviderError,
 )
@@ -619,6 +620,13 @@ class BaseGrokWebAIProvider(BaseWebAIProvider):
         if code in ("UNAUTHORIZED", "AUTH_REQUIRED"):
             self.client.session.authenticated = False
             raise AccountPaused("Grok session expired; verify the account again")
+        if (
+            "PROMPT_TOO_LONG" in code
+            or "MESSAGE_TOO_LONG" in code
+            or "prompt is too long" in lowered
+            or "message is too long" in lowered
+        ):
+            raise PromptTooLong(message_submitted=False, provider="Grok")
         if (
             "CONTEXT_LENGTH" in code
             or "CONVERSATION_LIMIT" in code

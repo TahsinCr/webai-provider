@@ -21,6 +21,7 @@ from ...errors import (
     AccountPaused,
     ChatRateLimit,
     FeatureUnavailable,
+    PromptTooLong,
     RateLimited,
     WebAIProviderError,
 )
@@ -105,6 +106,15 @@ def _raise_claude_stream_error(event: dict[str, Any]) -> None:
     err_dict = err if isinstance(err, dict) else {}
     err_type = str(err_dict.get("type") or err_dict.get("code") or "").lower()
     msg = str(err_dict.get("message") or (err if isinstance(err, str) else "")).lower()
+    if err_type in ("prompt_too_long", "message_too_long") or any(
+        phrase in msg
+        for phrase in (
+            "prompt is too long",
+            "message is too long",
+            "exceeds the maximum prompt length",
+        )
+    ):
+        raise PromptTooLong(message_submitted=False, provider="Claude")
     if any(
         phrase in msg
         for phrase in (
