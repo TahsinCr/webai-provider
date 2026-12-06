@@ -202,7 +202,7 @@ See [07 · Tools and Deep Research](tools-and-deep-research.md) for capability m
 ## Exceptions
 
 - **`from webaiprovider import ...`:**
-  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `RateLimited`, `RemoteNotFound`, `UnsupportedOperationError`
+  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `UnsupportedOperationError`
 - **`from webaiprovider.errors import ...`:**
   In addition to the above: `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `CompatibilityError`, and all `Profile*` subclasses (`ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`).
 - **Provider modules:**

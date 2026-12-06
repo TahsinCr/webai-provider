@@ -202,7 +202,7 @@ Yetenek matrisi ve kullanım örnekleri için [07 · Araçlar ve Derin Araştır
 ## İstisnalar
 
 - **`from webaiprovider import ...`:**
-  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `RateLimited`, `RemoteNotFound`, `UnsupportedOperationError`
+  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `UnsupportedOperationError`
 - **`from webaiprovider.errors import ...`:**
   Yukarıdakilere ek olarak `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `CompatibilityError` ve tüm `Profile*` alt sınıfları (`ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`).
 - **Sağlayıcı modülleri:**

@@ -187,7 +187,9 @@ WebAIProviderError ("provider_error")
 ├── StreamError ("stream_error") -> FrameDecodeError ("frame_decode_error")
 ├── AuthenticationError ("authentication_error") -> AccountPaused ("account_paused")
 ├── FeatureUnavailable ("feature_unavailable")      [.capability, .reason]
-├── RateLimited ("rate_limited")                    [.retry_after, .message_submitted]
+├── RateLimited ("rate_limited")                    [.retry_after, .message_submitted, .provider]
+├── ChatRateLimit ("chat_rate_limit")               [.message_submitted, .provider]
+├── PromptTooLong ("prompt_too_long")               [.message_submitted, .provider]
 ├── CompatibilityError / RemoteNotFound / AmbiguousMatchError
 ├── UnsupportedOperationError / OperationCancelledError / ConfigurationError / ContentError
 └── ProfileError ("profile_error")
