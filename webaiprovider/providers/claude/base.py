@@ -17,7 +17,12 @@ from ...collections import Page
 from ...core.cache import ContinuationCache
 from ...core.json import json_loads
 from ...core.timing import SendTiming
-from ...errors import AccountPaused, FeatureUnavailable, WebAIProviderError
+from ...errors import (
+    AccountPaused,
+    FeatureUnavailable,
+    WebAIProviderError,
+    classify_limit_error,
+)
 from ...resources.chat.types import Conversation
 from ...resources.message.attachment import CLAUDE_ATTACHMENTS, Attachment
 from ...resources.message.protocol import (
@@ -152,6 +157,9 @@ class _ClaudeSSEProcessor:
             self.parent_id = native.get("parent_uuid")
             self.response_model = native.get("model")
         if kind == "error" or event.get("error"):
+            classified = classify_limit_error(event, provider="Claude", message_submitted=False)
+            if classified is not None:
+                raise classified
             raise ClaudeStreamError("Claude stream failed; the request was not retried")
         if kind == "content_block_start":
             block = event.get("content_block", {})

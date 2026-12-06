@@ -16,7 +16,14 @@ from urllib.parse import unquote, urlsplit
 
 from ..core.json import json_loads
 from ..core.timing import _STREAM_PAUSED
-from ..errors import AccountPaused, RateLimited, RemoteNotFound, WebAIProviderError
+from ..errors import (
+    AccountPaused,
+    ChatRateLimit,
+    RateLimited,
+    RemoteNotFound,
+    WebAIProviderError,
+    classify_limit_error,
+)
 from .retry import parse_retry_after
 
 _CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -265,6 +272,26 @@ class _TransportPolicy:
             )
         if code == 404:
             raise RemoteNotFound("Remote record was not found")
+        if code == 400:
+            try:
+                raw = getattr(response, "content", None)
+                if isinstance(raw, (bytes, bytearray)) and 0 < len(raw) <= 16_384:
+                    text = raw.decode("utf-8", "replace")
+                    payload: Any = text
+                    if text.lstrip().startswith("{"):
+                        import json
+
+                        try:
+                            payload = json.loads(text)
+                        except ValueError:
+                            payload = text
+                    classified = classify_limit_error(payload, message_submitted=False)
+                    if isinstance(classified, ChatRateLimit):
+                        raise classified
+            except ChatRateLimit:
+                raise
+            except Exception:
+                pass
         if code == 429:
             raise RateLimited(
                 parse_retry_after(response.headers.get("retry-after", ""), now=time.time()),

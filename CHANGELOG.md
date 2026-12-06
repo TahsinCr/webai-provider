@@ -4,9 +4,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- Add `ChatRateLimit` (`code="chat_rate_limit"`) and shared `classify_limit_error()` helper exported alongside `RateLimited` for uniform, clear English error messages across providers.
+
 ### Changed
 
 - Restore `lz4>=4.4.5,<5` (`lz4.block.decompress`) for Firefox `recovery.jsonlz4` session decompression and remove the temporary custom pure-Python LZ4 decoder (`browser-cookie3` already requires `lz4`).
+- Standardize `RateLimited` messages across HTTP 429, ChatGPT SSE/upload/temporary memory limit, Claude SSE/HTTP 400 chat length limit, and Grok stream errors.
 
 ## [2.2.0] - 2026-12-05
 

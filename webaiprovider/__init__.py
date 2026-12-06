@@ -21,6 +21,7 @@ from .core.state import LifecycleState
 from .errors import (
     AccountPaused,
     AmbiguousMatchError,
+    ChatRateLimit,
     ConfigurationError,
     ContentError,
     FeatureUnavailable,
@@ -225,6 +226,7 @@ __all__ = [
     "AccountPaused",
     "AmbiguousMatchError",
     "ChatGPTError",
+    "ChatRateLimit",
     "ConfigurationError",
     "ContentError",
     "FeatureUnavailable",

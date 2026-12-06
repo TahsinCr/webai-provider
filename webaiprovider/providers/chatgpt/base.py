@@ -23,7 +23,13 @@ from ...collections import Page
 from ...core.cache import ContinuationCache
 from ...core.json import json_dumps, json_loads
 from ...core.timing import SendTiming
-from ...errors import RateLimited, RemoteNotFound, WebAIProviderError
+from ...errors import (
+    ChatRateLimit,
+    RateLimited,
+    RemoteNotFound,
+    WebAIProviderError,
+    classify_limit_error,
+)
 from ...resources.chat.types import Conversation
 from ...resources.message.attachment import Attachment
 from ...resources.message.protocol import (
@@ -133,6 +139,9 @@ class _ChatGPTSSEProcessor:
         if not isinstance(event, dict):
             return False, emitted
         if event.get("error"):
+            classified = classify_limit_error(event, provider="ChatGPT", message_submitted=False)
+            if classified is not None:
+                raise classified
             raise ChatGPTError("ChatGPT stream failed; request not retried")
         event_id = event.get("conversation_id")
         if isinstance(event_id, str) and event_id:
@@ -363,7 +372,7 @@ class BaseChatGPTClient:
         if response.status_code == 429:
             delay = parse_retry_after(response.headers.get("retry-after"), now=time.time())
             self._record_rate_limit(delay)
-            raise RateLimited(delay, message_submitted=False)
+            raise RateLimited(delay, message_submitted=False, provider="ChatGPT")
         if response.status_code == 404:
             raise RemoteNotFound("ChatGPT conversation no longer exists")
         if response.status_code in (401, 403):
@@ -496,9 +505,7 @@ class BaseChatGPTClient:
             for item in conversation["messages"]
         )
         if size > 2_000_000:
-            raise ChatGPTError(
-                "temporary conversation reached the local memory limit; start a new one"
-            )
+            raise ChatRateLimit(message_submitted=False, provider="ChatGPT")
         self.temporary_conversations[resolved_id] = conversation
         self.temporary_conversations.move_to_end(resolved_id)
         while len(self.temporary_conversations) > 32:
@@ -899,7 +906,7 @@ class BaseChatGPTClient:
         if response.status_code == 429:
             delay = parse_retry_after(response.headers.get("retry-after"), now=time.time())
             self._record_rate_limit(delay)
-            raise RateLimited(delay, message_submitted=False)
+            raise RateLimited(delay, message_submitted=False, provider="ChatGPT")
         if response.status_code >= 400:
             raise ChatGPTError(f"ChatGPT submission returned HTTP {response.status_code}")
         content_type = response.headers.get("content-type", "")
@@ -1177,7 +1184,7 @@ class BaseChatGPTClient:
         if processing.status_code == 429:
             delay = parse_retry_after(processing.headers.get("retry-after"), now=time.time())
             self._record_rate_limit(delay)
-            raise RateLimited(delay, message_submitted=False)
+            raise RateLimited(delay, message_submitted=False, provider="ChatGPT")
         if processing.status_code in (401, 403):
             raise ChatGPTAuthenticationError(
                 "ChatGPT session expired or was rejected; verify the account"
