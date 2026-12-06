@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-06
+
 ### Added
 
 - Add `ChatRateLimit` (`code="chat_rate_limit"`) exported alongside `RateLimited` as pure shared error symbols with standardized English messages (`provider`, `message_submitted`).

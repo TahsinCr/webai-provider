@@ -643,7 +643,11 @@ class BaseGrokWebAIProvider(BaseWebAIProvider):
         ):
             retry_after = error.get("retryAfter") if isinstance(error, dict) else None
             try:
-                delay = float(retry_after) if retry_after is not None else None
+                delay = (
+                    float(retry_after)
+                    if retry_after is not None and not isinstance(retry_after, bool)
+                    else None
+                )
             except (ValueError, TypeError):
                 delay = None
             raise RateLimited(delay, provider="Grok")

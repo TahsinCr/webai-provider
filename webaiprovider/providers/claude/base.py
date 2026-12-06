@@ -105,7 +105,9 @@ def _raise_claude_stream_error(event: dict[str, Any]) -> None:
     err = event.get("error")
     err_dict = err if isinstance(err, dict) else {}
     err_type = str(err_dict.get("type") or err_dict.get("code") or "").lower()
-    msg = str(err_dict.get("message") or (err if isinstance(err, str) else "")).lower()
+    msg = str(
+        err_dict.get("message") or (err if isinstance(err, str) else event.get("message") or "")
+    ).lower()
     if err_type in ("prompt_too_long", "message_too_long") or any(
         phrase in msg
         for phrase in (
