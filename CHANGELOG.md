@@ -4,6 +4,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-06
+
+### Fixed
+
+- Attach a done callback to `AsyncMessageOperation._stream_task` so cancelled or failed stream operations whose `TerminalStatus` is consumed via `stream()`/`cancel()` without directly awaiting the operation do not emit `Task exception was never retrieved` warnings to `stderr`.
+
 ## [2.2.1] - 2026-12-06
 
 ### Added

@@ -605,6 +605,12 @@ class _BaseMessageOperation:
             self._response = accumulator.build_response(self, session)
 
 
+def _consume_task_exception(task: asyncio.Task[Any]) -> None:
+    if not task.cancelled():
+        with contextlib.suppress(Exception):
+            task.exception()
+
+
 class AsyncMessageOperation(_BaseMessageOperation):
     _hooks_type = AsyncOperationHooks
 
@@ -661,6 +667,7 @@ class AsyncMessageOperation(_BaseMessageOperation):
             self._loop = asyncio.get_running_loop()
             self._transition_to(OperationState.PREPARING)
             self._stream_task = self._loop.create_task(self._run_internal())
+            self._stream_task.add_done_callback(_consume_task_exception)
         return self._stream_task
 
     async def _publish(self, event: StreamEvent) -> None:

@@ -533,3 +533,34 @@ class AsyncChatGPTProviderStreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(OutputBegin, event_types)
         self.assertIn(OutputDelta, event_types)
         self.assertIn(OutputEnd, event_types)
+
+    async def test_cancel_does_not_emit_unretrieved_task_exception(self) -> None:
+        import gc
+
+        loop = asyncio.get_running_loop()
+        loop_errors: list[dict] = []
+        prev_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+        try:
+            chat = AsyncChat(id="c-cancel-unretrieved")
+            started = asyncio.Event()
+
+            async def slow_executor(_op):
+                started.set()
+                await asyncio.sleep(10)
+                yield TextDelta(text="never")
+
+            op = AsyncMessageOperation(chat, AsyncMessage("hi", chat=chat), executor=slow_executor)
+            op._ensure_started()
+            await started.wait()
+            op.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            op._stream_task = None
+            del op
+            gc.collect()
+            await asyncio.sleep(0)
+        finally:
+            loop.set_exception_handler(prev_handler)
+
+        self.assertEqual(loop_errors, [])
