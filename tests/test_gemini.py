@@ -977,7 +977,9 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                     if line.lower().startswith(b"content-length:")
                 )
                 await reader.readexactly(length)
-                writer.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[]\n\r\n")
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nd\r\n)]}'\n\n100\n[\r\n"
+                )
                 await writer.drain()
                 accepted.set()
                 await reader.read()

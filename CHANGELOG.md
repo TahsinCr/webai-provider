@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- Send a valid partial JSPB stream frame in `test_cancellation_aborts_an_actual_stalled_http_transfer` (`tests/test_gemini.py`) so fast chunk delivery before task cancellation no longer races with `FrameDecodeError` on macOS CI.
 - Parse Gemini's updated `otAQ7b` (`GetUserStatus`) response field 25 (`body[24]`) for model policy, host filtering, upsell exclusion, and thinking level configurations instead of relying on the removed `ViewerRpcs.getUserStatus` GraphQL query (`Gemini model policy could not be retrieved`), preserving GraphQL fallback for older payloads.
 
 ## [2.2.2] - 2026-12-06
