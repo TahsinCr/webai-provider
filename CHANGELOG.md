@@ -4,6 +4,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+
+- Clarify in `README.md`, `README-TR.md`, and `README-RU.md` top notes that available models, features, and usage limits depend on your web AI subscription and account tier.
+
 ## [2.2.3] - 2026-12-09
 
 ### Fixed

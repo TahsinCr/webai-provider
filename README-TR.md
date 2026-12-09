@@ -14,7 +14,7 @@ ChatGPT, Gemini, Claude ve Grok web oturumları için bağımsız Python istemci
 
 > [Türkçe belgeler][docs] kurulum, sohbet akışı, model seçimi, proje yönetimi, [araçlar ve derin araştırma][tools-docs] ile API başvuru bölümlerini içerir.
 
-> **Not:** Sağlayıcıların web siteleri ve özel web protokolleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır ve sağlayıcılarla bağlantılı değildir.
+> **Not:** Kullanılabilen modeller, özellikler ve kullanım sınırları ilgili web AI aboneliğinize ve hesap düzeyinize göre değişiklik gösterir. Sağlayıcıların web siteleri ve özel web protokolleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır ve sağlayıcılarla bağlantılı değildir.
 
 ## Kurulum
 

@@ -14,7 +14,7 @@ Independent Python clients for ChatGPT, Gemini, Claude, and Grok web sessions. T
 
 > [English documentation][docs] covers installation, chat streaming, model selection, project management, [tools & deep research][tools-docs], and the API reference.
 
-> **Note:** Provider websites and private web protocols can change without notice. This project is independent and is not affiliated with the providers.
+> **Note:** Available models, features, and usage limits depend on your web AI subscription and account tier. Provider websites and private web protocols can change without notice. This project is independent and is not affiliated with the providers.
 
 ## Install
 
