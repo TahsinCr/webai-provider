@@ -323,6 +323,18 @@ class BaseGeminiClient:
         options = {"headers": headers, "data": json_dumps(payload), "allow_redirects": False}
         return endpoint, xsrf_endpoint, headers, options
 
+    @staticmethod
+    def _has_embedded_model_policy(rpc_text: str) -> bool:
+        from .catalogs import has_embedded_model_policy
+
+        return has_embedded_model_policy(rpc_text)
+
+    @staticmethod
+    def _parse_rpc_model_catalog(rpc_text: str):
+        from .catalogs import parse_model_catalog
+
+        return parse_model_catalog(None, rpc_text)
+
     def _parse_model_catalog_response(self, graphql_text: str, rpc_text: str):
         from .catalogs import parse_model_catalog
 

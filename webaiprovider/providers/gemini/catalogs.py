@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from ...errors import AccountPaused, WebAIProviderError
 from ...resources.model.model import (
@@ -15,6 +15,24 @@ from ...resources.model.types import StaticModelCatalog, effort_ref
 from .errors import GeminiCompatibilityError, GeminiError
 from .rpc import rpc_parts, rpc_value
 
+_THINKING_LEVELS_BY_CODE = {
+    0: "THINKING_LEVEL_STANDARD",
+    1: "THINKING_LEVEL_STANDARD",
+    2: "THINKING_LEVEL_EXTENDED",
+    3: "THINKING_LEVEL_DEEP_THINK",
+    4: "THINKING_LEVEL_MEDIUM",
+}
+_MODE_CATEGORIES = {
+    0: "MODE_CATEGORY_UNSPECIFIED",
+    1: "MODE_CATEGORY_FAST",
+    2: "MODE_CATEGORY_THINKING",
+    3: "MODE_CATEGORY_PRO",
+    4: "MODE_CATEGORY_AUTO",
+    5: "MODE_CATEGORY_FAST_DYNAMIC_THINKING",
+    6: "MODE_CATEGORY_FLASH_LITE",
+    7: "MODE_CATEGORY_FLASH_PLUS",
+    8: "MODE_CATEGORY_ULTRA",
+}
 THINKING_VALUES = {
     "THINKING_LEVEL_STANDARD": 1,
     "THINKING_LEVEL_EXTENDED": 2,
@@ -83,13 +101,130 @@ class GeminiModels(StaticModelCatalog):
     )
 
 
+def _mode_category_name(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return _MODE_CATEGORIES.get(value, f"MODE_CATEGORY_{value}")
+    return "MODE_CATEGORY_UNSPECIFIED"
+
+
+def _thinking_level_name(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return _THINKING_LEVELS_BY_CODE.get(value, f"THINKING_LEVEL_{value}")
+    return ""
+
+
+def _extract_rpc_policy_status(body: Any) -> dict[str, Any] | None:
+    """Build a normalized policy dict from otAQ7b field 25 (mode policy) when present."""
+    policy_container = rpc_value(body, 24)
+    raw_configs = rpc_value(policy_container, 1)
+    rows = rpc_value(body, 15)
+    if not isinstance(raw_configs, list) or not isinstance(rows, list):
+        return None
+
+    native: list[dict[str, str]] = []
+    for row in rows:
+        remote = rpc_value(row, 0)
+        category_code = rpc_value(row, 17)
+        if isinstance(remote, str) and remote and category_code is not None:
+            native.append(
+                {
+                    "id": remote,
+                    "modeCategory": _mode_category_name(category_code),
+                }
+            )
+
+    configs: list[dict[str, Any]] = []
+    for entry in raw_configs:
+        if not isinstance(entry, list):
+            continue
+        mode = rpc_value(entry, 0)
+        if not isinstance(mode, list):
+            continue
+        hosts_raw = rpc_value(entry, 3) or []
+        hosts = []
+        if isinstance(hosts_raw, list):
+            for host in hosts_raw:
+                if host == 1 or host == "MODE_PICKER_HOST_CHAT":
+                    hosts.append("MODE_PICKER_HOST_CHAT")
+                elif host is not None:
+                    hosts.append(str(host))
+
+        options = []
+        for opt in rpc_value(entry, 1) or []:
+            if not isinstance(opt, list):
+                continue
+            level_code = rpc_value(opt, 0)
+            if level_code is None:
+                continue
+            options.append(
+                {
+                    "thinkingLevel": _thinking_level_name(level_code),
+                    "title": rpc_value(opt, 1),
+                    "description": rpc_value(opt, 2),
+                }
+            )
+
+        implicit_code = rpc_value(entry, 2)
+        implicit_level = (
+            _thinking_level_name(implicit_code)
+            if isinstance(implicit_code, int) and implicit_code != 0
+            else None
+        )
+
+        mode_id = rpc_value(mode, 0)
+        category = _mode_category_name(rpc_value(mode, 1))
+        variant_id = rpc_value(mode, 3)
+        picker_title = rpc_value(mode, 4)
+        card_title = rpc_value(mode, 12)
+        upsell = rpc_value(mode, 14)
+
+        configs.append(
+            {
+                "hosts": hosts,
+                "modeConfig": {
+                    "id": mode_id or "",
+                    "modeCategory": category,
+                    "modeVariantId": variant_id or "",
+                    "titleForPicker": picker_title or card_title or "",
+                    "title": card_title or picker_title or "",
+                    "upsellConfig": upsell
+                    if upsell
+                    else ({"locked": True} if upsell is not None else None),
+                },
+                "thinkingLevelConfigs": options,
+                "implicitThinkingLevel": implicit_level,
+            }
+        )
+
+    return {
+        "bardModeConfigs": native,
+        "geminiModePolicy": {"configs": configs},
+    }
+
+
+def has_embedded_model_policy(rpc_response) -> bool:
+    """Return True when otAQ7b already carries the mode policy payload (Dec 2026+)."""
+    parts = list(rpc_parts(rpc_response, "otAQ7b"))
+    if len(parts) != 1 or rpc_value(parts[0], 14) == 1016:
+        return False
+    return _extract_rpc_policy_status(parts[0]) is not None
+
+
 def parse_model_catalog(status, rpc_response) -> tuple[Model, ...]:
-    if not isinstance(status, dict):
-        raise WebAIProviderError("Gemini model policy could not be retrieved")
     parts = list(rpc_parts(rpc_response, "otAQ7b"))
     if len(parts) != 1 or rpc_value(parts[0], 14) == 1016:
         raise AccountPaused("Gemini account could not be verified; guest mode was not used")
     body = parts[0]
+    if not isinstance(status, dict) or "geminiModePolicy" not in status:
+        embedded = _extract_rpc_policy_status(body)
+        if embedded is not None:
+            status = embedded
+    if not isinstance(status, dict):
+        raise WebAIProviderError("Gemini model policy could not be retrieved")
     rows = rpc_value(body, 15)
     tiers, flags = rpc_value(body, 16, default=[]), rpc_value(body, 17, default=[])
     native = {item["modeCategory"]: item["id"] for item in status.get("bardModeConfigs") or []}

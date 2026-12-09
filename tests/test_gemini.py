@@ -467,6 +467,181 @@ class NativeGeminiTests(unittest.IsolatedAsyncioTestCase):
             ["standard", "medium", "extended"],
         )
 
+    async def test_discover_models_parses_embedded_otAQ7b_policy_without_graphql(self):
+        auto_row = [None] * 18
+        auto_row[0], auto_row[1], auto_row[10], auto_row[12], auto_row[17] = (
+            "8c46e95b1a07cecc",
+            "Otomatik",
+            "Otomatik",
+            "İhtiyaçlarınıza uyum sağlar",
+            6,
+        )
+        fast_row = [None] * 18
+        fast_row[0], fast_row[1], fast_row[9], fast_row[10], fast_row[12], fast_row[17] = (
+            "56fdd199312815e2",
+            "4 Hydrogen",
+            20,
+            "4 Hydrogen",
+            "Günlük işlerde yardım",
+            1,
+        )
+        pro_row = [None] * 18
+        pro_row[0], pro_row[1], pro_row[9], pro_row[10], pro_row[12], pro_row[17] = (
+            "e6fa609c3fa255c0",
+            "Neon",
+            4,
+            "Neon",
+            "Daha ayrıntılı analiz",
+            3,
+        )
+        ultra_row = [None] * 18
+        ultra_row[0], ultra_row[1], ultra_row[9], ultra_row[10], ultra_row[12], ultra_row[17] = (
+            "95a4c0abcba24364",
+            "Karbon",
+            44,
+            "Karbon",
+            "Kodlama ve karmaşık görevler",
+            8,
+        )
+
+        body = [None] * 25
+        body[15] = [auto_row, fast_row, pro_row, ultra_row]
+        body[16], body[17] = [8], []
+        body[24] = [
+            "neon_pro_policy",
+            [
+                [
+                    [
+                        "",
+                        6,
+                        False,
+                        None,
+                        "Otomatik",
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Otomatik",
+                    ],
+                    None,
+                    None,
+                    [1],
+                ],
+                [
+                    [
+                        "",
+                        1,
+                        False,
+                        None,
+                        "4 Hydrogen",
+                        "4 Hydrogen",
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Günlük işlerde yardım",
+                    ],
+                    [[1, "Düşük", "Hızlı"], [4, "Orta", "Dengeli"], [2, "Yüksek", "Detaylı"]],
+                    1,
+                    [1],
+                ],
+                [
+                    [
+                        "",
+                        3,
+                        False,
+                        None,
+                        "Neon",
+                        "4 Neon",
+                        None,
+                        None,
+                        None,
+                        None,
+                        True,
+                        None,
+                        "Daha ayrıntılı analiz",
+                    ],
+                    [[1, "Düşük", "Hızlı"], [2, "Yüksek", "Detaylı"]],
+                    2,
+                    [1],
+                ],
+                [
+                    [
+                        "",
+                        8,
+                        False,
+                        None,
+                        "Karbon",
+                        "4 Karbon",
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Kodlama",
+                        None,
+                        [1, "ultra"],
+                    ],
+                    [[1, "Düşük", "Hızlı"]],
+                    1,
+                    [1],
+                ],
+                [
+                    [
+                        "",
+                        7,
+                        False,
+                        None,
+                        "CanvasOnly",
+                        "CanvasOnly",
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "Other",
+                    ],
+                    None,
+                    None,
+                    [2],
+                ],
+            ],
+        ]
+        rpc_text = json.dumps([["wrb.fr", "otAQ7b", json.dumps(body)]]) + "\n"
+
+        # GraphQL is bypassed entirely when otAQ7b carries body[24] policy.
+        session = AsyncGeminiClient(Path("unused"))
+        session.rpc_path_prefix = "/_/BardChatUi/"
+        session.batch = AsyncMock(return_value=SimpleNamespace(text=rpc_text))
+        session._graphql_post = AsyncMock(
+            side_effect=AssertionError("GraphQL should not be called")
+        )
+
+        models = await session.discover_models()
+        self.assertEqual([m.id for m in models], ["gemini-auto", "gemini-hydrogen", "gemini-neon"])
+        self.assertEqual([m.title for m in models], ["Otomatik", "4 Hydrogen", "Neon"])
+        hydrogen = models[1]
+        self.assertEqual([e.id for e in hydrogen.efforts], ["standard", "medium", "extended"])
+        self.assertEqual(hydrogen.default_effort, "standard")
+        self.assertIsNone(hydrogen.metadata["selector_id"])
+        neon = models[2]
+        self.assertEqual([e.id for e in neon.efforts], ["standard", "extended"])
+        self.assertEqual(neon.default_effort, "extended")
+        self.assertEqual(neon.metadata["selector_id"], "e6fa609c3fa255c0")
+
+        # parse_model_catalog also falls back to embedded policy when status is None/missing.
+        self.assertEqual(
+            [m.id for m in parse_model_catalog(None, rpc_text)], [m.id for m in models]
+        )
+        self.assertEqual([m.id for m in parse_model_catalog({}, rpc_text)], [m.id for m in models])
+
     async def test_uploads_use_local_paths_serially_and_close_mime(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = [Path(directory) / name for name in ("one.txt", "two.txt")]
