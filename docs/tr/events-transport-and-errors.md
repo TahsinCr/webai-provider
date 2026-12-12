@@ -1,4 +1,4 @@
-[← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · [Belge Haritası](README.md) · [Sonraki: 06 · API Başvuru Kartı →](api-reference.md)
+[← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · [Belge Haritası](README.md) · [Sonraki: 06 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)
 
 # 05 · Olaylar, Düşük Seviye Transport, Frame Çözücüler ve Hata Yönetimi
 
@@ -243,4 +243,4 @@ durations_ms, counters = timing.snapshot()
 
 ---
 
-[← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · [Belge Haritası](README.md) · **Sonraki:** [06 · API Başvuru Kartı →](api-reference.md)
+[← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · [Belge Haritası](README.md) · **Sonraki:** [06 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)

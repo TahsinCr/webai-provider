@@ -1,6 +1,6 @@
-[← Previous: 06 · Quick API Reference](api-reference.md) · [Documentation Map](README.md) · [Next: 08 · Audio and Speech-to-Text →](audio-and-transcription.md)
+[← Previous: 05 · Events, Transport, and Errors](events-transport-and-errors.md) · [Documentation Map](README.md) · [Next: 07 · Audio and Speech-to-Text →](audio-and-transcription.md)
 
-# 07 · Tools and Deep Research
+# 06 · Tools and Deep Research
 
 > **Added in v2.1.0:** Explicit tool contracts, Deep Research lifecycle APIs, and `Artifact` inline helpers were introduced in `v2.1.0`.
 
@@ -201,4 +201,4 @@ response = await op.wait()
 
 ---
 
-[← Previous: 06 · Quick API Reference](api-reference.md) · [Documentation Map](README.md) · [Next: 08 · Audio and Speech-to-Text →](audio-and-transcription.md)
+[← Previous: 05 · Events, Transport, and Errors](events-transport-and-errors.md) · [Documentation Map](README.md) · **Next:** [07 · Audio and Speech-to-Text →](audio-and-transcription.md)

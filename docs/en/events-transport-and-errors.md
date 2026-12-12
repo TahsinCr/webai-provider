@@ -1,4 +1,4 @@
-[← Previous: 04 · Provider Guides](provider-guides.md) · [Documentation Map](README.md) · [Next: 06 · Quick API Reference →](api-reference.md)
+[← Previous: 04 · Provider Guides](provider-guides.md) · [Documentation Map](README.md) · [Next: 06 · Tools and Deep Research →](tools-and-deep-research.md)
 
 # 05 · Events, Low-Level Transport, Frame Decoders, and Error Recovery
 
@@ -243,4 +243,4 @@ durations_ms, counters = timing.snapshot()
 
 ---
 
-[← Previous: 04 · Provider Guides](provider-guides.md) · [Documentation Map](README.md) · **Next:** [06 · Quick API Reference →](api-reference.md)
+[← Previous: 04 · Provider Guides](provider-guides.md) · [Documentation Map](README.md) · **Next:** [06 · Tools and Deep Research →](tools-and-deep-research.md)

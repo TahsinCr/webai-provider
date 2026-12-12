@@ -19,9 +19,9 @@
 
 - İlk bağlantıyı kurmak için [Başlangıç ve hesaplar](getting-started.md) rehberini izle. Tarayıcı oturumunu bağlayıp ilk mesajı gönderirsin.
 - Bir uygulamaya akış ekliyorsan [Sohbetler, yanıtlar ve akış](chats-and-streaming.md) rehberinde metin güncellemelerini, üretim sonunu ve kesin işlem sonucunu nasıl izleyeceğini bulabilirsin.
-- Bir metot imzası veya dönüş tipi arıyorsan [API başvurusuna](api-reference.md) geç. Sağlayıcılar arasındaki farklar için [sağlayıcı rehberlerine](provider-guides.md) bak.
 - Web araması, görsel üretimi veya çok adımlı derin araştırma kullanmak için [Araçlar ve Derin Araştırma](tools-and-deep-research.md) rehberine geç.
 - Ses dosyalarını veya canlı ses akışlarını metne çevirmek için [Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) rehberine bak.
+- Bir metot imzası veya dönüş tipi arıyorsan [API başvurusuna](api-reference.md) geç. Sağlayıcılar arasındaki farklar için [sağlayıcı rehberlerine](provider-guides.md) bak.
 
 [Yukarı dön](#konu-dizini)
 
@@ -36,9 +36,9 @@
 | **[03 · Modeller ve Projeler](models-and-projects.md)** | Model kataloğu (`300 sn` TTL), `Models` katmanları, düşünme eforu seçimi, statik kataloglar, projeler, proje talimatları ve proje dosya/metin ekleri. |
 | **[04 · Sağlayıcı Rehberleri](provider-guides.md)** | ChatGPT (`memory_share`, `move_to(None)`, `BrowserSession`), Claude (organizasyon keşfi, web search), Gemini (`OSID` çerezleri, `GeminiNotebooks`, yükleme izolasyonu) ve Grok (`assets.grok.com`, `RateLimited`). |
 | **[05 · Olaylar, Transport ve Hatalar](events-transport-and-errors.md)** | `EventBus` abonelikleri, `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`), SSE/JSPB frame çözücüler, hata hiyerarşisi ve `SendTiming`. |
-| **[06 · API Başvuru Kartı](api-reference.md)** | Sık kullanılan imzalar, dönüş tipleri, akış olayları ve istisnalar. |
-| **[07 · Araçlar ve Derin Araştırma](tools-and-deep-research.md)** | `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `response.research` yaşam döngüsü ve `Artifact` yardımcıları. |
-| **[08 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md)** | `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, `limits`), sağlayıcı seçenekleri ve ses hataları. |
+| **[06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md)** | `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `response.research` yaşam döngüsü ve `Artifact` yardımcıları. |
+| **[07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md)** | `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, `limits`), sağlayıcı seçenekleri ve ses hataları. |
+| **[08 · API Başvuru Kartı](api-reference.md)** | Sık kullanılan imzalar, dönüş tipleri, akış olayları ve istisnalar. |
 
 [Yukarı dön](#konu-dizini)
 

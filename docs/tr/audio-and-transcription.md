@@ -1,6 +1,6 @@
-[← Önceki: 07 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md)
+[← Önceki: 06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Hızlı API Başvuru Kartı →](api-reference.md)
 
-# 08 · Ses ve Konuşmayı Metne Çevirme (`provider.audio`)
+# 07 · Ses ve Konuşmayı Metne Çevirme (`provider.audio`)
 
 > **v2.3.0 ile eklendi:** ChatGPT, Claude, Gemini ve Grok için ek bağımlılıksız konuşmayı metne çevirme (`Capability.TRANSCRIBE` ve `provider.audio`) API'leri `v2.3.0` sürümünde eklendi.
 
@@ -179,4 +179,4 @@ Somut sağlayıcı sınıflarındaki (`ChatGPTWebAIProvider`, `ClaudeWebAIProvid
 
 ---
 
-[← Önceki: 07 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md)
+[← Önceki: 06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md) · **Sonraki:** [08 · Hızlı API Başvuru Kartı →](api-reference.md)

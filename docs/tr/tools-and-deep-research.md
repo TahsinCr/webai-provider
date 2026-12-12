@@ -1,6 +1,6 @@
-[← Önceki: 06 · Hızlı API Başvuru Kartı](api-reference.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Ses ve Konuşmayı Metne Çevirme →](audio-and-transcription.md)
+[← Önceki: 05 · Olaylar, Transport ve Hatalar](events-transport-and-errors.md) · [Belge Haritası](README.md) · [Sonraki: 07 · Ses ve Konuşmayı Metne Çevirme →](audio-and-transcription.md)
 
-# 07 · Araçlar ve Derin Araştırma
+# 06 · Araçlar ve Derin Araştırma
 
 > **v2.1.0 ile eklendi:** Açık araç sözleşmeleri, Derin Araştırma yaşam döngüsü API'leri ve `Artifact` okuma/kaydetme yardımcıları `v2.1.0` sürümünde eklendi.
 
@@ -201,4 +201,4 @@ response = await op.wait()
 
 ---
 
-[← Önceki: 06 · Hızlı API Başvuru Kartı](api-reference.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Ses ve Konuşmayı Metne Çevirme →](audio-and-transcription.md)
+[← Önceki: 05 · Olaylar, Transport ve Hatalar](events-transport-and-errors.md) · [Belge Haritası](README.md) · **Sonraki:** [07 · Ses ve Konuşmayı Metne Çevirme →](audio-and-transcription.md)

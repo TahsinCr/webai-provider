@@ -1,6 +1,6 @@
-[← Previous: 07 · Tools and Deep Research](tools-and-deep-research.md) · [Documentation Map](README.md)
+[← Previous: 06 · Tools and Deep Research](tools-and-deep-research.md) · [Documentation Map](README.md) · [Next: 08 · Quick API Reference →](api-reference.md)
 
-# 08 · Audio and Speech-to-Text (`provider.audio`)
+# 07 · Audio and Speech-to-Text (`provider.audio`)
 
 > **Added in v2.3.0:** Zero-dependency speech-to-text (`Capability.TRANSCRIBE` and `provider.audio`) across ChatGPT, Claude, Gemini, and Grok was introduced in `v2.3.0`.
 
@@ -179,4 +179,4 @@ Calling `transcribe()`, `transcribe_stream()`, or `session()` on concrete provid
 
 ---
 
-[← Previous: 07 · Tools and Deep Research](tools-and-deep-research.md) · [Documentation Map](README.md)
+[← Previous: 06 · Tools and Deep Research](tools-and-deep-research.md) · [Documentation Map](README.md) · **Next:** [08 · Quick API Reference →](api-reference.md)

@@ -1,6 +1,6 @@
-[← Önceki: 05 · Olaylar, Transport ve Hatalar](events-transport-and-errors.md) · [Belge Haritası](README.md) · [Sonraki: 07 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)
+[← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md)
 
-# 06 · Hızlı API Başvuru Kartı
+# 08 · Hızlı API Başvuru Kartı
 
 Günlük kullanımda başvurulan kurucular, koleksiyon işlemleri, akış olayları ve istisnalar. Kullanım akışları ve örnekler için [belge haritasına](README.md), paket kökünden dışa aktarılan adların tam listesi için [paket tanımına](../../webaiprovider/__init__.py) bak.
 
@@ -127,7 +127,7 @@ Uzak koleksiyonlar sağlayıcıdan kayıt getirir. Yanıtın `parts`, `sources` 
 
 ## Araçlar ve Derin Araştırma
 
-Yetenek matrisi ve kullanım örnekleri için [07 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) rehberine bak.
+Yetenek matrisi ve kullanım örnekleri için [06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) rehberine bak.
 
 - **Araçlar (`from webaiprovider import ...`):** `Tool`, `WebSearchTool()`, `ImageGenerationTool()`, `DeepResearchTool(auto_start=False)`
 - **Gemini Aracı (`from webaiprovider.providers.gemini import ...`):** `GeminiDeepResearchTool(auto_start=False, sources=DeepResearchSources.WEB)`, `DeepResearchSources` (`WEB`, `CHAT`, `WEB_AND_CHAT`)
@@ -191,7 +191,7 @@ Yetenek matrisi ve kullanım örnekleri için [07 · Araçlar ve Derin Araştır
 
 ## Ses ve Konuşmayı Metne Çevirme
 
-Sağlayıcı limitleri ve örnekler için [08 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) rehberine bak.
+Sağlayıcı limitleri ve örnekler için [07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) rehberine bak.
 
 - **`AudioCollection` / `AsyncAudioCollection`** (`provider.audio`; sağlayıcıya özel alt sınıflar: `ChatGPTAudio`/`AsyncChatGPTAudio`, `ClaudeAudio`/`AsyncClaudeAudio`, `GeminiAudio`/`AsyncGeminiAudio`, `GrokAudio`/`AsyncGrokAudio`):
   - `limits -> AudioLimits`
@@ -233,4 +233,4 @@ Sağlayıcı limitleri ve örnekler için [08 · Ses ve Konuşmayı Metne Çevir
 
 ---
 
-[← Önceki: 05 · Olaylar, Transport ve Hatalar](events-transport-and-errors.md) · [Belge Haritası](README.md) · [Sonraki: 07 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)
+[← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md)

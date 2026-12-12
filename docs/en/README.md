@@ -19,9 +19,9 @@
 
 - To make your first connection, start with [Getting Started and Accounts](getting-started.md). You will connect a browser session and send your first prompt.
 - If you are wiring live streaming into an application, see [Chats, Responses, and Streaming](chats-and-streaming.md) to track incremental text updates, generation completion, and the final verified result.
-- If you already know the concept and just need a signature or return type, jump straight to the [API Reference](api-reference.md). For platform-specific quirks, check the [Provider Guides](provider-guides.md).
 - To use web search, image generation, or multi-step deep research, see [Tools and Deep Research](tools-and-deep-research.md).
 - To transcribe audio files or live streams, see [Audio and Speech-to-Text](audio-and-transcription.md).
+- If you already know the concept and just need a signature or return type, jump straight to the [API Reference](api-reference.md). For platform-specific quirks, check the [Provider Guides](provider-guides.md).
 
 [Back to top](#contents)
 
@@ -36,9 +36,9 @@
 | **[03 · Models and Projects](models-and-projects.md)** | Model catalog discovery (`300 s` TTL), `Models` tiers, reasoning effort selection, static catalogs, projects, project instructions, and project file/text attachments. |
 | **[04 · Provider Guides](provider-guides.md)** | ChatGPT (`memory_share`, `move_to(None)`, `BrowserSession`), Claude (organization discovery, web search), Gemini (`OSID` cookies, `GeminiNotebooks`, upload isolation), and Grok (`assets.grok.com`, `RateLimited`). |
 | **[05 · Events, Transport, and Errors](events-transport-and-errors.md)** | `EventBus` subscriptions, `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`), SSE/JSPB frame decoders, error hierarchy, and `SendTiming`. |
-| **[06 · Quick API Reference](api-reference.md)** | Everyday constructors, collection methods, stream events, transport types, and exceptions. |
-| **[07 · Tools and Deep Research](tools-and-deep-research.md)** | `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `response.research` lifecycle, and `Artifact` helpers. |
-| **[08 · Audio and Speech-to-Text](audio-and-transcription.md)** | `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, `limits`), provider speech options, and streaming errors. |
+| **[06 · Tools and Deep Research](tools-and-deep-research.md)** | `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `response.research` lifecycle, and `Artifact` helpers. |
+| **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, `limits`), provider speech options, and streaming errors. |
+| **[08 · Quick API Reference](api-reference.md)** | Everyday constructors, collection methods, stream events, transport types, and exceptions. |
 
 [Back to top](#contents)
 

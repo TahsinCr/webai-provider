@@ -1,6 +1,6 @@
-[← Previous: 05 · Events, Transport, and Errors](events-transport-and-errors.md) · [Documentation Map](README.md) · [Next: 07 · Tools and Deep Research →](tools-and-deep-research.md)
+[← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md)
 
-# 06 · Quick API Reference
+# 08 · Quick API Reference
 
 Everyday constructors, collection operations, stream events, and exceptions. For walkthroughs and examples, see the [Documentation Map](README.md); for the full list of root exports, see the [package entrypoint](../../webaiprovider/__init__.py).
 
@@ -127,7 +127,7 @@ Remote collections fetch records from the provider. A response's `parts`, `sourc
 
 ## Tools and Deep Research
 
-See [07 · Tools and Deep Research](tools-and-deep-research.md) for capability matrices and usage examples.
+See [06 · Tools and Deep Research](tools-and-deep-research.md) for capability matrices and usage examples.
 
 - **Tools (`from webaiprovider import ...`):** `Tool`, `WebSearchTool()`, `ImageGenerationTool()`, `DeepResearchTool(auto_start=False)`
 - **Gemini Tool (`from webaiprovider.providers.gemini import ...`):** `GeminiDeepResearchTool(auto_start=False, sources=DeepResearchSources.WEB)`, `DeepResearchSources` (`WEB`, `CHAT`, `WEB_AND_CHAT`)
@@ -191,7 +191,7 @@ See [07 · Tools and Deep Research](tools-and-deep-research.md) for capability m
 
 ## Audio and Speech-to-Text
 
-See [08 · Audio and Speech-to-Text](audio-and-transcription.md) for provider limits and examples.
+See [07 · Audio and Speech-to-Text](audio-and-transcription.md) for provider limits and examples.
 
 - **`AudioCollection` / `AsyncAudioCollection`** (`provider.audio`; specialized as `ChatGPTAudio`/`AsyncChatGPTAudio`, `ClaudeAudio`/`AsyncClaudeAudio`, `GeminiAudio`/`AsyncGeminiAudio`, `GrokAudio`/`AsyncGrokAudio`):
   - `limits -> AudioLimits`
@@ -233,4 +233,4 @@ See [08 · Audio and Speech-to-Text](audio-and-transcription.md) for provider li
 
 ---
 
-[← Previous: 05 · Events, Transport, and Errors](events-transport-and-errors.md) · [Documentation Map](README.md) · [Next: 07 · Tools and Deep Research →](tools-and-deep-research.md)
+[← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md)
