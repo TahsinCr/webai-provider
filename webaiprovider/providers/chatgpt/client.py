@@ -24,7 +24,12 @@ from ...transport import HTTPTransport, Transport, TransportConfig
 from ...transport.frames import SSEFrameDecoder
 from ...transport.http import _message_stream, _wait_for_stream_head
 from .auth import BrowserSession
-from .base import BaseChatGPTClient, BaseChatGPTProjectEditor, _ChatGPTSSEProcessor
+from .base import (
+    BaseChatGPTClient,
+    BaseChatGPTProjectEditor,
+    _ChatGPTSSEProcessor,
+    _is_short_turn_without_attachments,
+)
 from .catalogs import parse_model_catalog
 from .constants import CHATGPT_ORIGIN, DEFAULT_PAGE_SIZE
 from .errors import ChatGPTAuthenticationError, ChatGPTError
@@ -473,7 +478,8 @@ class ChatGPTClient(BaseChatGPTClient):
         headers.update(self.create_sentinel_headers())
 
         sse_started = time.perf_counter_ns() if timing is not None else None
-        processor = _ChatGPTSSEProcessor(conv_id, timing)
+        short_turn = _is_short_turn_without_attachments(conv_id, body)
+        processor = _ChatGPTSSEProcessor(conv_id, timing, short_turn_without_attachments=short_turn)
         try:
             with self._tracked_stream(
                 "POST",
@@ -489,7 +495,23 @@ class ChatGPTClient(BaseChatGPTClient):
                 processor.response_opened = time.perf_counter_ns() if timing is not None else None
                 if processor.response_opened is not None and sse_started is not None:
                     timing.record("sse_connect_ms", processor.response_opened - sse_started)
-                self._check_stream_response(response)
+                err_body = b""
+                if response.status_code in (400, 413):
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in response.iter_bytes():
+                        if not chunk:
+                            continue
+                        chunks.append(chunk[: 65536 - total])
+                        total += len(chunks[-1])
+                        if total >= 65536:
+                            break
+                    err_body = b"".join(chunks)
+                self._check_stream_response(
+                    response,
+                    body_bytes=err_body,
+                    short_turn_without_attachments=short_turn,
+                )
                 decoder = SSEFrameDecoder(max_event_bytes=16 * 1024 * 1024)
                 for frame in decoder.decode(response.iter_bytes()):
                     if frame is _STREAM_PAUSED:

@@ -24,7 +24,12 @@ from ...resources.message.types import MessageAction
 from ...transport import AsyncHTTPTransport, AsyncTransport, TransportConfig
 from ...transport.frames import SSEFrameDecoder
 from .auth import BrowserSession
-from .base import BaseChatGPTClient, BaseChatGPTProjectEditor, _ChatGPTSSEProcessor
+from .base import (
+    BaseChatGPTClient,
+    BaseChatGPTProjectEditor,
+    _ChatGPTSSEProcessor,
+    _is_short_turn_without_attachments,
+)
 from .catalogs import parse_model_catalog
 from .constants import CHATGPT_ORIGIN, DEFAULT_PAGE_SIZE
 from .errors import ChatGPTAuthenticationError, ChatGPTError
@@ -569,7 +574,10 @@ class AsyncChatGPTClient(BaseChatGPTClient):
     ) -> tuple[str, list[dict[str, Any]]]:
         timing = current_send_timing()
         sse_started = time.perf_counter_ns() if timing is not None else None
-        processor = _ChatGPTSSEProcessor(conversation_id, timing)
+        short_turn = _is_short_turn_without_attachments(conversation_id, body)
+        processor = _ChatGPTSSEProcessor(
+            conversation_id, timing, short_turn_without_attachments=short_turn
+        )
         accepts_bound = bool(on_event is not None and getattr(on_event, "_accepts_bound", False))
         await self.ensure_auth()
         async with self._tracked_stream(
@@ -583,7 +591,23 @@ class AsyncChatGPTClient(BaseChatGPTClient):
             processor.response_opened = time.perf_counter_ns() if timing is not None else None
             if processor.response_opened is not None and sse_started is not None:
                 timing.record("sse_connect_ms", processor.response_opened - sse_started)
-            self._check_stream_response(response)
+            err_body = b""
+            if response.status_code in (400, 413):
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    if not chunk:
+                        continue
+                    chunks.append(chunk[: 65536 - total])
+                    total += len(chunks[-1])
+                    if total >= 65536:
+                        break
+                err_body = b"".join(chunks)
+            self._check_stream_response(
+                response,
+                body_bytes=err_body,
+                short_turn_without_attachments=short_turn,
+            )
             decoder = SSEFrameDecoder(max_event_bytes=16 * 1024 * 1024)
             async for frame in decoder.decode_async(response.aiter_bytes()):
                 done, emitted = processor.feed_frame(frame.data, accepts_bound=accepts_bound)

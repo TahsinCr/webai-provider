@@ -5,7 +5,11 @@ import unittest
 from types import SimpleNamespace
 
 from webaiprovider import ChatRateLimit, PromptTooLong, RateLimited
-from webaiprovider.providers.chatgpt.base import BaseChatGPTClient, _ChatGPTSSEProcessor
+from webaiprovider.providers.chatgpt.base import (
+    BaseChatGPTClient,
+    _ChatGPTSSEProcessor,
+    _is_short_turn_without_attachments,
+)
 from webaiprovider.providers.claude.base import _ClaudeSSEProcessor
 from webaiprovider.providers.gemini.errors import GeminiGenerationRejected
 from webaiprovider.providers.gemini.generation import _GeminiFrameProcessor
@@ -112,6 +116,78 @@ class LimitErrorTests(unittest.TestCase):
         self.assertEqual(
             str(http_ctx.exception),
             "ChatGPT prompt exceeds the maximum allowed length. Shorten the prompt and try again.",
+        )
+
+        with self.assertRaises(ChatRateLimit):
+            fake_client._check_stream_response(
+                SimpleNamespace(status_code=413, headers={}),
+                body_bytes=json.dumps(
+                    {
+                        "detail": {
+                            "code": "context_length_exceeded",
+                            "message": "You have reached the maximum length for this conversation.",
+                        }
+                    }
+                ).encode("utf-8"),
+            )
+
+        with self.assertRaises(ChatRateLimit):
+            fake_client._check_stream_response(
+                SimpleNamespace(status_code=413, headers={}),
+                body_bytes=json.dumps(
+                    {
+                        "detail": {
+                            "code": "message_length_exceeds_limit",
+                            "message": "The message you submitted was too long, please reload the conversation and submit something shorter.",
+                        }
+                    }
+                ).encode("utf-8"),
+                short_turn_without_attachments=True,
+            )
+
+        with self.assertRaises(ChatRateLimit):
+            fake_client._check_stream_response(
+                SimpleNamespace(status_code=413, headers={}),
+                short_turn_without_attachments=True,
+            )
+
+        short_proc = _ChatGPTSSEProcessor("conv-1", None, short_turn_without_attachments=True)
+        with self.assertRaises(ChatRateLimit):
+            short_proc.feed_frame(
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "message_length_exceeds_limit",
+                            "detail": "The message you submitted was too long, please reload the conversation and submit something shorter.",
+                        }
+                    }
+                )
+            )
+
+        self.assertTrue(
+            _is_short_turn_without_attachments(
+                "conv-1",
+                {"messages": [{"content": {"parts": ["hello"]}, "metadata": {}}]},
+            )
+        )
+        self.assertFalse(
+            _is_short_turn_without_attachments(
+                None,
+                {"messages": [{"content": {"parts": ["hello"]}, "metadata": {}}]},
+            )
+        )
+        self.assertFalse(
+            _is_short_turn_without_attachments(
+                "conv-1",
+                {
+                    "messages": [
+                        {
+                            "content": {"parts": ["hello"]},
+                            "metadata": {"attachments": [{"id": "file-1"}]},
+                        }
+                    ]
+                },
+            )
         )
 
         oversized = [
