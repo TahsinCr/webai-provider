@@ -355,6 +355,51 @@ class ChatGPTToolsTests(unittest.TestCase):
             [(event["tool"], event["text"]) for event in emitted], [("search", "Result")]
         )
 
+    def test_tool_multimodal_image_stream_completes_without_visible_assistant_text(self) -> None:
+        parser = _ChatGPTSSEProcessor("conv_img", None)
+        tool_msg = {
+            "id": "tool_img_1",
+            "author": {"role": "tool", "name": "t2uay3k.sj1i4kz"},
+            "recipient": "all",
+            "channel": "commentary",
+            "content": {
+                "content_type": "multimodal_text",
+                "parts": [
+                    {
+                        "content_type": "image_asset_pointer",
+                        "asset_pointer": "sediment://file_00000000abc",
+                        "width": 1024,
+                        "height": 1024,
+                    }
+                ],
+            },
+            "status": "finished_successfully",
+        }
+        hidden_assistant_msg = {
+            "id": "asst_hidden_1",
+            "author": {"role": "assistant"},
+            "recipient": "all",
+            "channel": "final",
+            "content": {"content_type": "text", "parts": [""]},
+            "metadata": {"is_visually_hidden_from_conversation": True},
+            "status": "finished_successfully",
+        }
+        done_1, emitted_1 = parser.feed_frame(
+            json.dumps({"message": tool_msg}), accepts_bound=False
+        )
+        done_2, _ = parser.feed_frame(
+            json.dumps({"message": hidden_assistant_msg}), accepts_bound=False
+        )
+        done_3, emitted_3 = parser.feed_frame("[DONE]", accepts_bound=False)
+        self.assertFalse(done_1)
+        self.assertFalse(done_2)
+        self.assertEqual(emitted_1, [])
+        self.assertTrue(done_3)
+        self.assertIn({"type": "response_complete"}, emitted_3)
+        conv_id, messages = parser.finish()
+        self.assertEqual(conv_id, "conv_img")
+        self.assertIn(tool_msg, messages)
+
 
 if __name__ == "__main__":
     unittest.main()

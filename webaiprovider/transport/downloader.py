@@ -132,7 +132,12 @@ class _NativeDownloadResponse:
         self.headers = response.headers
         self.response = response
 
-    def iter_bytes(self, chunk_size: int = 65536):
+    def iter_bytes(self, chunk_size: int | None = None):
+        if chunk_size is None:
+            try:
+                return self.response.iter_content()
+            except TypeError:
+                return self.response.iter_content(65536)
         return self.response.iter_content(chunk_size=chunk_size)
 
 
