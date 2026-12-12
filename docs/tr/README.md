@@ -1,4 +1,4 @@
-# WebAI Provider Türkçe Belgeleri (v2.2.3)
+# WebAI Provider Türkçe Belgeleri (v2.3.0)
 
 `webai-provider`, **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla Python üzerinden çalışmanı sağlayan bağımsız bir istemci kütüphanesidir. Aynı nesne modeli üzerinde hem doğrudan bloklayan (senkron) hem de `asyncio` tabanlı (asenkron) arayüz sunar.
 
@@ -21,6 +21,7 @@
 - Bir uygulamaya akış ekliyorsan [Sohbetler, yanıtlar ve akış](chats-and-streaming.md) rehberinde metin güncellemelerini, üretim sonunu ve kesin işlem sonucunu nasıl izleyeceğini bulabilirsin.
 - Bir metot imzası veya dönüş tipi arıyorsan [API başvurusuna](api-reference.md) geç. Sağlayıcılar arasındaki farklar için [sağlayıcı rehberlerine](provider-guides.md) bak.
 - Web araması, görsel üretimi veya çok adımlı derin araştırma kullanmak için [Araçlar ve Derin Araştırma](tools-and-deep-research.md) rehberine geç.
+- Ses dosyalarını veya canlı ses akışlarını metne çevirmek için [Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) rehberine bak.
 
 [Yukarı dön](#konu-dizini)
 
@@ -37,6 +38,7 @@
 | **[05 · Olaylar, Transport ve Hatalar](events-transport-and-errors.md)** | `EventBus` abonelikleri, `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`), SSE/JSPB frame çözücüler, hata hiyerarşisi ve `SendTiming`. |
 | **[06 · API Başvuru Kartı](api-reference.md)** | Sık kullanılan imzalar, dönüş tipleri, akış olayları ve istisnalar. |
 | **[07 · Araçlar ve Derin Araştırma](tools-and-deep-research.md)** | `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `response.research` yaşam döngüsü ve `Artifact` yardımcıları. |
+| **[08 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md)** | `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, `limits`), sağlayıcı seçenekleri ve ses hataları. |
 
 [Yukarı dön](#konu-dizini)
 
@@ -59,6 +61,7 @@
 | Web araması (`Capability.WEB_SEARCH`) | Evet | Evet | Evet | Evet |
 | Görsel üretimi (`Capability.IMAGE_GENERATION`) | Evet | Hayır | Evet | Evet |
 | Derin araştırma (`Capability.DEEP_RESEARCH`) | Evet | Hayır | Evet | Hayır |
+| Konuşmayı metne çevirme (`Capability.TRANSCRIBE`) | Evet *(300 sn / 4 MiB)* | Evet *(600 sn)* | Evet *(210 sn / oto-16 kHz)* | Evet *(istemci sınırı yok)* |
 | İstem/sohbet dosya sınırı | 10 dosya · 512 MiB *(görsel 20 MiB, tablo 50 MiB)* | 20 dosya (sohbet) · 30 MiB *(belirli uzantılar)* | 10 dosya · 100 MiB *(video 2 GiB)* | 10 dosya · 3 MiB *(toplam 10 MiB, belge/kod)* |
 
 [Yukarı dön](#konu-dizini)

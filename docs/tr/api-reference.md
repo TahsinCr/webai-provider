@@ -16,6 +16,7 @@ Günlük kullanımda başvurulan kurucular, koleksiyon işlemleri, akış olayla
 - [Akış Operasyonları, Olaylar ve Kancalar](#akış-operasyonları-olaylar-ve-kancalar)
 - [Modeller ve Efor Seçimi](#modeller-ve-efor-seçimi)
 - [Projeler ve Proje Ekleri](#projeler-ve-proje-ekleri)
+- [Ses ve Konuşmayı Metne Çevirme](#ses-ve-konuşmayı-metne-çevirme)
 - [Transport, Frame Çözücüler ve Zamanlama](#transport-frame-çözücüler-ve-zamanlama)
 - [İstisnalar](#istisnalar)
 
@@ -65,7 +66,7 @@ from webaiprovider import (
 `WebAIProvider(account)` ve `AsyncWebAIProvider(account)` hesap türüne göre somut sağlayıcıyı seçer. Sağlayıcıya özel tipleri ve seçenekleri IDE’de görmek için ilgili somut sınıfı doğrudan kullan. Örneğin `ChatGPTWebAIProvider` üzerinden açılan projelerde `memory_share` ayarlanabilir. Ayrıntılar [sağlayıcı rehberinde](provider-guides.md).
 
 **Ortak Özellikler ve Metotlar (Async'te G/Ç çağrıları `await` edilir):**
-- Özellikler: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `events`, `hooks`, `transport`
+- Özellikler: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`
 - `open() -> Self`, `close() -> None` (`with` / `async with` destekli)
 - `ask(prompt, *, model=None, attachments=None) -> Response`
 - `authenticate() -> SessionStatus`, `session_status() -> SessionStatus`, `forget_session() -> SessionStatus` (`SessionStatus`, `SessionState`: `from webaiprovider.accounts.status import SessionState, SessionStatus`)
@@ -73,7 +74,7 @@ from webaiprovider import (
 - `upload_file(path) -> dict[str, Any]`, `conversation_attachment_count(conversation_id) -> int | None`
 - `project_options(project_id=None) -> ProjectOptions`, `update_project(project: ProjectData) -> ProjectData`
 - `LifecycleState`: `CREATED`, `OPENING`, `OPEN`, `OPEN_FAILED`, `CLOSING`, `CLOSED`, `CLOSE_FAILED`
-- `Capability`: `CHAT`, `TEMPORARY`, `HISTORY`, `RENAME`, `DELETE`, `AUTH`, `ATTACHMENTS`, `RESOURCES`, `PROJECTS`, `PROJECT_CREATE`, `PROJECT_UPDATE`, `PROJECT_DELETE`, `PROJECT_MEMBERSHIP`, `MODELS`, `EFFORT`, `MESSAGE_EDIT`, `MESSAGE_RETRY`, `CHAT_BRANCH` *(Not: `EFFORT` yeteneği ChatGPT, Claude ve Gemini'de vardır; Grok'ta yoktur.)*
+- `Capability`: `CHAT`, `TEMPORARY`, `HISTORY`, `RENAME`, `DELETE`, `AUTH`, `ATTACHMENTS`, `RESOURCES`, `PROJECTS`, `PROJECT_CREATE`, `PROJECT_UPDATE`, `PROJECT_DELETE`, `PROJECT_MEMBERSHIP`, `MODELS`, `EFFORT`, `MESSAGE_EDIT`, `MESSAGE_RETRY`, `CHAT_BRANCH`, `WEB_SEARCH`, `IMAGE_GENERATION`, `DEEP_RESEARCH`, `TRANSCRIBE` *(Not: `EFFORT` yeteneği ChatGPT, Claude ve Gemini'de vardır; Grok'ta yoktur.)*
 
 [Yukarı dön](#konu-dizini)
 
@@ -188,6 +189,23 @@ Yetenek matrisi ve kullanım örnekleri için [07 · Araçlar ve Derin Araştır
 
 ---
 
+## Ses ve Konuşmayı Metne Çevirme
+
+Sağlayıcı limitleri ve örnekler için [08 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) rehberine bak.
+
+- **`AudioCollection` / `AsyncAudioCollection`** (`provider.audio`; sağlayıcıya özel alt sınıflar: `ChatGPTAudio`/`AsyncChatGPTAudio`, `ClaudeAudio`/`AsyncClaudeAudio`, `GeminiAudio`/`AsyncGeminiAudio`, `GrokAudio`/`AsyncGrokAudio`):
+  - `limits -> AudioLimits`
+  - `inspect(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`
+  - `validate(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`
+  - `transcribe(audio, *, language=None, format=None, sample_rate=None, channels=None, timeout=None, **options) -> TranscriptionResult`
+  - `transcribe_stream(chunks, *, language=None, format=AudioFormat.PCM16, sample_rate=None, channels=1, timeout=None, **options) -> Iterator[TranscriptionEvent]` / `AsyncIterator[TranscriptionEvent]`
+  - `session(*, language=None, format=AudioFormat.PCM16, sample_rate=None, channels=1, timeout=None, **options) -> TranscriptionSession` / `AsyncTranscriptionSession`
+- **Ses Tipleri ve Oturumlar:** `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
+
+[Yukarı dön](#konu-dizini)
+
+---
+
 ## Transport, Frame Çözücüler ve Zamanlama
 
 - **`webaiprovider.transport`:** `TransportConfig(timeout=(10.0, 50.0), max_response_bytes=67_108_864, max_stream_bytes=None)` *(toplam akış boyutu varsayılan olarak sınırsızdır)*, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `parse_retry_after`
@@ -202,7 +220,7 @@ Yetenek matrisi ve kullanım örnekleri için [07 · Araçlar ve Derin Araştır
 ## İstisnalar
 
 - **`from webaiprovider import ...`:**
-  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `UnsupportedOperationError`
+  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `AudioValidationError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `TranscriptionError`, `UnsupportedOperationError`
 - **`from webaiprovider.errors import ...`:**
   Yukarıdakilere ek olarak `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `CompatibilityError` ve tüm `Profile*` alt sınıfları (`ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`).
 - **Sağlayıcı modülleri:**

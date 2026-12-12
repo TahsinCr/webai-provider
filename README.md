@@ -12,7 +12,7 @@
 
 Independent Python clients for ChatGPT, Gemini, Claude, and Grok web sessions. The API provides matching asynchronous and blocking interfaces, typed model references, and streaming message operations.
 
-> [English documentation][docs] covers installation, chat streaming, model selection, project management, [tools & deep research][tools-docs], and the API reference.
+> [English documentation][docs] covers installation, chat streaming, model selection, project management, [tools & deep research][tools-docs], [audio transcription][audio-docs], and the API reference.
 
 > **Note:** Available models, features, and usage limits depend on your web AI subscription and account tier. Provider websites and private web protocols can change without notice. This project is independent and is not affiliated with the providers.
 
@@ -85,6 +85,7 @@ with ChatGPTWebAIProvider(account) as provider:
 - Subscribe to `collection.read.completed` for one batch of item identities per successful remote read and to `collection.changed` for confirmed creates, updates, and deletes. Both events put an `items` list in `event.metadata["payload"]`. The envelope carries the account and, for nested collections, the parent resource ID. Message revisions use the chat scope. Payloads omit message text, file bodies, and credentials. Local collections use stable snapshots without publishing provider events.
 - Project, attachment, retry, edit, branching, and chat-move capabilities vary by provider. Provider-specific chat classes expose only their supported operations; unsupported actions raise a typed `WebAIProviderError` such as `FeatureUnavailable`.
 - Explicit per-request tools (`WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, and Gemini's `GeminiDeepResearchTool`) pass via `tool=` and `tool_timeout=` on `ask()`, `stream()`, and `responses.create()`. Deep Research exposes `response.research`, lifecycle controls (`start_research()`, `pause_research()`, `cancel_research()`, `wait_research()`), and stream events (`ResearchPlanReady`, `ResearchProgressEvent`), while `Artifact` provides `read_bytes()`, `read_text()`, and `save()`. See [Tools and Deep Research][tools-docs].
+- Speech-to-text across all four providers (`Capability.TRANSCRIBE`) is available via `provider.audio`: `transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, and `limits`. Limits vary by provider (ChatGPT: `300 s` TTL / `4 MiB` / `30 s` per utterance; Claude: `600 s` PCM16/WAV/Opus; Gemini: `210 s` / `30 s` silence timeout / auto-16 kHz WAV resampling; Grok: auto-detected language, no client duration cap), and server rate/quota limits depend on your account tier. See [Audio and Speech-to-Text][audio-docs].
 
 The package exports model references and effort choices for typed use. Account-discovered models remain authoritative for the account and may differ by subscription or provider changes.
 
@@ -194,6 +195,7 @@ Licensed under GPL-3.0-only. See [LICENSE][license] and [COPYRIGHT][copyright].
 [readme-ru]: README-RU.md
 [docs]: docs/en/README.md
 [tools-docs]: docs/en/tools-and-deep-research.md
+[audio-docs]: docs/en/audio-and-transcription.md
 [benchmarks-guide]: benchmarks/README.md
 [repository]: https://github.com/TahsinCr/webai-provider
 [changelog]: CHANGELOG.md

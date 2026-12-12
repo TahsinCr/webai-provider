@@ -16,6 +16,7 @@ Everyday constructors, collection operations, stream events, and exceptions. For
 - [Stream Operations, Events, and Hooks](#stream-operations-events-and-hooks)
 - [Models and Effort Selection](#models-and-effort-selection)
 - [Projects and Project Attachments](#projects-and-project-attachments)
+- [Audio and Speech-to-Text](#audio-and-speech-to-text)
 - [Transport, Frame Decoders, and Timing](#transport-frame-decoders-and-timing)
 - [Exceptions](#exceptions)
 
@@ -65,7 +66,7 @@ from webaiprovider import (
 `WebAIProvider(account)` and `AsyncWebAIProvider(account)` select the concrete implementation based on the account type. Import the concrete class directly when you want IDE completion for provider-specific options—such as `memory_share` on ChatGPT projects. See [04 · Provider Guides](provider-guides.md) for details.
 
 **Shared properties and methods (async variants `await` I/O calls):**
-- Properties: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `events`, `hooks`, `transport`
+- Properties: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`
 - `open() -> Self`, `close() -> None` (`with` / `async with`)
 - `ask(prompt, *, model=None, attachments=None) -> Response`
 - `authenticate() -> SessionStatus`, `session_status() -> SessionStatus`, `forget_session() -> SessionStatus` (`from webaiprovider.accounts.status import SessionState, SessionStatus`)
@@ -73,7 +74,7 @@ from webaiprovider import (
 - `upload_file(path) -> dict[str, Any]`, `conversation_attachment_count(conversation_id) -> int | None`
 - `project_options(project_id=None) -> ProjectOptions`, `update_project(project: ProjectData) -> ProjectData`
 - `LifecycleState`: `CREATED`, `OPENING`, `OPEN`, `OPEN_FAILED`, `CLOSING`, `CLOSED`, `CLOSE_FAILED`
-- `Capability`: `CHAT`, `TEMPORARY`, `HISTORY`, `RENAME`, `DELETE`, `AUTH`, `ATTACHMENTS`, `RESOURCES`, `PROJECTS`, `PROJECT_CREATE`, `PROJECT_UPDATE`, `PROJECT_DELETE`, `PROJECT_MEMBERSHIP`, `MODELS`, `EFFORT`, `MESSAGE_EDIT`, `MESSAGE_RETRY`, `CHAT_BRANCH` *(Note: `EFFORT` is supported by ChatGPT, Claude, and Gemini; not Grok.)*
+- `Capability`: `CHAT`, `TEMPORARY`, `HISTORY`, `RENAME`, `DELETE`, `AUTH`, `ATTACHMENTS`, `RESOURCES`, `PROJECTS`, `PROJECT_CREATE`, `PROJECT_UPDATE`, `PROJECT_DELETE`, `PROJECT_MEMBERSHIP`, `MODELS`, `EFFORT`, `MESSAGE_EDIT`, `MESSAGE_RETRY`, `CHAT_BRANCH`, `WEB_SEARCH`, `IMAGE_GENERATION`, `DEEP_RESEARCH`, `TRANSCRIBE` *(Note: `EFFORT` is supported by ChatGPT, Claude, and Gemini; not Grok.)*
 
 [Back to top](#contents)
 
@@ -188,6 +189,23 @@ See [07 · Tools and Deep Research](tools-and-deep-research.md) for capability m
 
 ---
 
+## Audio and Speech-to-Text
+
+See [08 · Audio and Speech-to-Text](audio-and-transcription.md) for provider limits and examples.
+
+- **`AudioCollection` / `AsyncAudioCollection`** (`provider.audio`; specialized as `ChatGPTAudio`/`AsyncChatGPTAudio`, `ClaudeAudio`/`AsyncClaudeAudio`, `GeminiAudio`/`AsyncGeminiAudio`, `GrokAudio`/`AsyncGrokAudio`):
+  - `limits -> AudioLimits`
+  - `inspect(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`
+  - `validate(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`
+  - `transcribe(audio, *, language=None, format=None, sample_rate=None, channels=None, timeout=None, **options) -> TranscriptionResult`
+  - `transcribe_stream(chunks, *, language=None, format=AudioFormat.PCM16, sample_rate=None, channels=1, timeout=None, **options) -> Iterator[TranscriptionEvent]` / `AsyncIterator[TranscriptionEvent]`
+  - `session(*, language=None, format=AudioFormat.PCM16, sample_rate=None, channels=1, timeout=None, **options) -> TranscriptionSession` / `AsyncTranscriptionSession`
+- **Audio Types & Sessions:** `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
+
+[Back to top](#contents)
+
+---
+
 ## Transport, Frame Decoders, and Timing
 
 - **`webaiprovider.transport`:** `TransportConfig(timeout=(10.0, 50.0), max_response_bytes=67_108_864, max_stream_bytes=None)` *(stream total size is unbounded by default)*, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `parse_retry_after`
@@ -202,7 +220,7 @@ See [07 · Tools and Deep Research](tools-and-deep-research.md) for capability m
 ## Exceptions
 
 - **`from webaiprovider import ...`:**
-  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `UnsupportedOperationError`
+  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `AudioValidationError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `TranscriptionError`, `UnsupportedOperationError`
 - **`from webaiprovider.errors import ...`:**
   In addition to the above: `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `CompatibilityError`, and all `Profile*` subclasses (`ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`).
 - **Provider modules:**

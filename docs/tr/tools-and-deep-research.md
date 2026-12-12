@@ -1,4 +1,4 @@
-[← Önceki: 06 · Hızlı API Başvuru Kartı](api-reference.md) · [Belge Haritası](README.md)
+[← Önceki: 06 · Hızlı API Başvuru Kartı](api-reference.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Ses ve Konuşmayı Metne Çevirme →](audio-and-transcription.md)
 
 # 07 · Araçlar ve Derin Araştırma
 
@@ -201,4 +201,4 @@ response = await op.wait()
 
 ---
 
-[← Önceki: 06 · Hızlı API Başvuru Kartı](api-reference.md) · [Belge Haritası](README.md)
+[← Önceki: 06 · Hızlı API Başvuru Kartı](api-reference.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Ses ve Konuşmayı Metne Çevirme →](audio-and-transcription.md)

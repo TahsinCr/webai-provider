@@ -2,11 +2,34 @@
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-12
+
+### Added
+
+- Add zero-dependency speech-to-text / audio transcription (`provider.audio` and `Capability.TRANSCRIBE`) across **ChatGPT**, **Claude**, **Gemini**, and **Grok** for both `AsyncWebAIProvider` and `WebAIProvider`:
+  - Shared `AsyncAudioCollection` / `AudioCollection` (`webaiprovider.resources.audio`) exposing `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, and stateful `session()` (`AsyncTranscriptionSession` / `TranscriptionSession`) with `AudioFormat`, `AudioInfo`, `AudioLimits`, `TranscriptionEvent`, `TranscriptionResult`.
+  - Shared PCM16/WAV inspection, magic-byte container detection (`WAV`, `WEBM_OPUS`, `OGG_VORBIS`, `OPUS`, `MP4_AAC`), stereo-to-mono downmixing, linear PCM resampling, WAV encoding, and `curl_cffi` WebSocket adapters in `webaiprovider.transport.audio`.
+  - Provider-specific typed audio collections in each provider's `speech.py` (`ChatGPTAudio`/`AsyncChatGPTAudio`, `ClaudeAudio`/`AsyncClaudeAudio`, `GeminiAudio`/`AsyncGeminiAudio`, `GrokAudio`/`AsyncGrokAudio`):
+    - **ChatGPT**: `wss://chatgpt.com/backend-api/dictation/stream` (and `v2/stream`), `openai-bearer.<token>` subprotocol, base64 PCM16 `audio.append`, revision-ordered utterance merger, `300 s` TTL / `4 MiB` / `30 s` utterance limits.
+    - **Claude**: `wss://claude.ai/api/ws/speech_to_text/voice_stream`, `linear16`/`opus` frames, keepalive messages, `600 s` limit, cumulative `"data"` snapshot handling, and automatic single redial without `speech_backend` on close code `4421`.
+    - **Gemini**: WebChannel v8 + pure-Python S3 protobuf encoder/decoder (`beyond-a2a-recognizer`), `SAPISIDHASH` auth + `VVlN6d` / `QrtxK` bootstrap extraction, automatic 16 kHz mono WAV resampling, `210 s` / `30 s` silence limits, `zh-TW`/`zh-HK` normalization.
+    - **Grok**: `wss://grok.com/ws/v1/stt`, raw PCM16 frames, `grok-voice-transcribe-2.0` / `grok-stt-2-fast`, auto-detected language, no client duration cap.
+  - Shared error types `AudioValidationError(ContentError)` and `TranscriptionError(WebAIProviderError)`.
+  - New documentation guides (`docs/en/audio-and-transcription.md`, `docs/tr/audio-and-transcription.md`) with `v2.3.0` version notes, fixed sequential Prev/Next documentation navigation links across chapters `07`–`08`, and updated API reference, provider comparison, and README limit summaries.
+  - Spoken English WAV live audio fixture (`tests/live/fixtures/sample_en.wav`), full async/sync live audio suite (`tests/live/test_audio.py`), and `WEBAI_LIVE_DEEP_RESEARCH=plan` short-plan mode in `tests/live/test_tools.py`.
 
 ### Changed
 
 - Clarify in `README.md`, `README-TR.md`, and `README-RU.md` top notes that available models, features, and usage limits depend on your web AI subscription and account tier.
+- Pin cached DNS addresses and configure IPv4 preference via `_async_prepare_curl_session` / `_prepare_curl_session` for audio WebSocket sessions (`open_async_ws` / `open_sync_ws`) and Gemini sync/async speech HTTP sessions, eliminating async c-ares resolution timeouts and redundant lookups.
+
+### Fixed
+
+- Retain ChatGPT `role="tool"` `content_type="multimodal_text"` image responses in `_ChatGPTSSEProcessor` and mark `final_seen` when visible so `ImageGenerationTool` streams followed by hidden empty assistant turns no longer raise incomplete-stream `ChatGPTError`.
+- Remove the invalid `trust_env=False` keyword from `curl_cffi` `ws_connect()` calls in `webaiprovider.transport.audio` (already configured on the owning `Session`/`AsyncSession`).
+- Parse Gemini S3 `decode_s3_response` live wire frames where `bfno=1` is present and `bfno=2` (`bgn_status`) is omitted, and cancel `resp.astream_task` cleanly on async `_close_http()` so session `cancel()` finishes immediately instead of waiting for downlink read timeout.
+- Stop passing a redundant default `chunk_size` inside `_NativeDownloadResponse.iter_bytes()` (`webaiprovider.transport.downloader`) so artifact/image downloads do not emit `CurlCffiWarning`.
+- Align `responses.retry.middle` and Claude UUIDv7 text matching in `tests/live/test_messages.py` (`_find_streamed_turn`) when REST history merges or splits multi-block tool turns.
 
 ## [2.2.3] - 2026-12-09
 

@@ -12,7 +12,7 @@
 
 ChatGPT, Gemini, Claude ve Grok web oturumları için bağımsız Python istemcileri. API; eşdeğer asenkron ve senkron arayüzler, tipli model başvuruları ve akış üzerinden çalışan mesaj işlemleri sunar.
 
-> [Türkçe belgeler][docs] kurulum, sohbet akışı, model seçimi, proje yönetimi, [araçlar ve derin araştırma][tools-docs] ile API başvuru bölümlerini içerir.
+> [Türkçe belgeler][docs] kurulum, sohbet akışı, model seçimi, proje yönetimi, [araçlar ve derin araştırma][tools-docs], [ses ve konuşmayı metne çevirme][audio-docs] ile API başvuru bölümlerini içerir.
 
 > **Not:** Kullanılabilen modeller, özellikler ve kullanım sınırları ilgili web AI aboneliğinize ve hesap düzeyinize göre değişiklik gösterir. Sağlayıcıların web siteleri ve özel web protokolleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır ve sağlayıcılarla bağlantılı değildir.
 
@@ -80,6 +80,7 @@ with ChatGPTWebAIProvider(account) as provider:
 - Her başarılı uzak okumada kayıt kimliklerini topluca almak için `collection.read.completed` olayına abone olun. `collection.changed`, doğrulanan ekleme, güncelleme ve silmeleri bildirir. İki olayın da `event.metadata["payload"]` alanında bir `items` listesi bulunur. Olay zarfı hesabı ve iç içe koleksiyonlarda üst kaydın kimliğini taşır. Mesaj düzenlemeleri ve yeniden denemeler sohbet kapsamında bildirilir. Olay verisi mesaj metni, dosya içeriği veya oturum bilgisi içermez.
 - Proje, ek, yeniden deneme, düzenleme, dallandırma ve sohbet taşıma özellikleri sağlayıcıya göre değişir. Sağlayıcıya özel sohbet sınıfları yalnızca desteklenen işlemleri sunar; desteklenmeyen işlemler `FeatureUnavailable` gibi tipli `WebAIProviderError` alt sınıflarıyla bildirilir.
 - İstek bazlı araç sözleşmeleri (`WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool` ve Gemini için `GeminiDeepResearchTool`), `ask()`, `stream()` ve `responses.create()` çağrılarına `tool=` ve `tool_timeout=` ile verilir. Derin Araştırma akışı `response.research`, yaşam döngüsü metotları (`start_research()`, `pause_research()`, `cancel_research()`, `wait_research()`) ve `ResearchPlanReady` / `ResearchProgressEvent` akış olaylarını sunar; `Artifact` ise `read_bytes()`, `read_text()` ve `save()` yardımcılarını sağlar. Ayrıntılar için [Araçlar ve Derin Araştırma][tools-docs] rehberine bakın.
+- Dört sağlayıcıda da konuşmayı metne çevirme (`Capability.TRANSCRIBE`) `provider.audio` üzerinden sunulur: `transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()` ve `limits`. Limitler sağlayıcıya göre değişir (ChatGPT: `300 sn` oturum / `4 MiB` / ifade başı `30 sn`; Claude: `600 sn` PCM16/WAV/Opus; Gemini: `210 sn` / `30 sn` sessizlik aşımı / oto-16 kHz WAV örnekleme; Grok: otomatik dil algılama, istemci süre sınırı yok); sunucu kota ve hız sınırları web hesabınıza bağlıdır. Ayrıntılar için [Ses ve Konuşmayı Metne Çevirme][audio-docs] rehberine bakın.
 
 Paket, tip denetimli kullanım için model başvuruları ve efor seçenekleri sunar. Hesaptan keşfedilen modeller, o hesap için yetkili kaynaktır; aboneliğe ve sağlayıcı değişikliklerine göre farklılık gösterebilir.
 
@@ -189,6 +190,7 @@ GPL-3.0-only lisanslıdır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT]
 [readme-ru]: README-RU.md
 [docs]: docs/tr/README.md
 [tools-docs]: docs/tr/tools-and-deep-research.md
+[audio-docs]: docs/tr/audio-and-transcription.md
 [benchmarks-guide]: benchmarks/README.md
 [repository]: https://github.com/TahsinCr/webai-provider
 [changelog]: CHANGELOG.md

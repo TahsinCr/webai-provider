@@ -1,4 +1,4 @@
-[← Previous: 06 · Quick API Reference](api-reference.md) · [Documentation Map](README.md)
+[← Previous: 06 · Quick API Reference](api-reference.md) · [Documentation Map](README.md) · [Next: 08 · Audio and Speech-to-Text →](audio-and-transcription.md)
 
 # 07 · Tools and Deep Research
 
@@ -201,4 +201,4 @@ response = await op.wait()
 
 ---
 
-[← Previous: 06 · Quick API Reference](api-reference.md) · [Documentation Map](README.md)
+[← Previous: 06 · Quick API Reference](api-reference.md) · [Documentation Map](README.md) · [Next: 08 · Audio and Speech-to-Text →](audio-and-transcription.md)
