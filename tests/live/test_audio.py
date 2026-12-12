@@ -88,11 +88,13 @@ def _assert_english_transcript(case: Any, text: str, *, context: str) -> None:
 
 def _assert_transcription_result(
     case: Any,
-    result: TranscriptionResult,
+    result: TranscriptionResult | None,
     *,
     provider_id: str,
     context: str,
 ) -> None:
+    case.assertIsNotNone(result, f"{context} returned None")
+    assert result is not None
     case.assertIsInstance(result, TranscriptionResult)
     case.assertEqual(result.provider, provider_id)
     if result.duration_seconds is not None:
@@ -115,7 +117,11 @@ def _extract_stream_text(events: list[TranscriptionEvent]) -> str:
     return partial_texts[-1] if partial_texts else ""
 
 
-def _assert_stream_events(case: Any, events: list[TranscriptionEvent], *, context: str) -> None:
+def _assert_stream_events(
+    case: Any, events: list[TranscriptionEvent] | None, *, context: str
+) -> None:
+    case.assertIsNotNone(events, f"{context} returned None")
+    assert events is not None
     case.assertTrue(events, f"{context} emitted no TranscriptionEvent items")
     for event in events:
         case.assertIsInstance(event, TranscriptionEvent)

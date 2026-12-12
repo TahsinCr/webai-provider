@@ -76,10 +76,7 @@ class _UtteranceState:
 
 def _extract_chatgpt_dictation_auth(saved_headers: Mapping[str, str]) -> tuple[str, dict[str, str]]:
     auth_header = str(saved_headers.get("authorization") or "").strip()
-    if auth_header.lower().startswith("bearer "):
-        token = auth_header[7:].strip()
-    else:
-        token = auth_header
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else auth_header
     if not token or any(ch in token for ch in ("\r", "\n", ",", " ")):
         raise AccountPaused("ChatGPT session access token is missing; verify the account")
     headers: dict[str, str] = {

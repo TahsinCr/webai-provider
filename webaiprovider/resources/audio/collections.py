@@ -161,9 +161,8 @@ class AsyncTranscriptionSession(ABC):
         return self.events()
 
     async def _cleanup(self, *, cancelled: bool) -> None:
-        if not self._closed:
-            if cancelled or not self._finished:
-                await self.cancel()
+        if not self._closed and (cancelled or not self._finished):
+            await self.cancel()
 
 
 async def run_async_transcribe(
@@ -293,9 +292,8 @@ class TranscriptionSession(ABC):
         return self.events()
 
     def _cleanup(self, *, cancelled: bool) -> None:
-        if not self._closed:
-            if cancelled or not self._finished:
-                self.cancel()
+        if not self._closed and (cancelled or not self._finished):
+            self.cancel()
 
 
 class _BaseAudioMixin:

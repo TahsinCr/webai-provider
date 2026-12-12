@@ -416,6 +416,7 @@ class GrokAudioTests(unittest.IsolatedAsyncioTestCase):
         def ws_factory(
             url: str, *, headers: dict[str, str], cookies: dict[str, str], timeout: float
         ):
+            del timeout
             captured.append({"url": url, "headers": headers, "cookies": cookies})
             ws = _ScriptedAsyncWS(
                 [
@@ -542,10 +543,9 @@ class GrokAudioTests(unittest.IsolatedAsyncioTestCase):
             return ws
 
         p.audio._ws_factory = ws_cancel_sync
-        with self.assertRaises(RuntimeError):
-            with p.audio.session(sample_rate=16000) as sess:
-                sess.send(_tone_pcm16(0.05))
-                raise RuntimeError("abort")
+        with self.assertRaises(RuntimeError), p.audio.session(sample_rate=16000) as sess:
+            sess.send(_tone_pcm16(0.05))
+            raise RuntimeError("abort")
         self.assertTrue(cancel_sockets[0].closed)
         self.assertFalse(any(k == "text" and "audio.done" in v for k, v in cancel_sockets[0].sent))
 

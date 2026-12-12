@@ -291,7 +291,7 @@ def downmix_pcm16_to_mono(pcm: bytes, channels: int) -> bytes:
     if sys.byteorder == "big":
         src.byteswap()
     if channels == 2:
-        out = array.array("h", ((a + b) >> 1 for a, b in zip(src[::2], src[1::2])))
+        out = array.array("h", ((a + b) >> 1 for a, b in zip(src[::2], src[1::2], strict=True)))
     else:
         nframes = len(src) // channels
         out = array.array("h", [0]) * nframes
@@ -443,7 +443,8 @@ def chunk_bytes(data: bytes, chunk_size: int) -> Iterator[bytes]:
 
 def unwrap_cookie_dict(record: Mapping[str, Any]) -> dict[str, str]:
     """Extract sanitized cookie key/value pairs from a saved credential record."""
-    source = record.get("cookies") if isinstance(record.get("cookies"), Mapping) else record
+    raw_cookies = record.get("cookies")
+    source: Mapping[str, Any] = raw_cookies if isinstance(raw_cookies, Mapping) else record
     cookies: dict[str, str] = {}
     for key, value in source.items():
         if key in _NON_COOKIE_FIELDS:

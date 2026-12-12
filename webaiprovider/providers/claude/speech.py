@@ -76,8 +76,10 @@ def _extract_claude_text(payload: dict[str, Any]) -> str:
 
 
 def _raise_claude_stt_error(payload: dict[str, Any]) -> None:
-    err_obj = payload.get("error") if isinstance(payload.get("error"), dict) else {}
-    details = err_obj.get("details") if isinstance(err_obj.get("details"), dict) else {}
+    raw_err = payload.get("error")
+    err_obj: dict[str, Any] = raw_err if isinstance(raw_err, dict) else {}
+    raw_details = err_obj.get("details")
+    details: dict[str, Any] = raw_details if isinstance(raw_details, dict) else {}
     code = str(
         payload.get("error_code")
         or details.get("error_code")
@@ -89,7 +91,7 @@ def _raise_claude_stt_error(payload: dict[str, Any]) -> None:
     msg = str(
         payload.get("message")
         or err_obj.get("message")
-        or (payload.get("error") if isinstance(payload.get("error"), str) else "")
+        or (raw_err if isinstance(raw_err, str) else "")
         or "Claude speech-to-text failed"
     )
     lowered = msg.lower()

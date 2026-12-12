@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from ...core.json import json_loads
 from ...errors import AccountPaused, AudioValidationError, RateLimited, TranscriptionError
@@ -901,21 +901,18 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
             self._http = self._http_factory()
             self._owns_http = callable(getattr(self._http, "close", None))
         else:
-            from urllib.parse import urlsplit
-
             from curl_cffi.requests import AsyncSession
-
-            from ...transport.async_http import _async_prepare_curl_session
 
             self._http = AsyncSession(
                 impersonate="chrome", trust_env=False, timeout=self._connect_timeout
             )
             self._owns_http = True
-        else_pin = self._http_factory is None
 
         try:
             try:
-                if else_pin:
+                if self._http_factory is None:
+                    from ...transport.async_http import _async_prepare_curl_session
+
                     parsed = urlsplit(GEMINI_SPEECH_CHANNEL_URL)
                     if parsed.hostname:
                         await _async_prepare_curl_session(
@@ -1103,11 +1100,7 @@ class _SyncGeminiSession(TranscriptionSession):
             self._downlink_http = self._http_factory()
             self._owns_http = callable(getattr(self._uplink_http, "close", None))
         else:
-            from urllib.parse import urlsplit
-
             from curl_cffi.requests import Session
-
-            from ...transport.network import _prepare_curl_session
 
             self._uplink_http = Session(
                 impersonate="chrome", trust_env=False, timeout=self._connect_timeout
@@ -1116,11 +1109,12 @@ class _SyncGeminiSession(TranscriptionSession):
                 impersonate="chrome", trust_env=False, timeout=max(self._connect_timeout, 60.0)
             )
             self._owns_http = True
-        use_pin = self._http_factory is None
 
         try:
             try:
-                if use_pin:
+                if self._http_factory is None:
+                    from ...transport.network import _prepare_curl_session
+
                     parsed = urlsplit(GEMINI_SPEECH_CHANNEL_URL)
                     if parsed.hostname:
                         port = parsed.port or 443
