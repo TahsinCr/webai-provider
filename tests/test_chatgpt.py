@@ -3049,7 +3049,7 @@ class ChatGPTSentinelClientTests(unittest.IsolatedAsyncioTestCase):
         from webaiprovider.providers.chatgpt.sentinel.vm import _compile_vm_regex
 
         with self.assertRaisesRegex(SentinelCompatibilityError, "unsafe"):
-            _compile_vm_regex("(a+)+$")
+            _compile_vm_regex("(" + "a+" + ")+$")
         with self.assertRaisesRegex(SentinelCompatibilityError, "length"):
             _compile_vm_regex("a" * 300)
         self.assertIsNotNone(_compile_vm_regex("([a-z+]+)"))

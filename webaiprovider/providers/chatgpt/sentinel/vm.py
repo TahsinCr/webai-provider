@@ -100,7 +100,7 @@ class _JSTypeError(Exception):
 
 _MAX_VM_REGEX_LENGTH = 256
 _MAX_VM_REGEX_TEXT = 65_536
-_ESCAPED_OR_CLASS_RE = re.compile(r"\\.|\[(?:\\.|[^\]])*\]")
+_ESCAPED_OR_CLASS_RE = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]")
 _NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*(?:[+*]|\{\d*,?\d*\})[^()]*\)\s*(?:[+*]|\{\d*,?\d*\})")
 
 
