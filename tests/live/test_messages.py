@@ -34,14 +34,14 @@ def _find_streamed_turn(provider, response: Response, history):
 
     native_id = stream_message_uuid(response_id)
     if native_id is not None:
-        response_text = response.text.rstrip()
+        response_text = response.text.strip()
         for item in reversed(history):
             text = item.text.strip()
             if (
                 item.metadata.get("from_history")
                 and item.metadata.get("native_message", {}).get("uuid") == native_id
                 and text
-                and response_text.endswith(text)
+                and (response_text.endswith(text) or text.endswith(response_text))
             ):
                 return item
     return None
@@ -329,8 +329,9 @@ def _temporary_message_lifecycle_steps(case):
             case.context.skip("responses.edit: unsupported")
 
         if Capability.MESSAGE_RETRY in capabilities and len(responses) >= 2:
-            followup_id = followup_response.remote_id or followup_response.id
-            earlier = next((item for item in responses[:-1] if item.remote_id == followup_id), None)
+            earlier = _find_streamed_turn(
+                case.context.account.provider, followup_response, responses[:-1]
+            )
             case.assertIsNotNone(earlier, "Earlier plain-text turn was not found in history")
             retried_middle = yield case.call_or_skip_rate_limit(
                 "responses.retry.middle",

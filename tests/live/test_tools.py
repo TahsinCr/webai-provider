@@ -130,8 +130,9 @@ def _image_generation_steps(case):
 
 
 def _deep_research_steps(case):
-    if os.environ.get("WEBAI_LIVE_DEEP_RESEARCH") != "1":
-        case.skipTest("Set WEBAI_LIVE_DEEP_RESEARCH=1 to run live DeepResearch checks")
+    mode = os.environ.get("WEBAI_LIVE_DEEP_RESEARCH", "").strip().casefold()
+    if mode not in {"1", "plan"}:
+        case.skipTest("Set WEBAI_LIVE_DEEP_RESEARCH=1 or plan to run live DeepResearch checks")
     capabilities = case.context.session.capabilities
     if Capability.DEEP_RESEARCH not in capabilities:
         case.skipTest("Provider does not support DeepResearchTool")
@@ -163,7 +164,7 @@ def _deep_research_steps(case):
             )
             assert response.research.plan is not None
             case.assertTrue(response.research.plan.steps, "DeepResearch plan returned zero steps")
-            if os.environ.get("WEBAI_LIVE_DEEP_RESEARCH") != "1":
+            if mode != "1":
                 case.context.skip(
                     "tools.deep_research.execute: opt-in (WEBAI_LIVE_DEEP_RESEARCH=1)"
                 )
@@ -175,6 +176,9 @@ def _deep_research_steps(case):
                 chat=chat,
             )
         elif response.research.status is ResearchStatus.RUNNING:
+            if mode != "1":
+                case.context.skip("tools.deep_research.wait: opt-in (WEBAI_LIVE_DEEP_RESEARCH=1)")
+                return
             response = yield case.call_or_skip_rate_limit(
                 "tools.deep_research.wait",
                 lambda: response.wait_research(timeout=600.0),
