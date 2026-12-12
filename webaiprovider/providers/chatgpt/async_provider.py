@@ -7,7 +7,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
 from ...accounts import delete_session, session_exists
@@ -60,6 +60,7 @@ from .resources import (
     ChatGPTResponse,
     ChatGPTSource,
 )
+from .speech import AsyncChatGPTAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -99,6 +100,13 @@ class AsyncChatGPTWebAIProvider(
 
     def _make_projects(self) -> AsyncChatGPTProjectsCollection:
         return AsyncChatGPTProjectsCollection(self, AsyncChatGPTProject)
+
+    def _make_audio(self) -> AsyncChatGPTAudio:
+        return AsyncChatGPTAudio(self)
+
+    @property
+    def audio(self) -> AsyncChatGPTAudio:
+        return cast("AsyncChatGPTAudio", self._audio)
 
     def __init__(
         self,

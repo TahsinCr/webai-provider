@@ -21,6 +21,7 @@ from .core.state import LifecycleState
 from .errors import (
     AccountPaused,
     AmbiguousMatchError,
+    AudioValidationError,
     ChatRateLimit,
     ConfigurationError,
     ContentError,
@@ -30,6 +31,7 @@ from .errors import (
     PromptTooLong,
     RateLimited,
     RemoteNotFound,
+    TranscriptionError,
     UnsupportedOperationError,
     WebAIProviderError,
 )
@@ -52,6 +54,19 @@ from .providers.gemini.resources import AsyncGeminiChat, GeminiChat
 from .providers.grok.catalogs import GrokModels
 from .providers.grok.provider import GrokWebAIProvider
 from .providers.grok.resources import AsyncGrokChat, GrokChat
+from .resources.audio import (
+    AsyncAudioCollection,
+    AsyncTranscriptionSession,
+    AudioCollection,
+    AudioFormat,
+    AudioInfo,
+    AudioLimits,
+    AudioSource,
+    TranscriptionEvent,
+    TranscriptionEventType,
+    TranscriptionResult,
+    TranscriptionSession,
+)
 from .resources.chat.chat import (
     AsyncBranchableChat,
     AsyncChat,
@@ -141,7 +156,7 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | _ASYNC_EXPORTS.keys())
 
 
-__version__ = "2.2.3"
+__version__ = "2.3.0"
 
 __all__ = [
     "__version__",
@@ -192,6 +207,19 @@ __all__ = [
     "AsyncProjectAttachments",
     "ResponsesCollection",
     "AsyncResponsesCollection",
+    "AudioCollection",
+    "AsyncAudioCollection",
+    "AudioFormat",
+    "AudioInfo",
+    "AudioLimits",
+    "AudioSource",
+    "AudioValidationError",
+    "TranscriptionError",
+    "TranscriptionEvent",
+    "TranscriptionEventType",
+    "TranscriptionResult",
+    "TranscriptionSession",
+    "AsyncTranscriptionSession",
     "SourcesCollection",
     "ArtifactsCollection",
     "AsyncChatGPTProjectsCollection",

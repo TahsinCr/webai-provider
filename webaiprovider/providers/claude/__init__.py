@@ -24,9 +24,13 @@ if TYPE_CHECKING:
     from .resources import ClaudeProject as ClaudeProject
     from .resources import ClaudeResponse as ClaudeResponse
     from .resources import ClaudeSource as ClaudeSource
+    from .speech import AsyncClaudeAudio as AsyncClaudeAudio
+    from .speech import ClaudeAudio as ClaudeAudio
 
 _EXPORTS = {
+    "AsyncClaudeAudio": "speech",
     "AsyncClaudeClient": "async_client",
+    "ClaudeAudio": "speech",
     "ClaudeClient": "client",
     "ClaudeCompatibilityError": "errors",
     "ClaudeError": "errors",

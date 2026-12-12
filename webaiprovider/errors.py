@@ -184,3 +184,30 @@ class ConfigurationError(WebAIProviderError):
 
 class ContentError(WebAIProviderError):
     code = "content_error"
+
+
+class AudioValidationError(ContentError):
+    """Raised when input audio is empty, corrupt, unsupported, or exceeds limits."""
+
+    code = "audio_validation_error"
+
+
+class TranscriptionError(WebAIProviderError):
+    """Raised when a provider speech-to-text stream or request fails."""
+
+    code = "transcription_error"
+
+    def __init__(
+        self,
+        message: str = "Audio transcription failed",
+        *,
+        provider: str | None = None,
+        code: str | None = None,
+        fatal: bool = True,
+    ) -> None:
+        super().__init__(message)
+        self.provider = provider
+        if code is not None:
+            self.code = code
+        self.remote_code = code
+        self.fatal = fatal

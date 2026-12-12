@@ -4,10 +4,12 @@ from typing_extensions import assert_type
 
 from webaiprovider import (
     Artifact,
+    AsyncAudioCollection,
     AsyncChat,
     AsyncChatGPTChat,
     AsyncChatGPTWebAIProvider,
     AsyncWebAIProvider,
+    AudioCollection,
     Chat,
     ChatGPTChat,
     ChatGPTWebAIProvider,
@@ -19,24 +21,35 @@ from webaiprovider import (
     WebAIProvider,
     WebSearchTool,
 )
-from webaiprovider.providers.chatgpt import AsyncChatGPTProject, ChatGPTProject
+from webaiprovider.providers.chatgpt import (
+    AsyncChatGPTAudio,
+    AsyncChatGPTProject,
+    ChatGPTAudio,
+    ChatGPTProject,
+)
 from webaiprovider.providers.claude import (
+    AsyncClaudeAudio,
     AsyncClaudeChat,
     AsyncClaudeWebAIProvider,
+    ClaudeAudio,
     ClaudeChat,
     ClaudeWebAIProvider,
 )
 from webaiprovider.providers.gemini import (
+    AsyncGeminiAudio,
     AsyncGeminiChat,
     AsyncGeminiWebAIProvider,
     DeepResearchSources,
+    GeminiAudio,
     GeminiChat,
     GeminiDeepResearchTool,
     GeminiWebAIProvider,
 )
 from webaiprovider.providers.grok import (
+    AsyncGrokAudio,
     AsyncGrokChat,
     AsyncGrokWebAIProvider,
+    GrokAudio,
     GrokChat,
     GrokWebAIProvider,
 )
@@ -54,6 +67,11 @@ def check(account: WebAIAccount) -> None:
     assert_type(ClaudeWebAIProvider(account).chats.get("test"), ClaudeChat)
     assert_type(GeminiWebAIProvider(account).chats.get("test"), GeminiChat)
     assert_type(GrokWebAIProvider(account).chats.get("test"), GrokChat)
+    assert_type(p.audio, ChatGPTAudio)
+    assert_type(WebAIProvider(account).audio, AudioCollection)
+    assert_type(ClaudeWebAIProvider(account).audio, ClaudeAudio)
+    assert_type(GeminiWebAIProvider(account).audio, GeminiAudio)
+    assert_type(GrokWebAIProvider(account).audio, GrokAudio)
 
 
 async def check_async(account: WebAIAccount) -> None:
@@ -69,6 +87,11 @@ async def check_async(account: WebAIAccount) -> None:
     assert_type(await AsyncClaudeWebAIProvider(account).chats.get("test"), AsyncClaudeChat)
     assert_type(await AsyncGeminiWebAIProvider(account).chats.get("test"), AsyncGeminiChat)
     assert_type(await AsyncGrokWebAIProvider(account).chats.get("test"), AsyncGrokChat)
+    assert_type(p.audio, AsyncChatGPTAudio)
+    assert_type(AsyncWebAIProvider(account).audio, AsyncAudioCollection)
+    assert_type(AsyncClaudeWebAIProvider(account).audio, AsyncClaudeAudio)
+    assert_type(AsyncGeminiWebAIProvider(account).audio, AsyncGeminiAudio)
+    assert_type(AsyncGrokWebAIProvider(account).audio, AsyncGrokAudio)
 
 
 def use_provider(provider: WebAIProvider) -> Chat:

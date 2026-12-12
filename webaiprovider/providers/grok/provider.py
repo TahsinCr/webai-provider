@@ -4,7 +4,7 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ...accounts import delete_session
 from ...accounts.status import SessionState, SessionStatus
@@ -39,6 +39,7 @@ from .resources import (
     GrokResponse,
     GrokSource,
 )
+from .speech import GrokAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -61,6 +62,13 @@ class GrokWebAIProvider(
 
     def _make_projects(self) -> ProjectsCollection[GrokProject]:
         return ProjectsCollection(self, GrokProject)
+
+    def _make_audio(self) -> GrokAudio:
+        return GrokAudio(self)
+
+    @property
+    def audio(self) -> GrokAudio:
+        return cast("GrokAudio", self._audio)
 
     def __init__(
         self,

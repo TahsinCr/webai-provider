@@ -20,9 +20,13 @@ if TYPE_CHECKING:
     from .resources import GrokProject as GrokProject
     from .resources import GrokResponse as GrokResponse
     from .resources import GrokSource as GrokSource
+    from .speech import AsyncGrokAudio as AsyncGrokAudio
+    from .speech import GrokAudio as GrokAudio
 
 _EXPORTS = {
+    "AsyncGrokAudio": "speech",
     "AsyncGrokClient": "async_client",
+    "GrokAudio": "speech",
     "GrokClient": "client",
     "GrokModels": "catalogs",
     "GrokChat": "resources",

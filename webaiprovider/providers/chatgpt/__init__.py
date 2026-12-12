@@ -25,10 +25,14 @@ if TYPE_CHECKING:
     from .resources import ChatGPTProject as ChatGPTProject
     from .resources import ChatGPTResponse as ChatGPTResponse
     from .resources import ChatGPTSource as ChatGPTSource
+    from .speech import AsyncChatGPTAudio as AsyncChatGPTAudio
+    from .speech import ChatGPTAudio as ChatGPTAudio
 
 _EXPORTS = {
+    "AsyncChatGPTAudio": "speech",
     "AsyncChatGPTClient": "async_client",
     "BrowserSession": "auth",
+    "ChatGPTAudio": "speech",
     "ChatGPTClient": "client",
     "ChatGPTError": "errors",
     "SentinelCompatibilityError": "errors",

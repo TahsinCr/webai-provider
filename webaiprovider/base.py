@@ -71,6 +71,7 @@ class Capability(str, Enum):
     WEB_SEARCH = "web_search"
     IMAGE_GENERATION = "image_generation"
     DEEP_RESEARCH = "deep_research"
+    TRANSCRIBE = "transcribe"
 
 
 _ChatsT = TypeVar("_ChatsT", covariant=True)
@@ -87,6 +88,7 @@ class BaseWebAIProvider(ABC, Generic[_ChatsT, _ProjectsT, _ModelsT]):
     _chats: _ChatsT
     _projects: _ProjectsT
     models: _ModelsT
+    _audio: Any
 
     @property
     def chats(self) -> _ChatsT:
@@ -95,6 +97,10 @@ class BaseWebAIProvider(ABC, Generic[_ChatsT, _ProjectsT, _ModelsT]):
     @property
     def projects(self) -> _ProjectsT:
         return self._projects
+
+    @property
+    def audio(self) -> Any:
+        return self._audio
 
     @property
     def capabilities(self) -> frozenset[Capability]:

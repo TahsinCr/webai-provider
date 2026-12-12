@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ...accounts import delete_session
 from ...accounts.status import SessionState, SessionStatus
@@ -39,6 +39,7 @@ from .resources import (
     GrokResponse,
     GrokSource,
 )
+from .speech import AsyncGrokAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -63,6 +64,13 @@ class AsyncGrokWebAIProvider(
 
     def _make_projects(self) -> AsyncProjectsCollection[AsyncGrokProject]:
         return AsyncProjectsCollection(self, AsyncGrokProject)
+
+    def _make_audio(self) -> AsyncGrokAudio:
+        return AsyncGrokAudio(self)
+
+    @property
+    def audio(self) -> AsyncGrokAudio:
+        return cast("AsyncGrokAudio", self._audio)
 
     def __init__(
         self,

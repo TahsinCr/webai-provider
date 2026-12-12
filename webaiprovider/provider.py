@@ -29,6 +29,7 @@ from .core.state import (
 )
 from .core.timing import _STREAM_PAUSED, _stream_deadline, _StreamPause
 from .errors import AccountPaused, FeatureUnavailable, WebAIProviderError
+from .resources.audio.collections import AudioCollection
 from .resources.chat.chat import Chat
 from .resources.chat.collections import ChatsCollection
 from .resources.chat.types import Conversation
@@ -159,6 +160,7 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         self._locks: WeakValueDictionary[tuple[str, str], threading.Lock] = WeakValueDictionary()
         self._chats = self._make_chats()
         self._projects = self._make_projects()
+        self._audio = self._make_audio()
         self.models = ModelsCollection(self._load_models, provider=self)
         self._send_pipeline = build_message_request_pipeline(
             provider_id=self.id,
@@ -171,6 +173,13 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
 
     def _make_projects(self) -> _ProjectsT:
         return cast("_ProjectsT", ProjectsCollection(self, Project))
+
+    def _make_audio(self) -> AudioCollection:
+        return AudioCollection(self)
+
+    @property
+    def audio(self) -> AudioCollection:
+        return cast("AudioCollection", self._audio)
 
     @property
     def transport(self) -> Transport:

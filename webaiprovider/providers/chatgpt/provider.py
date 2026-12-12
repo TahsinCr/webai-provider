@@ -7,7 +7,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
 from ...accounts import delete_session, read_session, session_exists
@@ -54,6 +54,7 @@ from .resources import (
     ChatGPTResponse,
     ChatGPTSource,
 )
+from .speech import ChatGPTAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -93,6 +94,13 @@ class ChatGPTWebAIProvider(
 
     def _make_projects(self) -> ChatGPTProjectsCollection:
         return ChatGPTProjectsCollection(self, ChatGPTProject)
+
+    def _make_audio(self) -> ChatGPTAudio:
+        return ChatGPTAudio(self)
+
+    @property
+    def audio(self) -> ChatGPTAudio:
+        return cast("ChatGPTAudio", self._audio)
 
     def __init__(
         self,

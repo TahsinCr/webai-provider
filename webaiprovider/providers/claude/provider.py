@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator
 from contextlib import closing
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ...accounts import read_session
 from ...accounts.status import SessionState, SessionStatus
@@ -30,6 +30,7 @@ from .resources import (
     ClaudeResponse,
     ClaudeSource,
 )
+from .speech import ClaudeAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -51,6 +52,13 @@ class ClaudeWebAIProvider(
 
     def _make_projects(self) -> ProjectsCollection[ClaudeProject]:
         return ProjectsCollection(self, ClaudeProject)
+
+    def _make_audio(self) -> ClaudeAudio:
+        return ClaudeAudio(self)
+
+    @property
+    def audio(self) -> ClaudeAudio:
+        return cast("ClaudeAudio", self._audio)
 
     def __init__(
         self,

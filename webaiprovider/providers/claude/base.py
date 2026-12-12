@@ -878,6 +878,7 @@ class BaseClaudeWebAIProvider(BaseWebAIProvider):
             Capability.MESSAGE_EDIT,
             Capability.MESSAGE_RETRY,
             Capability.WEB_SEARCH,
+            Capability.TRANSCRIBE,
         }
     )
 

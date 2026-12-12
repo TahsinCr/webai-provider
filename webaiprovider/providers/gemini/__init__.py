@@ -26,9 +26,13 @@ if TYPE_CHECKING:
     from .resources import GeminiProject as GeminiProject
     from .resources import GeminiResponse as GeminiResponse
     from .resources import GeminiSource as GeminiSource
+    from .speech import AsyncGeminiAudio as AsyncGeminiAudio
+    from .speech import GeminiAudio as GeminiAudio
 
 _EXPORTS = {
+    "AsyncGeminiAudio": "speech",
     "AsyncGeminiClient": "async_client",
+    "GeminiAudio": "speech",
     "GeminiClient": "client",
     "GeminiCompatibilityError": "errors",
     "GeminiError": "errors",

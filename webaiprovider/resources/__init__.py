@@ -1,1 +1,1 @@
-"""Provider resource implementations, grouped by chat, message, and project."""
+"""Provider resource implementations, grouped by audio, chat, message, and project."""

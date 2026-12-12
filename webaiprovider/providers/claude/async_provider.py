@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ...accounts.credentials import async_read_session
 from ...accounts.status import SessionState, SessionStatus
@@ -30,6 +30,7 @@ from .resources import (
     ClaudeResponse,
     ClaudeSource,
 )
+from .speech import AsyncClaudeAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -53,6 +54,13 @@ class AsyncClaudeWebAIProvider(
 
     def _make_projects(self) -> AsyncProjectsCollection[AsyncClaudeProject]:
         return AsyncProjectsCollection(self, AsyncClaudeProject)
+
+    def _make_audio(self) -> AsyncClaudeAudio:
+        return AsyncClaudeAudio(self)
+
+    @property
+    def audio(self) -> AsyncClaudeAudio:
+        return cast("AsyncClaudeAudio", self._audio)
 
     def __init__(
         self,

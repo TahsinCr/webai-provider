@@ -2,6 +2,22 @@
 
 from .async_http import AsyncHTTPTransport
 from .async_session import AsyncHttpSession
+from .audio import (
+    AsyncWebSocketHandle,
+    SyncWebSocketHandle,
+    WSConnectionClosed,
+    WSReceiveTimeout,
+    detect_audio_format,
+    downmix_pcm16_to_mono,
+    encode_wav_pcm16,
+    extract_wav_pcm16,
+    inspect_audio_bytes,
+    open_async_ws,
+    open_sync_ws,
+    prepare_pcm16,
+    read_audio_bytes,
+    resample_pcm16,
+)
 from .base import (
     AsyncStreamResponse,
     AsyncTransport,
@@ -25,5 +41,19 @@ __all__ = [
     "HTTPTransport",
     "AsyncHttpSession",
     "HttpSession",
+    "AsyncWebSocketHandle",
+    "SyncWebSocketHandle",
+    "WSConnectionClosed",
+    "WSReceiveTimeout",
+    "detect_audio_format",
+    "downmix_pcm16_to_mono",
+    "encode_wav_pcm16",
+    "extract_wav_pcm16",
+    "inspect_audio_bytes",
+    "open_async_ws",
+    "open_sync_ws",
     "parse_retry_after",
+    "prepare_pcm16",
+    "read_audio_bytes",
+    "resample_pcm16",
 ]

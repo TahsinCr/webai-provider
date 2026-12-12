@@ -39,10 +39,11 @@ COOKIE_REFRESH_OPTIONS = {
 GRAPHQL_PATH = "/_/BardChatUi/"
 GRAPHQL_SCHEMA = "GEMINI_WEB_GRAPHQL"
 MODEL_CATALOG_SIGNATURE = "2/3fx8hkya5YwhXIcIHgqPDyS+UZ/xU43IKaBmI1FKsqo="
-_BOOTSTRAP_FIELDS = ("SNlM0e", "cfb2h", "FdrFJe", "TuX5cc", "qKIAYe", "eptZe")
+_BOOTSTRAP_FIELDS = ("SNlM0e", "cfb2h", "FdrFJe", "TuX5cc", "qKIAYe", "eptZe", "VVlN6d")
 _BOOTSTRAP_FIELD_RE = re.compile(
     r'"(' + "|".join(_BOOTSTRAP_FIELDS) + r')"\s*:\s*("(?:[^"\\]|\\.)*")'
 )
+_BOOTSTRAP_QRTXK_RE = re.compile(r'"QrtxK"\s*:\s*(?:"([^"]*)"|(\d+))')
 _SECONDARY_PERSIST_INTERVAL = 5.0
 _CHAT_METADATA_TTL_SECONDS = 1800.0
 _CRITICAL_PERSIST_FIELDS = (
@@ -78,6 +79,8 @@ class BaseGeminiClient:
         self.push_id = ""
         self.build = self.sid = self.token = ""
         self.rpc_path_prefix = ""
+        self.speech_api_key = ""
+        self.auth_user = "0"
         self.request_id = random.randint(10000, 99999)
         self.session_id = str(uuid.uuid4()).upper()
         self.models: tuple[Any, ...] = ()
@@ -97,7 +100,17 @@ class BaseGeminiClient:
         cookies = {
             key: value
             for key, value in raw_cookies.items()
-            if key not in {"token", "build", "sid", "language", "push_id", "rpc_path_prefix"}
+            if key
+            not in {
+                "token",
+                "build",
+                "sid",
+                "language",
+                "push_id",
+                "rpc_path_prefix",
+                "speech_api_key",
+                "auth_user",
+            }
         }
         if not cookies.get("__Secure-1PSID"):
             raise AccountPaused("Gemini session cookies are missing")
@@ -136,6 +149,15 @@ class BaseGeminiClient:
         self.language = fields.get("TuX5cc") or "en"
         self.push_id = fields.get("qKIAYe", "")
         self.rpc_path_prefix = fields.get("eptZe", "")
+        self.speech_api_key = fields.get("VVlN6d", "")
+        qrtxk_match = _BOOTSTRAP_QRTXK_RE.search(text)
+        if qrtxk_match is not None:
+            raw_auth_user = (
+                qrtxk_match.group(1) if qrtxk_match.group(1) is not None else qrtxk_match.group(2)
+            )
+            self.auth_user = raw_auth_user if raw_auth_user else "0"
+        else:
+            self.auth_user = "0"
         if not self.token:
             raise AccountPaused("Gemini session is invalid; verify the account")
         self.verified = True
@@ -149,6 +171,8 @@ class BaseGeminiClient:
             "language": self.language,
             "push_id": self.push_id,
             "rpc_path_prefix": self.rpc_path_prefix,
+            "speech_api_key": self.speech_api_key,
+            "auth_user": self.auth_user,
         }
 
     def _apply_verified_bootstrap(self, bootstrap: dict[str, str]) -> None:
@@ -158,6 +182,8 @@ class BaseGeminiClient:
         self.language = bootstrap.get("language") or "en"
         self.push_id = bootstrap.get("push_id", "")
         self.rpc_path_prefix = bootstrap.get("rpc_path_prefix", "")
+        self.speech_api_key = bootstrap.get("speech_api_key", "")
+        self.auth_user = bootstrap.get("auth_user") or "0"
         if not self.token:
             raise AccountPaused("Gemini session is invalid; verify the account")
         self.verified = True
@@ -580,6 +606,7 @@ class BaseGeminiWebAIProvider(BaseWebAIProvider):
             Capability.WEB_SEARCH,
             Capability.IMAGE_GENERATION,
             Capability.DEEP_RESEARCH,
+            Capability.TRANSCRIBE,
         }
     )
 

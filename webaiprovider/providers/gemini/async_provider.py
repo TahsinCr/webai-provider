@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ...accounts import delete_session, session_exists
 from ...accounts.credentials import async_read_session
@@ -48,6 +48,7 @@ from .resources import (
     GeminiResponse,
     GeminiSource,
 )
+from .speech import AsyncGeminiAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -72,6 +73,13 @@ class AsyncGeminiWebAIProvider(
 
     def _make_projects(self) -> AsyncProjectsCollection[AsyncGeminiProject]:
         return AsyncProjectsCollection(self, AsyncGeminiProject)
+
+    def _make_audio(self) -> AsyncGeminiAudio:
+        return AsyncGeminiAudio(self)
+
+    @property
+    def audio(self) -> AsyncGeminiAudio:
+        return cast("AsyncGeminiAudio", self._audio)
 
     def __init__(
         self,

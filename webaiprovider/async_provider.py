@@ -27,6 +27,7 @@ from .core.state import (
     StateMachine,
 )
 from .errors import AccountPaused, FeatureUnavailable, WebAIProviderError
+from .resources.audio.collections import AsyncAudioCollection
 from .resources.chat.chat import AsyncChat
 from .resources.chat.collections import AsyncChatsCollection
 from .resources.chat.types import Conversation
@@ -163,6 +164,7 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
         self._chats = self._make_chats()
         self._projects = self._make_projects()
+        self._audio = self._make_audio()
         self.models = AsyncModelsCollection(self._load_models, provider=self)
         self._send_pipeline = async_build_message_request_pipeline(
             provider_id=self.id,
@@ -175,6 +177,13 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
 
     def _make_projects(self) -> _ProjectsT:
         return cast("_ProjectsT", AsyncProjectsCollection(self, AsyncProject))
+
+    def _make_audio(self) -> AsyncAudioCollection:
+        return AsyncAudioCollection(self)
+
+    @property
+    def audio(self) -> AsyncAudioCollection:
+        return cast("AsyncAudioCollection", self._audio)
 
     @property
     def transport(self) -> AsyncTransport:

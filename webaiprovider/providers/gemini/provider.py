@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ...accounts import delete_session, read_session, session_exists
 from ...accounts.status import SessionState, SessionStatus
@@ -41,6 +41,7 @@ from .resources import (
     GeminiSource,
 )
 from .rpc import GeminiRPC
+from .speech import GeminiAudio
 
 if TYPE_CHECKING:
     from ...accounts.account import WebAIAccount
@@ -63,6 +64,13 @@ class GeminiWebAIProvider(
 
     def _make_projects(self) -> ProjectsCollection[GeminiProject]:
         return ProjectsCollection(self, GeminiProject)
+
+    def _make_audio(self) -> GeminiAudio:
+        return GeminiAudio(self)
+
+    @property
+    def audio(self) -> GeminiAudio:
+        return cast("GeminiAudio", self._audio)
 
     def __init__(
         self,

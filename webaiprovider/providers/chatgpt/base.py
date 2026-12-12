@@ -195,10 +195,15 @@ class _ChatGPTSSEProcessor:
         recipient = message.get("recipient")
         content_type = content.get("content_type") if isinstance(content, dict) else None
         tool_info = extract_chatgpt_tool_info(message)
-        if role != "assistant" and tool_info is None:
+        is_tool_multimodal = role == "tool" and content_type == "multimodal_text"
+        if role != "assistant" and tool_info is None and not is_tool_multimodal:
             return False, emitted
         identity = str(message.get("id") or message.get("channel") or "assistant")
         self.streamed_messages[identity] = message
+        if is_tool_multimodal and tool_info is None:
+            if not _message_metadata(message).get("is_visually_hidden_from_conversation"):
+                self.final_seen = True
+            return False, emitted
         if tool_info is not None:
             text = tool_info["text"]
             prev = self.rendered_by_channel.get(identity)
@@ -1533,6 +1538,7 @@ class BaseChatGPTWebAIProvider(BaseWebAIProvider):
             Capability.WEB_SEARCH,
             Capability.IMAGE_GENERATION,
             Capability.DEEP_RESEARCH,
+            Capability.TRANSCRIBE,
         }
     )
 

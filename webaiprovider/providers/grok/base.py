@@ -452,6 +452,7 @@ class BaseGrokWebAIProvider(BaseWebAIProvider):
             Capability.MESSAGE_EDIT,
             Capability.WEB_SEARCH,
             Capability.IMAGE_GENERATION,
+            Capability.TRANSCRIBE,
         }
     )
 
