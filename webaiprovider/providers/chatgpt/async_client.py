@@ -27,8 +27,8 @@ from .auth import BrowserSession
 from .base import (
     BaseChatGPTClient,
     BaseChatGPTProjectEditor,
+    _append_error_chunk,
     _ChatGPTSSEProcessor,
-    _is_short_turn_without_attachments,
 )
 from .catalogs import parse_model_catalog
 from .constants import CHATGPT_ORIGIN, DEFAULT_PAGE_SIZE
@@ -563,6 +563,16 @@ class AsyncChatGPTClient(BaseChatGPTClient):
             return self._apply_edit_body(body, target, parent_id, prompt)
         raise ChatGPTError("Unsupported message action")
 
+    @staticmethod
+    async def _read_stream_error_body(response: Any) -> bytes:
+        if response.status_code not in (400, 413):
+            return b""
+        buf = bytearray()
+        async for chunk in response.aiter_bytes():
+            if _append_error_chunk(buf, chunk):
+                break
+        return bytes(buf)
+
     async def _consume_chat_stream(
         self,
         method: str,
@@ -571,12 +581,13 @@ class AsyncChatGPTClient(BaseChatGPTClient):
         body: dict[str, Any],
         conversation_id: str | None,
         on_event: Any,
+        *,
+        prefer_chat_limit: bool = False,
     ) -> tuple[str, list[dict[str, Any]]]:
         timing = current_send_timing()
         sse_started = time.perf_counter_ns() if timing is not None else None
-        short_turn = _is_short_turn_without_attachments(conversation_id, body)
         processor = _ChatGPTSSEProcessor(
-            conversation_id, timing, short_turn_without_attachments=short_turn
+            conversation_id, timing, prefer_chat_limit=prefer_chat_limit
         )
         accepts_bound = bool(on_event is not None and getattr(on_event, "_accepts_bound", False))
         await self.ensure_auth()
@@ -591,22 +602,9 @@ class AsyncChatGPTClient(BaseChatGPTClient):
             processor.response_opened = time.perf_counter_ns() if timing is not None else None
             if processor.response_opened is not None and sse_started is not None:
                 timing.record("sse_connect_ms", processor.response_opened - sse_started)
-            err_body = b""
-            if response.status_code in (400, 413):
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    if not chunk:
-                        continue
-                    chunks.append(chunk[: 65536 - total])
-                    total += len(chunks[-1])
-                    if total >= 65536:
-                        break
-                err_body = b"".join(chunks)
+            err_body = await self._read_stream_error_body(response)
             self._check_stream_response(
-                response,
-                body_bytes=err_body,
-                short_turn_without_attachments=short_turn,
+                response, body_bytes=err_body, prefer_chat_limit=prefer_chat_limit
             )
             decoder = SSEFrameDecoder(max_event_bytes=16 * 1024 * 1024)
             async for frame in decoder.decode_async(response.aiter_bytes()):
@@ -658,6 +656,7 @@ class AsyncChatGPTClient(BaseChatGPTClient):
             body,
             conv_id,
             on_event,
+            prefer_chat_limit=bool(conv_id and not attachments and len(prompt) < 32_000),
         )
         return resolved_id, submitted_message_id, submitted_message, streamed_messages
 

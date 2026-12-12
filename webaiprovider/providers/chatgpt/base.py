@@ -93,86 +93,94 @@ def system_timezone():
     return _cached_system_timezone(os.environ.get("TZ", ""))
 
 
-def _is_short_turn_without_attachments(conversation_id: str | None, body: Any) -> bool:
-    """Return True when sending a short plain-text follow-up inside an existing chat."""
-    if not conversation_id or not isinstance(body, dict):
-        return False
-    messages = body.get("messages")
-    if not isinstance(messages, list) or not messages:
-        return False
-    total_chars = 0
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        meta = msg.get("metadata")
-        if isinstance(meta, dict) and meta.get("attachments"):
-            return False
-        content = msg.get("content")
-        if isinstance(content, dict):
-            for part in content.get("parts") or ():
-                if isinstance(part, str):
-                    total_chars += len(part)
-                else:
-                    return False
-    return total_chars < 32_000
+_ERROR_BODY_LIMIT = 16384
+_CHAT_LIMIT_CODES = frozenset(
+    {
+        "context_length_exceeded",
+        "conversation_limit",
+        "conversation_length_limit",
+        "max_conversation_length",
+    }
+)
+_CHAT_LIMIT_PHRASES = (
+    "context length exceeded",
+    "maximum length",
+    "conversation is too long",
+    "conversation has reached",
+    "start a new conversation",
+    "start a new chat",
+)
+_PROMPT_LIMIT_CODES = frozenset({"prompt_too_long", "message_too_long"})
+_PROMPT_LIMIT_PHRASES = ("message is too long", "prompt is too long")
+_RATE_LIMIT_TOKENS = ("rate_limit", "model_rate_limit", "too_many_requests", "message_cap")
+_RATE_LIMIT_PHRASES = ("usage cap", "rate limit", "too many requests", "message cap")
 
 
-def _raise_chatgpt_stream_error(
-    event: dict[str, Any],
-    *,
-    short_turn_without_attachments: bool = False,
-    fallback: bool = True,
-) -> None:
+def _append_error_chunk(buf: bytearray, chunk: bytes) -> bool:
+    """Append up to ``_ERROR_BODY_LIMIT`` bytes into *buf*; return True when capped."""
+    if not chunk:
+        return False
+    remaining = _ERROR_BODY_LIMIT - len(buf)
+    if remaining > 0:
+        buf.extend(chunk[:remaining])
+    return len(buf) >= _ERROR_BODY_LIMIT
+
+
+def _parse_error_payload(raw_body: bytes) -> dict[str, Any] | None:
+    if not raw_body:
+        return None
+    try:
+        payload = json_loads(raw_body.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    if isinstance(payload, dict) and any(
+        k in payload for k in ("error", "detail", "code", "message")
+    ):
+        return payload
+    return None
+
+
+def _classify_chatgpt_limit_error(
+    event: dict[str, Any], *, prefer_chat_limit: bool = False
+) -> Exception | None:
+    """Classify a ChatGPT JSON error payload into a typed limit exception if recognized."""
     err = event.get("error")
     err_dict = err if isinstance(err, dict) else {}
-    detail = err_dict.get("detail") if isinstance(err_dict, dict) else None
+    detail = err_dict.get("detail") if err_dict else None
     detail = detail if detail is not None else event.get("detail")
     detail_dict = detail if isinstance(detail, dict) else {}
     code = str(err_dict.get("code") or detail_dict.get("code") or event.get("code") or "").lower()
-    top_msg = event.get("message") if isinstance(event.get("message"), str) else ""
     msg = " ".join(
         str(part)
         for part in (
             err if isinstance(err, str) else err_dict.get("message") or "",
             detail if isinstance(detail, str) else detail_dict.get("message") or "",
-            top_msg,
+            event.get("message") if isinstance(event.get("message"), str) else "",
         )
         if part
     ).lower()
-    if code in (
-        "context_length_exceeded",
-        "conversation_limit",
-        "conversation_length_limit",
-        "max_conversation_length",
-    ) or any(
-        phrase in msg
-        for phrase in (
-            "context length exceeded",
-            "maximum length",
-            "conversation is too long",
-            "conversation has reached",
-            "start a new conversation",
-            "start a new chat",
-        )
-    ):
-        raise ChatRateLimit(message_submitted=False, provider="ChatGPT")
+    if code in _CHAT_LIMIT_CODES or any(phrase in msg for phrase in _CHAT_LIMIT_PHRASES):
+        return ChatRateLimit(message_submitted=False, provider="ChatGPT")
     if code == "message_length_exceeds_limit" or "message you submitted was too long" in msg:
-        if short_turn_without_attachments:
-            raise ChatRateLimit(message_submitted=False, provider="ChatGPT")
-        raise PromptTooLong(message_submitted=False, provider="ChatGPT")
-    if code in ("prompt_too_long", "message_too_long") or any(
-        phrase in msg for phrase in ("message is too long", "prompt is too long")
+        # ChatGPT raises HTTP 413 / message_length_exceeds_limit even for short follow-ups
+        # when the accumulated conversation crosses its context window.
+        cls = ChatRateLimit if prefer_chat_limit else PromptTooLong
+        return cls(message_submitted=False, provider="ChatGPT")
+    if code in _PROMPT_LIMIT_CODES or any(phrase in msg for phrase in _PROMPT_LIMIT_PHRASES):
+        return PromptTooLong(message_submitted=False, provider="ChatGPT")
+    if any(tok in code for tok in _RATE_LIMIT_TOKENS) or any(
+        phrase in msg for phrase in _RATE_LIMIT_PHRASES
     ):
-        raise PromptTooLong(message_submitted=False, provider="ChatGPT")
-    if any(
-        token in code
-        for token in ("rate_limit", "model_rate_limit", "too_many_requests", "message_cap")
-    ) or any(
-        phrase in msg for phrase in ("usage cap", "rate limit", "too many requests", "message cap")
-    ):
-        raise RateLimited(message_submitted=False, provider="ChatGPT")
-    if fallback:
-        raise ChatGPTError("ChatGPT stream failed; request not retried")
+        return RateLimited(message_submitted=False, provider="ChatGPT")
+    return None
+
+
+def _raise_chatgpt_stream_error(event: dict[str, Any], *, prefer_chat_limit: bool = False) -> None:
+    if (
+        exc := _classify_chatgpt_limit_error(event, prefer_chat_limit=prefer_chat_limit)
+    ) is not None:
+        raise exc
+    raise ChatGPTError("ChatGPT stream failed; request not retried")
 
 
 class _ChatGPTSSEProcessor:
@@ -183,7 +191,7 @@ class _ChatGPTSSEProcessor:
         conversation_id: str | None,
         timing: SendTiming | None,
         *,
-        short_turn_without_attachments: bool = False,
+        prefer_chat_limit: bool = False,
     ) -> None:
         self.resolved_id: str | None = conversation_id
         self.bound_id: str | None = None
@@ -196,7 +204,7 @@ class _ChatGPTSSEProcessor:
         self.response_opened: int | None = None
         self.first_sse_event = False
         self.first_assistant_text = False
-        self.short_turn_without_attachments = short_turn_without_attachments
+        self.prefer_chat_limit = prefer_chat_limit
 
     def feed_frame(
         self, raw_data: str, *, accepts_bound: bool = False
@@ -228,9 +236,7 @@ class _ChatGPTSSEProcessor:
         if not isinstance(event, dict):
             return False, emitted
         if event.get("error"):
-            _raise_chatgpt_stream_error(
-                event, short_turn_without_attachments=self.short_turn_without_attachments
-            )
+            _raise_chatgpt_stream_error(event, prefer_chat_limit=self.prefer_chat_limit)
         event_id = event.get("conversation_id")
         if isinstance(event_id, str) and event_id:
             self.resolved_id = event_id
@@ -1002,33 +1008,21 @@ class BaseChatGPTClient:
         response: Any,
         *,
         body_bytes: bytes = b"",
-        short_turn_without_attachments: bool = False,
+        prefer_chat_limit: bool = False,
     ) -> None:
-        raw_body = body_bytes
-        if not raw_body and response.status_code >= 400:
-            content = getattr(response, "content", None)
-            if isinstance(content, (bytes, bytearray)):
-                raw_body = bytes(content[:65536])
-        if response.status_code in (400, 413) and raw_body:
-            try:
-                payload = json_loads(raw_body.decode("utf-8", errors="replace"))
-            except ValueError:
-                payload = None
-            if isinstance(payload, dict) and (
-                "error" in payload
-                or "detail" in payload
-                or "code" in payload
-                or "message" in payload
-            ):
-                _raise_chatgpt_stream_error(
-                    payload,
-                    short_turn_without_attachments=short_turn_without_attachments,
-                    fallback=False,
-                )
+        if response.status_code in (400, 413):
+            raw_body = body_bytes
+            if not raw_body:
+                content = getattr(response, "content", None)
+                if isinstance(content, (bytes, bytearray)):
+                    raw_body = bytes(content[:_ERROR_BODY_LIMIT])
+            if (payload := _parse_error_payload(raw_body)) is not None and (
+                exc := _classify_chatgpt_limit_error(payload, prefer_chat_limit=prefer_chat_limit)
+            ) is not None:
+                raise exc
         if response.status_code == 413:
-            if short_turn_without_attachments:
-                raise ChatRateLimit(message_submitted=False, provider="ChatGPT")
-            raise PromptTooLong(message_submitted=False, provider="ChatGPT")
+            cls = ChatRateLimit if prefer_chat_limit else PromptTooLong
+            raise cls(message_submitted=False, provider="ChatGPT")
         if response.status_code == 429:
             delay = parse_retry_after(response.headers.get("retry-after"), now=time.time())
             self._record_rate_limit(delay)
