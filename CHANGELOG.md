@@ -25,6 +25,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- Classify ChatGPT HTTP `413` / `400` and SSE `context_length_exceeded`, `conversation_limit`, and short plain-text follow-up `message_length_exceeds_limit` errors on existing conversations as `ChatRateLimit` instead of `PromptTooLong`.
 - Retain ChatGPT `role="tool"` `content_type="multimodal_text"` image responses in `_ChatGPTSSEProcessor` and mark `final_seen` when visible so `ImageGenerationTool` streams followed by hidden empty assistant turns no longer raise incomplete-stream `ChatGPTError`.
 - Remove the invalid `trust_env=False` keyword from `curl_cffi` `ws_connect()` calls in `webaiprovider.transport.audio` (already configured on the owning `Session`/`AsyncSession`).
 - Parse Gemini S3 `decode_s3_response` live wire frames where `bfno=1` is present and `bfno=2` (`bgn_status`) is omitted, and cancel `resp.astream_task` cleanly on async `_close_http()` so session `cancel()` finishes immediately instead of waiting for downlink read timeout.
