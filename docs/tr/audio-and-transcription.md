@@ -133,7 +133,7 @@ Dört sağlayıcı da `Capability.TRANSCRIBE` yeteneğini ve ortak `provider.aud
 
 - **ChatGPT, Claude, Gemini, Grok:** Dakika başına kullanım sıklığı, eşzamanlı akış ve genel konuşma kotası sunucu tarafında web aboneliğinize göre belirlenir; sınır aşıldığında `RateLimited` hatası fırlatılır.
 - **Claude `4421` Yedek Bağlantısı:** Claude ilk `speech_backend=claudeai-speech` bağlantısını `4421` koduyla reddederse, `ClaudeAudio` / `AsyncClaudeAudio` `speech_backend` olmadan bir kez otomatik yeniden bağlanır ve önbelleğe alınan ilk ses parçalarını (640 KB'a kadar) tekrar gönderir.
-- **Gemini Kimlik Doğrulama:** Gemini önyükleme HTML'inden alınan `VVlN6d` (`X-Goog-Api-Key`), `QrtxK` (`X-Goog-AuthUser`) alanları ve `SAPISID` çerezlerinden (`SAPISIDHASH`) yararlanır.
+- **Gemini Kimlik Doğrulama ve Canlı Akış:** Gemini önyükleme HTML'inden alınan `VVlN6d` (`X-Goog-Api-Key`), `QrtxK` (`X-Goog-AuthUser`) alanları ve `SAPISID` çerezlerinden (`SAPISIDHASH`) yararlanır. `v2.3.1` itibarıyla canlı akış, kelime kelime anlık `partial` olayları için `intelligent-dictation` S3 servisini, `field 41 = 1` bayrağını ve arka plan parça birleştirmeyi (`~240 ms` / `8 KiB`) kullanır.
 
 [Yukarı dön](#konu-dizini)
 

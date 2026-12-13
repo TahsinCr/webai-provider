@@ -133,7 +133,7 @@ All four providers expose `Capability.TRANSCRIBE` and real-time streaming over t
 
 - **ChatGPT, Claude, Gemini, Grok:** Server-side rate limiting, concurrent stream caps, and overall dictation quotas are governed dynamically by your web account tier and server enforcement (`RateLimited` is raised when throttled).
 - **Claude `4421` Fallback:** If Claude refuses the initial `speech_backend=claudeai-speech` dial (`4421`), `ClaudeAudio` / `AsyncClaudeAudio` automatically redials once without `speech_backend` and replays buffered audio (up to 640 KB).
-- **Gemini Auth:** Reads `SAPISID` cookies (`SAPISIDHASH`) plus `VVlN6d` (`X-Goog-Api-Key`) and `QrtxK` (`X-Goog-AuthUser`) extracted automatically during Gemini bootstrap.
+- **Gemini Auth & Live Partials:** Reads `SAPISID` cookies (`SAPISIDHASH`) plus `VVlN6d` (`X-Goog-Api-Key`) and `QrtxK` (`X-Goog-AuthUser`) extracted automatically during Gemini bootstrap. Since `v2.3.1`, live streaming uses the `intelligent-dictation` S3 service with `field 41 = 1` and background chunk coalescing (`~240 ms` / `8 KiB`) for real-time word-by-word `partial` events.
 
 [Back to top](#contents)
 
