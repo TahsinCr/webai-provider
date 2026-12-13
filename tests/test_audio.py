@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import array
+import asyncio
 import base64
 import contextlib
 import io
@@ -42,6 +43,7 @@ from webaiprovider import (
 from webaiprovider.providers.gemini.client import GeminiClient
 from webaiprovider.providers.gemini.speech import (
     _pb_bytes,
+    _pb_parse,
     _pb_str,
     _pb_uint,
     build_sapisidhash,
@@ -251,11 +253,14 @@ class _MockWebChannelClient:
         *,
         handshake_status: int = 200,
         uplink_status: int = 200,
+        hold_final_until_audio: bool = False,
     ) -> None:
         self.log = log
         self.downlink_chunks = downlink_chunks
         self.handshake_status = handshake_status
         self.uplink_status = uplink_status
+        self.hold_final_until_audio = hold_final_until_audio
+        self._audio_seen = asyncio.Event() if hold_final_until_audio else None
 
     def _handle_post(self, url: str, *, headers: dict[str, str], data: str) -> _MockHTTPResponse:
         if data == "count=0":
@@ -266,7 +271,10 @@ class _MockWebChannelClient:
                 headers={"x-http-session-id": "GSID-TEST-1"},
                 content=body,
             )
-        self.log.setdefault("uplinks", []).append({"url": url, "headers": headers, "data": data})
+        uplinks = self.log.setdefault("uplinks", [])
+        uplinks.append({"url": url, "headers": headers, "data": data})
+        if self._audio_seen is not None and len(uplinks) >= 3:
+            self._audio_seen.set()
         return _MockHTTPResponse(status_code=self.uplink_status, content=b"1")
 
     def post(
@@ -300,7 +308,21 @@ class _MockAsyncWebChannelClient(_MockWebChannelClient):
         del timeout
         if method == "GET":
             self.log["downlink"] = {"url": url, "headers": headers}
-            yield _MockHTTPResponse(status_code=200, chunks=self.downlink_chunks)
+            if self._audio_seen is None:
+                yield _MockHTTPResponse(status_code=200, chunks=self.downlink_chunks)
+            else:
+                parent = self
+
+                class _GatedResp:
+                    status_code = 200
+
+                    async def aiter_content(self):
+                        for idx, ch in enumerate(parent.downlink_chunks):
+                            if idx == len(parent.downlink_chunks) - 1:
+                                await parent._audio_seen.wait()
+                            yield ch
+
+                yield _GatedResp()
 
     async def close(self) -> None:
         self.log["closed"] = True
@@ -794,8 +816,14 @@ class GeminiAudioTests(unittest.IsolatedAsyncioTestCase):
 
         # Verify S3Request protobuf encoders produce valid non-empty wire frames
         init_pb = encode_s3_init_request(language="tr", audio_format=AudioFormat.WAV)
-        self.assertIn(b"beyond-a2a-recognizer", init_pb)
+        self.assertIn(b"intelligent-dictation", init_pb)
         self.assertIn(b"bard-web-frontend", init_pb)
+        init_fields = _pb_parse(init_pb)
+        self.assertIn((2, 0, 0), init_fields)
+        rec_info_bytes = next(val for fno, wt, val in init_fields if fno == 294500 and wt == 2)
+        assert isinstance(rec_info_bytes, bytes)
+        rec_info_fields = _pb_parse(rec_info_bytes)
+        self.assertIn((41, 0, 1), rec_info_fields)
         self.assertEqual(encode_s3_end_of_data(), b"\x18\x01")
         chunk_pb = encode_s3_audio_chunk(b"RIFF\x00\x00\x00\x00WAVE")
         self.assertIn(b"RIFF", chunk_pb)
@@ -845,7 +873,9 @@ class GeminiAudioTests(unittest.IsolatedAsyncioTestCase):
         mock_client.speech_api_key = "AIzaTestKey"
         mock_client.auth_user = "3"
         p._client = mock_client
-        p.audio._http_factory = lambda: _MockAsyncWebChannelClient(log, chunks)
+        p.audio._http_factory = lambda: _MockAsyncWebChannelClient(
+            log, chunks, hold_final_until_audio=True
+        )
 
         # Pass 48 kHz stereo WAV -> must auto downmix & resample to 16 kHz mono WAV
         res = await p.audio.transcribe(
@@ -969,6 +999,44 @@ class GeminiAudioTests(unittest.IsolatedAsyncioTestCase):
         decoded_wire = decode_s3_response(wire_payload)
         self.assertEqual(decoded_wire.event_kind, "final")
         self.assertEqual(decoded_wire.text, "Hello world. Audio test.")
+
+    async def test_async_gemini_coalesces_trickle_chunks_into_batched_uplinks(self) -> None:
+        acc = WebAIAccount.from_cookies(
+            "gemini",
+            {"__Secure-1PSID": "psid", "SAPISID": "sapisid-val"},
+            id="gem-coalesce",
+        )
+        log: dict[str, Any] = {}
+        f_partial = base64.b64encode(
+            _encode_s3_recognition_response(partial_text="merhaba")
+        ).decode("ascii")
+        f_final = base64.b64encode(
+            _encode_s3_recognition_response(final_text="Merhaba test", status=1)
+        ).decode("ascii")
+        frames = [_wc_frame([[1, [f_partial]], [2, [f_final]]])]
+
+        p = AsyncGeminiWebAIProvider(acc)
+        p._opened = True
+        mock_client = GeminiClient.__new__(GeminiClient)
+        mock_client._init_client_state(Path("/tmp/unused"))
+        mock_client._cookies = {"__Secure-1PSID": "psid", "SAPISID": "sapisid-val"}
+        p._client = mock_client
+        p.audio._http_factory = lambda: _MockAsyncWebChannelClient(
+            log, frames, hold_final_until_audio=True
+        )
+
+        # Push 6 trickle 60 ms PCM16 chunks (1920 bytes each = 11520 bytes total)
+        chunk_60ms = _tone_pcm16(0.06, sample_rate=16000, channels=1)
+        self.assertEqual(len(chunk_60ms), 1920)
+        async with p.audio.session(format="pcm16", sample_rate=16000, channels=1) as sess:
+            for _ in range(6):
+                await sess.send(chunk_60ms)
+            res = await sess.finish()
+
+        self.assertEqual(res.text, "Merhaba test")
+        # Init + coalesced audio batch(es) + end_of_data must be far fewer than 1 + 6 + 1 = 8
+        self.assertLess(len(log["uplinks"]), 6)
+        self.assertGreaterEqual(len(log["uplinks"]), 3)
 
 
 if __name__ == "__main__":

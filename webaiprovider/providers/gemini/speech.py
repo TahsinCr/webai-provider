@@ -53,10 +53,14 @@ from .base import ORIGIN as GEMINI_ORIGIN
 GEMINI_SPEECH_CHANNEL_URL = (
     "https://speechs3proto2-pa.clients6.google.com/s3web/prod/streaming/channel"
 )
-GEMINI_S3_SERVICE = "beyond-a2a-recognizer"
+GEMINI_S3_SERVICE = (
+    "intelligent-dictation"  # Streams live partials; beyond-a2a-recognizer buffers until EOF
+)
 GEMINI_S3_APP_ID = "bard-web-frontend"
 GEMINI_MAX_DURATION_SECONDS = 210.0
 GEMINI_DEFAULT_SILENCE_TIMEOUT_SECONDS = 30.0
+GEMINI_STREAM_COALESCE_BYTES = 8192
+GEMINI_STREAM_COALESCE_INTERVAL = 0.24
 
 GEMINI_AUDIO_LIMITS = AudioLimits(
     provider="gemini",
@@ -223,19 +227,26 @@ def encode_s3_init_request(
     # Extension 293100: S3AudioInfo (sample_rate=field 2 float, format=field 3 enum, channels=field 4)
     audio_info = _pb_float(2, float(sample_rate)) + _pb_uint(3, format_enum) + _pb_uint(4, channels)
 
-    # Extension 294500: S3RecognizerInfo (field 1 = submessage {field 10 = lang}, flags 5, 40, 52)
+    # Extension 294500: S3RecognizerInfo (field 1 = submessage {field 10 = lang}, flags 5, 40, 41 [partial], 52)
     lang_msg = _pb_str(10, resolved_lang)
-    recognizer_info = _pb_bytes(1, lang_msg) + _pb_uint(5, 1) + _pb_uint(40, 1) + _pb_uint(52, 1)
+    recognizer_info = (
+        _pb_bytes(1, lang_msg)
+        + _pb_uint(5, 1)
+        + _pb_uint(40, 1)
+        + _pb_uint(41, 1)
+        + _pb_uint(52, 1)
+    )
 
     # Extension 293000: S3UserInfo (field 2 = LocaleMsg {field 1 = locale})
     user_info = _pb_bytes(2, _pb_str(1, resolved_locale))
 
     return (
         _pb_str(1, service)
-        + _pb_bytes(294000, client_info)
-        + _pb_bytes(293100, audio_info)
-        + _pb_bytes(294500, recognizer_info)
+        + _pb_uint(2, 0)
         + _pb_bytes(293000, user_info)
+        + _pb_bytes(293100, audio_info)
+        + _pb_bytes(294000, client_info)
+        + _pb_bytes(294500, recognizer_info)
     )
 
 
@@ -824,12 +835,18 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
         self._finish_timeout = finish_timeout
         self._http_factory = http_factory
         self._http: Any = None
+        self._uplink_http: Any = None
         self._owns_http = False
         self._merger = _GeminiTranscriptMerger()
         self._queue: asyncio.Queue[TranscriptionEvent | BaseException | None] = asyncio.Queue()
         self._history: list[TranscriptionEvent] = []
         self._downlink_task: asyncio.Task[None] | None = None
         self._downlink_resp: Any = None
+        self._uplink_task: asyncio.Task[None] | None = None
+        self._uplink_buf = bytearray()
+        self._uplink_wake = asyncio.Event()
+        self._uplink_first_at: float | None = None
+        self._uplink_eof = False
         self._ended_event = asyncio.Event()
         self._send_lock = asyncio.Lock()
         self._error: BaseException | None = None
@@ -851,9 +868,10 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
             self._queue.put_nowait(self._error if self._error is not None else None)
 
     async def _post_uplink(self, protobuf_bytes: bytes) -> None:
+        client = self._uplink_http or self._http
         url, body = self._cfg.next_uplink_request(protobuf_bytes)
         try:
-            resp = await self._http.post(
+            resp = await client.post(
                 url,
                 headers=self._cfg.base_headers(form=True),
                 data=body,
@@ -864,6 +882,57 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
         except Exception as error:
             raise _map_gemini_http_error(error) from error
         _check_http_status(resp.status_code)
+
+    async def _uplink_loop(self) -> None:
+        """Coalesce trickle PCM16 chunks into ~240ms/8KiB WebChannel POST batches."""
+        is_raw_pcm = self._cfg.audio_format is AudioFormat.PCM16 and self._cfg.expect_raw_pcm
+        try:
+            while True:
+                if self._closed or self._error is not None:
+                    return
+                if not self._uplink_buf:
+                    if self._uplink_eof:
+                        return
+                    self._uplink_wake.clear()
+                    if not self._uplink_buf and not self._uplink_eof:
+                        await self._uplink_wake.wait()
+                    continue
+                if (
+                    is_raw_pcm
+                    and not self._uplink_eof
+                    and len(self._uplink_buf) < GEMINI_STREAM_COALESCE_BYTES
+                    and self._uplink_first_at is not None
+                ):
+                    remaining = GEMINI_STREAM_COALESCE_INTERVAL - (
+                        time.monotonic() - self._uplink_first_at
+                    )
+                    if remaining > 0.005:
+                        self._uplink_wake.clear()
+                        if (
+                            not self._uplink_eof
+                            and len(self._uplink_buf) < GEMINI_STREAM_COALESCE_BYTES
+                        ):
+                            with contextlib.suppress(TimeoutError, asyncio.TimeoutError):
+                                await asyncio.wait_for(self._uplink_wake.wait(), timeout=remaining)
+                            continue
+                batch = bytes(self._uplink_buf)
+                self._uplink_buf.clear()
+                self._uplink_first_at = None
+                async with self._send_lock:
+                    payload, self._sent_wav_header = _prepare_gemini_stream_chunk(
+                        self._cfg,
+                        batch,
+                        sent_wav_header=self._sent_wav_header,
+                        remainder=self._pcm_remainder,
+                    )
+                    if payload is not None:
+                        await self._post_uplink(payload)
+        except asyncio.CancelledError:
+            return
+        except (AccountPaused, RateLimited, TranscriptionError) as error:
+            self._finish_queue(error)
+        except Exception as error:
+            self._finish_queue(_map_gemini_http_error(error))
 
     async def _downlink_loop(self) -> None:
         decoder = WebChannelFrameDecoder()
@@ -899,11 +968,15 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
         await _prepare_gemini_auth_async(self._cfg, allow_connect=self._http_factory is None)
         if self._http_factory is not None:
             self._http = self._http_factory()
+            self._uplink_http = self._http
             self._owns_http = callable(getattr(self._http, "close", None))
         else:
             from curl_cffi.requests import AsyncSession
 
             self._http = AsyncSession(
+                impersonate="chrome", trust_env=False, timeout=max(self._connect_timeout, 60.0)
+            )
+            self._uplink_http = AsyncSession(
                 impersonate="chrome", trust_env=False, timeout=self._connect_timeout
             )
             self._owns_http = True
@@ -915,13 +988,22 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
 
                     parsed = urlsplit(GEMINI_SPEECH_CHANNEL_URL)
                     if parsed.hostname:
-                        await _async_prepare_curl_session(
-                            self._http,
-                            parsed.hostname,
-                            parsed.port or 443,
-                            timeout=self._connect_timeout,
+                        port = parsed.port or 443
+                        await asyncio.gather(
+                            _async_prepare_curl_session(
+                                self._http,
+                                parsed.hostname,
+                                port,
+                                timeout=self._connect_timeout,
+                            ),
+                            _async_prepare_curl_session(
+                                self._uplink_http,
+                                parsed.hostname,
+                                port,
+                                timeout=self._connect_timeout,
+                            ),
                         )
-                resp = await self._http.post(
+                resp = await self._uplink_http.post(
                     self._cfg.handshake_url(),
                     headers=self._cfg.base_headers(form=True),
                     data="count=0",
@@ -935,6 +1017,7 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
             _apply_handshake_response(self._cfg, resp.status_code, resp.headers, content)
             self._downlink_task = asyncio.create_task(self._downlink_loop())
             await self._post_uplink(self._cfg.init_proto())
+            self._uplink_task = asyncio.create_task(self._uplink_loop())
             self._push_event(TranscriptionEvent(type="session_started", text=""))
         except BaseException:
             await self.cancel()
@@ -947,23 +1030,25 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
             raise self._error
         if not chunk:
             return
-        async with self._send_lock:
-            payload, self._sent_wav_header = _prepare_gemini_stream_chunk(
-                self._cfg,
-                chunk,
-                sent_wav_header=self._sent_wav_header,
-                remainder=self._pcm_remainder,
-            )
-            if payload is not None:
-                await self._post_uplink(payload)
+        if self._uplink_first_at is None:
+            self._uplink_first_at = time.monotonic()
+        self._uplink_buf.extend(chunk)
+        self._uplink_wake.set()
 
     async def finish(self) -> TranscriptionResult:
         if self._closed:
             raise RuntimeError("Transcription session is already closed")
         self._finished = True
         try:
+            self._uplink_eof = True
+            self._uplink_wake.set()
+            uplink_task, self._uplink_task = self._uplink_task, None
+            if uplink_task is not None:
+                await uplink_task
+            if self._error is not None:
+                raise self._error
             async with self._send_lock:
-                if self._http is not None and not self._ended_event.is_set():
+                if (self._uplink_http or self._http) is not None and not self._ended_event.is_set():
                     await self._post_uplink(encode_s3_end_of_data())
             if self._downlink_task is not None and not self._ended_event.is_set():
                 with contextlib.suppress(TimeoutError):
@@ -976,6 +1061,13 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
 
     async def _close_http(self) -> None:
         self._closed = True
+        self._uplink_eof = True
+        self._uplink_wake.set()
+        utask, self._uplink_task = self._uplink_task, None
+        if utask is not None and not utask.done():
+            utask.cancel()
+            with contextlib.suppress(BaseException):
+                await utask
         resp, self._downlink_resp = self._downlink_resp, None
         if resp is not None:
             stream_task = getattr(resp, "astream_task", None)
@@ -987,9 +1079,11 @@ class _AsyncGeminiSession(AsyncTranscriptionSession):
             with contextlib.suppress(BaseException):
                 await task
         http, self._http = self._http, None
-        if http is not None and self._owns_http:
-            with contextlib.suppress(Exception):
-                await http.close()
+        uplink_http, self._uplink_http = self._uplink_http, None
+        if self._owns_http:
+            for client in {http, uplink_http} - {None}:
+                with contextlib.suppress(Exception):
+                    await client.close()
         self._finish_queue()
 
     async def cancel(self) -> None:
@@ -1028,6 +1122,11 @@ class _SyncGeminiSession(TranscriptionSession):
         self._history: list[TranscriptionEvent] = []
         self._history_lock = threading.Lock()
         self._downlink_thread: threading.Thread | None = None
+        self._uplink_thread: threading.Thread | None = None
+        self._uplink_cond = threading.Condition()
+        self._uplink_buf = bytearray()
+        self._uplink_first_at: float | None = None
+        self._uplink_eof = False
         self._stop_event = threading.Event()
         self._done_event = threading.Event()
         self._lock = threading.RLock()
@@ -1062,6 +1161,50 @@ class _SyncGeminiSession(TranscriptionSession):
         except Exception as error:
             raise _map_gemini_http_error(error) from error
         _check_http_status(resp.status_code)
+
+    def _uplink_worker(self) -> None:
+        is_raw_pcm = self._cfg.audio_format is AudioFormat.PCM16 and self._cfg.expect_raw_pcm
+        try:
+            while True:
+                with self._uplink_cond:
+                    while True:
+                        if self._stop_event.is_set() or self._error is not None:
+                            return
+                        if not self._uplink_buf:
+                            if self._uplink_eof:
+                                return
+                            self._uplink_cond.wait()
+                            continue
+                        if (
+                            is_raw_pcm
+                            and not self._uplink_eof
+                            and len(self._uplink_buf) < GEMINI_STREAM_COALESCE_BYTES
+                            and self._uplink_first_at is not None
+                        ):
+                            remaining = GEMINI_STREAM_COALESCE_INTERVAL - (
+                                time.monotonic() - self._uplink_first_at
+                            )
+                            if remaining > 0.005:
+                                self._uplink_cond.wait(timeout=remaining)
+                                continue
+                        batch = bytes(self._uplink_buf)
+                        self._uplink_buf.clear()
+                        self._uplink_first_at = None
+                        break
+                payload, self._sent_wav_header = _prepare_gemini_stream_chunk(
+                    self._cfg,
+                    batch,
+                    sent_wav_header=self._sent_wav_header,
+                    remainder=self._pcm_remainder,
+                )
+                if payload is not None:
+                    self._post_uplink(payload)
+        except (AccountPaused, RateLimited, TranscriptionError) as error:
+            if not self._stop_event.is_set():
+                self._finish_queue(error)
+        except Exception as error:
+            if not self._stop_event.is_set():
+                self._finish_queue(_map_gemini_http_error(error))
 
     def _downlink_worker(self) -> None:
         decoder = WebChannelFrameDecoder()
@@ -1136,6 +1279,10 @@ class _SyncGeminiSession(TranscriptionSession):
             )
             self._downlink_thread.start()
             self._post_uplink(self._cfg.init_proto())
+            self._uplink_thread = threading.Thread(
+                target=self._uplink_worker, name="gemini-s3-uplink", daemon=True
+            )
+            self._uplink_thread.start()
             self._push_event(TranscriptionEvent(type="session_started", text=""))
         except BaseException:
             self.cancel()
@@ -1148,15 +1295,11 @@ class _SyncGeminiSession(TranscriptionSession):
             raise self._error
         if not chunk:
             return
-        with self._lock:
-            payload, self._sent_wav_header = _prepare_gemini_stream_chunk(
-                self._cfg,
-                chunk,
-                sent_wav_header=self._sent_wav_header,
-                remainder=self._pcm_remainder,
-            )
-            if payload is not None:
-                self._post_uplink(payload)
+        with self._uplink_cond:
+            if self._uplink_first_at is None:
+                self._uplink_first_at = time.monotonic()
+            self._uplink_buf.extend(chunk)
+            self._uplink_cond.notify()
 
     def finish(self) -> TranscriptionResult:
         with self._lock:
@@ -1164,6 +1307,14 @@ class _SyncGeminiSession(TranscriptionSession):
                 raise RuntimeError("Transcription session is already closed")
             self._finished = True
             try:
+                with self._uplink_cond:
+                    self._uplink_eof = True
+                    self._uplink_cond.notify_all()
+                uthread, self._uplink_thread = self._uplink_thread, None
+                if uthread is not None and uthread.is_alive():
+                    uthread.join(timeout=max(self._connect_timeout, self._finish_timeout, 5.0))
+                if self._error is not None:
+                    raise self._error
                 if self._uplink_http is not None and not self._done_event.is_set():
                     self._post_uplink(encode_s3_end_of_data())
                 self._done_event.wait(timeout=self._finish_timeout)
@@ -1178,14 +1329,19 @@ class _SyncGeminiSession(TranscriptionSession):
     def _close_http(self) -> None:
         self._closed = True
         self._stop_event.set()
+        with self._uplink_cond:
+            self._uplink_eof = True
+            self._uplink_cond.notify_all()
         if self._owns_http:
             for client in (self._downlink_http, self._uplink_http):
                 if client is not None:
                     with contextlib.suppress(Exception):
                         client.close()
-        thread, self._downlink_thread = self._downlink_thread, None
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=1.0)
+        for attr in ("_uplink_thread", "_downlink_thread"):
+            thread = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=1.0)
         self._uplink_http = None
         self._downlink_http = None
         self._finish_queue()
