@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [2.3.1] - 2026-12-13
+
+### Changed
+
+- Use Gemini S3 `intelligent-dictation` recognition service (`GEMINI_S3_SERVICE`) with `encode_s3_init_request()` flags (`field 2 = 0` and `S3RecognizerInfo` `field 41 = 1`) so live streaming emits word-by-word `partial` transcription events in real time instead of buffering until `finish()`.
+- Coalesce trickle PCM16 chunks in `_AsyncGeminiSession` (`_uplink_loop`) and `_SyncGeminiSession` (`_uplink_worker`) into `~240 ms` / `8 KiB` batches over a dedicated uplink HTTP session (`_uplink_http`) running concurrently with the WebChannel downlink stream, eliminating sequential POST backlogs on `send()` and `finish()`.
+
+### Fixed
+
+- Exclude the backslash character properly inside the ChatGPT Sentinel VM regex character class in `webaiprovider/providers/chatgpt/sentinel/vm.py`.
+
 ## [2.3.0] - 2026-12-12
 
 ### Added
