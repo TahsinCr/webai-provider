@@ -129,7 +129,7 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     set(WP_TEST_UNDEF_NDEBUG $<$<BOOL:${MSVC}>:/UNDEBUG>$<$<NOT:$<BOOL:${MSVC}>>:-UNDEBUG>)
 
     add_executable(test_sentinel
-        tests/native/test_sentinel.c
+        tests/test_sentinel.c
         ${WP_SENTINEL_SOURCES}
     )
     target_compile_definitions(test_sentinel PRIVATE SENTINEL_STATIC=1)
@@ -138,28 +138,28 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     target_compile_options(test_sentinel PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     add_test(NAME sentinel_c99 COMMAND test_sentinel)
 
-    add_executable(test_c_abi tests/native/test_c_abi.c)
+    add_executable(test_c_abi tests/test_c_abi.c)
     wp_apply_target_flags(test_c_abi)
     target_compile_options(test_c_abi PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_c_abi PRIVATE webaiprovider_static)
     set_target_properties(test_c_abi PROPERTIES LINKER_LANGUAGE CXX)
     add_test(NAME core_c99_abi COMMAND test_c_abi)
 
-    add_executable(test_cpp_core tests/native/test_cpp_core.cpp)
+    add_executable(test_cpp_core tests/test_cpp_core.cpp)
     target_include_directories(test_cpp_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     wp_apply_target_flags(test_cpp_core)
     target_compile_options(test_cpp_core PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_cpp_core PRIVATE webaiprovider_static)
     add_test(NAME core_cpp20 COMMAND test_cpp_core)
 
-    add_executable(test_transport tests/native/test_transport.cpp)
+    add_executable(test_transport tests/test_transport.cpp)
     target_include_directories(test_transport PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     wp_apply_target_flags(test_transport)
     target_compile_options(test_transport PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_transport PRIVATE webaiprovider_static)
     add_test(NAME core_transport COMMAND test_transport)
 
-    add_executable(test_providers tests/native/test_providers.cpp)
+    add_executable(test_providers tests/test_providers.cpp)
     target_include_directories(test_providers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(test_providers PRIVATE WP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
     wp_apply_target_flags(test_providers)
@@ -234,7 +234,7 @@ if(WP_BUILD_ADDONS)
     endif()
 
     if(WP_BUILD_TESTS AND TARGET webaiprovider_browser_auth_static)
-        add_executable(test_browser_auth tests/native/test_browser_auth.cpp)
+        add_executable(test_browser_auth tests/test_browser_auth.cpp)
         target_include_directories(test_browser_auth PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         wp_apply_target_flags(test_browser_auth)
         target_compile_options(test_browser_auth PRIVATE ${WP_TEST_UNDEF_NDEBUG})
