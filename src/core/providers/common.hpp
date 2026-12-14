@@ -108,6 +108,7 @@ public:
     );
     bool emit_complete(std::string_view meta_json = {});
     void emit_terminal_failure(bool cancelled);
+    [[nodiscard]] wp_status_t result(wp_error_t *err, std::string_view provider) const noexcept;
 
     [[nodiscard]] bool aborted() const noexcept { return aborted_; }
     [[nodiscard]] bool completed() const noexcept { return terminal_emitted_; }

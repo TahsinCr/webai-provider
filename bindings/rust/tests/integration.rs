@@ -246,6 +246,13 @@ fn all_four_providers_loopback_end_to_end() {
         assert!(timing.total_ms >= 0.0);
         assert_eq!(output, expected_text);
         assert!(completed);
+        let cancelled = client
+            .chats()
+            .send_stream("stop", &ChatSendOptions::default(), |ev| {
+                ev.kind != StreamEventKind::GenerationEnd
+            })
+            .unwrap_err();
+        assert_eq!(cancelled.kind, webaiprovider::ErrorKind::Cancelled);
         client.close().unwrap();
         assert_eq!(client.lifecycle_state(), LifecycleState::Closed);
     }

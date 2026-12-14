@@ -146,6 +146,8 @@ class GrokTextFilter:
         return -1
 
     def feed(self, text="", *, final=False):
+        if not self._pending and not self._inside_tool_card and "<" not in text:
+            return self._visible(text)
         self._pending += text
         output = []
         while self._pending:

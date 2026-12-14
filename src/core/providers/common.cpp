@@ -288,6 +288,13 @@ bool StreamEventEmitter::emit_complete(std::string_view meta_json) {
     return dispatch(WP_EVENT_STATUS_TERMINAL);
 }
 
+wp_status_t StreamEventEmitter::result(wp_error_t *err, std::string_view provider) const noexcept {
+    if (!aborted_) return WP_OK;
+    return set_error(
+        err, WP_ERR_CANCELLED, "Stream cancelled by callback", provider, 0, -1, WP_TRISTATE_TRUE
+    );
+}
+
 void StreamEventEmitter::emit_terminal_failure(bool cancelled) {
     if (terminal_emitted_) return;
     close_thinking();

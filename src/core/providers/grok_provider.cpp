@@ -5,7 +5,6 @@
 #include <cmath>
 
 #include "core/error.hpp"
-#include "core/frames/sse_decoder.hpp"
 #include "core/json/json.hpp"
 
 namespace wp::core::providers {
@@ -138,6 +137,9 @@ std::string GrokTextFilter::visible_piece(std::string_view s) {
 }
 
 std::string GrokTextFilter::feed(std::string_view text, bool final) {
+    if (pending_.empty() && !inside_tool_card_ && text.find('<') == std::string_view::npos) {
+        return visible_piece(text);
+    }
     pending_.append(text);
     std::string out;
 
@@ -561,19 +563,15 @@ wp_status_t GrokProviderEngine::send_stream(
 
     auto stream_cb = [](wp_bytes_view_t bytes, void *ud) -> int {
         auto *w = static_cast<Wrap *>(ud);
-        w->ctx->line_buf.append(reinterpret_cast<const char *>(bytes.data), bytes.len);
+        auto &buffer = w->ctx->line_buf;
+        const size_t start = buffer.size();
+        buffer.append(reinterpret_cast<const char *>(bytes.data), bytes.len);
         size_t pos = 0;
-        for (;;) {
-            size_t nl = w->ctx->line_buf.find('\n', pos);
-            if (nl == std::string::npos) break;
-            std::string_view line(w->ctx->line_buf.data() + pos, nl - pos);
-            if ((*(w->fn))(line) != 0) {
-                w->ctx->line_buf.erase(0, nl + 1);
-                return 1;
-            }
+        for (size_t nl = buffer.find('\n', start); nl != std::string::npos; nl = buffer.find('\n', pos)) {
+            if ((*(w->fn))(std::string_view(buffer).substr(pos, nl - pos)) != 0) return 1;
             pos = nl + 1;
         }
-        if (pos > 0) w->ctx->line_buf.erase(0, pos);
+        if (pos > 0) buffer.erase(0, pos);
         return (w->ctx->frame_rc != WP_OK || w->ctx->emitter.aborted()) ? 1 : 0;
     };
 
@@ -620,7 +618,7 @@ wp_status_t GrokProviderEngine::send_stream(
         }
         emitter.emit_complete("{\"conversation_id\":\"" + sctx.conversation_id + "\"}");
     }
-    return WP_OK;
+    return emitter.result(err, "grok");
 }
 
 }  // namespace wp::core::providers

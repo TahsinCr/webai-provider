@@ -605,7 +605,7 @@ wp_status_t GeminiProviderEngine::send_stream(
         emitter.emit_terminal_failure(false);
         return set_error(err, WP_ERR_STREAM, "Gemini stream ended before completion", "gemini");
     }
-    if (!sctx.meta[0].empty()) {
+    if (sctx.completed && !sctx.meta[0].empty()) {
         metadata_.put(sctx.meta[0], sctx.meta, 256);
     }
     if (!emitter.aborted()) {
@@ -613,7 +613,7 @@ wp_status_t GeminiProviderEngine::send_stream(
             sctx.meta[0].empty() ? std::string{} : ("{\"conversation_id\":\"" + sctx.meta[0] + "\"}");
         emitter.emit_complete(complete_meta);
     }
-    return WP_OK;
+    return emitter.result(err, "gemini");
 }
 
 }  // namespace wp::core::providers

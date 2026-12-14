@@ -764,7 +764,7 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         }
         emitter.emit_complete();
     }
-    return WP_OK;
+    return emitter.result(err, "chatgpt");
 }
 
 }  // namespace wp::core::providers

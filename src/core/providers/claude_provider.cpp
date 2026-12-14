@@ -602,15 +602,19 @@ wp_status_t ClaudeProviderEngine::send_stream(
             emitter.emit_terminal_failure(false);
             return fin_rc;
         }
+        if (sctx.frame_rc != WP_OK) {
+            emitter.emit_terminal_failure(false);
+            return sctx.frame_rc;
+        }
     }
     if (!emitter.aborted() && !sctx.completed) {
         emitter.emit_terminal_failure(false);
         return set_error(err, WP_ERR_STREAM, "Claude stream ended before completion", "claude");
     }
-    if (!sctx.response_id.empty()) {
+    if (sctx.completed && !sctx.response_id.empty()) {
         continuations_.put(cid, sctx.response_id, sctx.response_id.size());
     }
-    return WP_OK;
+    return emitter.result(err, "claude");
 }
 
 }  // namespace wp::core::providers
