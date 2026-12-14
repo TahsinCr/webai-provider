@@ -21,12 +21,13 @@ class FrameTests(unittest.TestCase):
         packet = [["hello", "🚀"]]
         payload = json.dumps(packet, ensure_ascii=False)
         wire = f"{len(payload.encode('utf-16-le')) // 2}\n{payload}".encode()
+        wire = b"2\n[] \n" + wire + b"\n2\n{}"
         for split in range(len(wire) + 1):
             with self.subTest(split=split):
                 decoder = JSPBFrameDecoder()
                 frames = list(decoder.feed(wire[:split]))
                 frames.extend(decoder.feed(wire[split:], final=True))
-                self.assertEqual(frames, [packet])
+                self.assertEqual(frames, [[], packet, {}])
 
     def test_sse_fields_and_utf8_survive_every_chunk_boundary(self):
         wire = (
@@ -40,6 +41,14 @@ class FrameTests(unittest.TestCase):
                     (frames[0].data, frames[0].event, frames[0].id, frames[0].retry),
                     ("Türkçe 🚀", "delta", "123", 50),
                 )
+
+    def test_sse_replaces_truncated_utf8_once_and_resets_before_yield(self):
+        parser = SSEFrameDecoder()
+        list(parser.feed_line(b"event: delta"))
+        list(parser.feed_line(b"data: x\xf0\x9f"))
+        first = next(parser.feed_line(b""))
+        self.assertEqual((first.data, first.event), ("x\ufffd", "delta"))
+        self.assertEqual(list(parser.feed(b"data: y\n\n")), [("y", "message", None, None)])
 
     def test_sse_strict_utf8_and_final_unterminated_data(self):
         self.assertEqual(sse_data((b"data: final",)), ["final"])

@@ -77,12 +77,15 @@ class SSEFrameDecoder:
         if len(raw) > self.max_event_bytes + 6:
             raise FrameDecodeError("SSE line exceeds the size limit")
         if not raw:
+            frame = None
             if self._data:
-                yield SSEFrame("\n".join(self._data), self._event, self._id, self._retry)
+                frame = SSEFrame("\n".join(self._data), self._event, self._id, self._retry)
                 self._data.clear()
                 self._size = 0
             self._event = "message"
             self._retry = None
+            if frame is not None:
+                yield frame
             return
         if raw.startswith(b":"):
             return

@@ -21,11 +21,7 @@ size_t expected_utf8_len(unsigned char b0) noexcept {
     return 0;
 }
 
-bool validate_utf8_sequence(const uint8_t *p, size_t seq_len, uint32_t &out_cp) noexcept {
-    if (seq_len == 1) {
-        out_cp = p[0];
-        return p[0] <= 0x7F;
-    }
+bool validate_utf8_sequence(const uint8_t *p, size_t seq_len) noexcept {
     uint32_t cp = 0;
     uint32_t min_cp = 0;
     if (seq_len == 2) {
@@ -47,16 +43,7 @@ bool validate_utf8_sequence(const uint8_t *p, size_t seq_len, uint32_t &out_cp) 
     if (cp < min_cp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
         return false;
     }
-    out_cp = cp;
     return true;
-}
-
-void lstrip_ascii_ws(std::string &s) {
-    size_t i = 0;
-    while (i < s.size() && is_ascii_ws(static_cast<unsigned char>(s[i]))) {
-        ++i;
-    }
-    if (i > 0) s.erase(0, i);
 }
 
 bool contains_non_ws(std::string_view s) noexcept {
@@ -99,6 +86,10 @@ wp_status_t JspbDecoder::decode_utf8_incremental(
 
     size_t i = 0;
     while (i < total) {
+        if (ptr[i] < 0x80) {
+            ++i;
+            continue;
+        }
         size_t seq_len = expected_utf8_len(ptr[i]);
         if (seq_len == 0) {
             return set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream contains invalid UTF-8");
@@ -116,17 +107,13 @@ wp_status_t JspbDecoder::decode_utf8_incremental(
             utf8_carry_.assign(reinterpret_cast<const char *>(ptr + i), total - i);
             break;
         }
-        uint32_t cp = 0;
-        if (!validate_utf8_sequence(ptr + i, seq_len, cp)) {
+        if (!validate_utf8_sequence(ptr + i, seq_len)) {
             return set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream contains invalid UTF-8");
         }
-        pending_.append(reinterpret_cast<const char *>(ptr + i), seq_len);
         i += seq_len;
     }
 
-    if (final_chunk && !utf8_carry_.empty()) {
-        return set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream contains invalid UTF-8");
-    }
+    if (i) pending_.append(reinterpret_cast<const char *>(ptr), i);
     return WP_OK;
 }
 
@@ -145,31 +132,30 @@ void JspbDecoder::strip_prefix() {
     }
     if (pending_.compare(0, prefix_.size(), prefix_) == 0) {
         pending_.erase(0, prefix_.size());
-        lstrip_ascii_ws(pending_);
     }
     prefix_checked_ = true;
 }
 
-int JspbDecoder::read_length_marker(wp_error_t *err) {
+int JspbDecoder::read_length_marker(std::string_view &pending, wp_error_t *err) {
     if (!prefix_checked_) return 0;
-    lstrip_ascii_ws(pending_);
-    if (pending_.empty()) return 0;
+    while (!pending.empty() && is_ascii_ws(pending.front())) pending.remove_prefix(1);
+    if (pending.empty()) return 0;
 
-    if (pending_[0] < '0' || pending_[0] > '9') {
+    if (pending[0] < '0' || pending[0] > '9') {
         set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream frame length field is invalid");
         return -1;
     }
 
     size_t i = 0;
-    while (i < pending_.size() && pending_[i] >= '0' && pending_[i] <= '9') {
+    while (i < pending.size() && pending[i] >= '0' && pending[i] <= '9') {
         ++i;
     }
-    if (i == pending_.size()) {
+    if (i == pending.size()) {
         if (i <= 10) return 0;
         set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream frame length is invalid");
         return -1;
     }
-    if (pending_[i] != '\n') {
+    if (pending[i] != '\n') {
         set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream frame length field is invalid");
         return -1;
     }
@@ -179,8 +165,8 @@ int JspbDecoder::read_length_marker(wp_error_t *err) {
     }
 
     size_t length = 0;
-    auto [ptr, ec] = std::from_chars(pending_.data(), pending_.data() + i, length);
-    if (ec != std::errc{} || ptr != pending_.data() + i || length == 0 || length > max_frame_units_) {
+    auto [ptr, ec] = std::from_chars(pending.data(), pending.data() + i, length);
+    if (ec != std::errc{} || ptr != pending.data() + i || length == 0 || length > max_frame_units_) {
         set_error(
             err,
             WP_ERR_FRAME_DECODE,
@@ -198,17 +184,17 @@ int JspbDecoder::read_length_marker(wp_error_t *err) {
     return 1;
 }
 
-int JspbDecoder::scan_payload(wp_error_t *err) {
+int JspbDecoder::scan_payload(std::string_view pending, wp_error_t *err) {
     if (!expected_units_.has_value()) {
         set_error(err, WP_ERR_FRAME_DECODE, "JSPB frame length is missing");
         return -1;
     }
     const size_t expected = *expected_units_;
     size_t pos = payload_start_ + scanned_bytes_;
-    const size_t end = pending_.size();
+    const size_t end = pending.size();
 
     while (scanned_units_ < expected && pos < end) {
-        const auto b0 = static_cast<unsigned char>(pending_[pos]);
+        const auto b0 = static_cast<unsigned char>(pending[pos]);
         size_t seq_len = expected_utf8_len(b0);
         if (seq_len == 0 || pos + seq_len > end) {
             set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream contains invalid UTF-8");
@@ -248,26 +234,29 @@ wp_status_t JspbDecoder::feed(
 
     strip_prefix();
 
+    // Consume views in place and compact only the incomplete tail once per feed.
+    std::string_view pending(pending_);
     bool stopped = false;
     while (!stopped) {
         if (!expected_units_.has_value()) {
-            int marker_rc = read_length_marker(err);
+            int marker_rc = read_length_marker(pending, err);
             if (marker_rc < 0) return WP_ERR_FRAME_DECODE;
             if (marker_rc == 0) break;
         }
-        int scan_rc = scan_payload(err);
+        int scan_rc = scan_payload(pending, err);
         if (scan_rc < 0) return WP_ERR_FRAME_DECODE;
         if (scan_rc == 0) break;
 
         size_t end = payload_start_ + scanned_bytes_;
-        std::string payload = pending_.substr(payload_start_, scanned_bytes_);
-        pending_.erase(0, end);
+        const auto payload = pending.substr(payload_start_, scanned_bytes_);
+        pending.remove_prefix(end);
         reset_frame();
         if (on_frame && on_frame(payload) != 0) {
             stopped = true;
         }
     }
 
+    pending_.erase(0, pending_.size() - pending.size());
     if (pending_.size() > max_frame_units_ * 4u + 16u) {
         return set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream frame exceeds the size limit");
     }

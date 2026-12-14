@@ -11,68 +11,34 @@ namespace wp::core::frames {
 
 namespace {
 
-// Strict RFC 3629 UTF-8 validation with optional U+FFFD replacement.
-bool decode_utf8(std::string_view bytes, bool strict, std::string &out) {
-    out.clear();
-    out.reserve(bytes.size());
-    size_t i = 0;
-    const size_t n = bytes.size();
-    while (i < n) {
-        const auto b0 = static_cast<unsigned char>(bytes[i]);
-        if (b0 <= 0x7F) {
-            out.push_back(static_cast<char>(b0));
+// Copy valid runs in bulk. Replace each malformed subsequence as Python's
+// bytes.decode(errors="replace") does, including a truncated final code point.
+bool append_utf8(std::string_view bytes, bool strict, std::string &out) {
+    size_t start = 0;
+    for (size_t i = 0; i < bytes.size();) {
+        const auto b = static_cast<unsigned char>(bytes[i]);
+        if (b < 0x80) {
             ++i;
             continue;
         }
-        size_t expected = 0;
-        uint32_t cp = 0;
-        uint32_t min_cp = 0;
-        if ((b0 & 0xE0) == 0xC0) {
-            expected = 2;
-            cp = b0 & 0x1F;
-            min_cp = 0x80;
-        } else if ((b0 & 0xF0) == 0xE0) {
-            expected = 3;
-            cp = b0 & 0x0F;
-            min_cp = 0x800;
-        } else if ((b0 & 0xF8) == 0xF0) {
-            expected = 4;
-            cp = b0 & 0x07;
-            min_cp = 0x10000;
-        } else {
+        const size_t width = b < 0xC2 || b > 0xF4 ? 0 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+        size_t n = 1;
+        while (n < width && i + n < bytes.size()) {
+            const auto c = static_cast<unsigned char>(bytes[i + n]);
+            if ((c & 0xC0) != 0x80) break;
+            if (n == 1 && ((b == 0xE0 && c < 0xA0) || (b == 0xED && c >= 0xA0) ||
+                           (b == 0xF0 && c < 0x90) || (b == 0xF4 && c >= 0x90))) break;
+            ++n;
+        }
+        if (n != width) {
             if (strict) return false;
+            out.append(bytes.substr(start, i - start));
             out.append("\xEF\xBF\xBD");
-            ++i;
-            continue;
+            start = i + n;
         }
-
-        if (i + expected > n) {
-            if (strict) return false;
-            out.append("\xEF\xBF\xBD");
-            ++i;
-            continue;
-        }
-
-        bool valid = true;
-        for (size_t k = 1; k < expected; ++k) {
-            const auto bk = static_cast<unsigned char>(bytes[i + k]);
-            if ((bk & 0xC0) != 0x80) {
-                valid = false;
-                break;
-            }
-            cp = (cp << 6) | (bk & 0x3F);
-        }
-
-        if (!valid || cp < min_cp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
-            if (strict) return false;
-            out.append("\xEF\xBF\xBD");
-            ++i;
-            continue;
-        }
-
-        out.append(bytes.substr(i, expected));
-        i += expected;
+        i += n;
     }
+    out.append(bytes.substr(start));
     return true;
 }
 
@@ -105,7 +71,7 @@ wp_status_t SseDecoder::append_pending(const uint8_t *piece, size_t len, wp_erro
         if (value_size > 0 && first_ch == ' ') {
             --value_size;
         }
-        size_t sep = data_lines_.empty() ? 0 : 1;
+        size_t sep = data_lines_ ? 1 : 0;
         if (data_size_ + sep + value_size > max_event_bytes_) {
             return set_error(err, WP_ERR_FRAME_DECODE, "SSE event payload exceeds the size limit");
         }
@@ -139,15 +105,10 @@ wp_status_t SseDecoder::feed_line(
     }
 
     if (raw.empty()) {
-        if (!data_lines_.empty()) {
-            std::string joined;
-            joined.reserve(data_size_);
-            for (size_t i = 0; i < data_lines_.size(); ++i) {
-                if (i > 0) joined.push_back('\n');
-                joined.append(data_lines_[i]);
-            }
-            SseEvent ev{std::move(joined), event_, last_id_, retry_ms_};
-            data_lines_.clear();
+        if (data_lines_) {
+            SseEvent ev{std::move(data_), event_, last_id_, retry_ms_};
+            data_.clear();
+            data_lines_ = 0;
             data_size_ = 0;
             if (on_frame && on_frame(ev) != 0) {
                 stopped = true;
@@ -170,27 +131,29 @@ wp_status_t SseDecoder::feed_line(
     }
 
     if (field == "data") {
-        if (data_lines_.size() >= max_data_lines_) {
+        if (data_lines_ >= max_data_lines_) {
             return set_error(err, WP_ERR_FRAME_DECODE, "SSE event exceeds the data line limit");
         }
-        size_t added_size = value.size() + (data_lines_.empty() ? 0 : 1);
+        size_t added_size = value.size() + (data_lines_ ? 1 : 0);
         if (data_size_ + added_size > max_event_bytes_) {
             return set_error(err, WP_ERR_FRAME_DECODE, "SSE event payload exceeds the size limit");
         }
-        std::string decoded;
-        if (!decode_utf8(value, strict_utf8_, decoded)) {
+        const size_t before = data_.size();
+        if (data_lines_) data_.push_back('\n');
+        if (!append_utf8(value, strict_utf8_, data_)) {
+            data_.resize(before);
             return set_error(err, WP_ERR_FRAME_DECODE, "SSE stream contains invalid UTF-8");
         }
-        data_lines_.push_back(std::move(decoded));
+        ++data_lines_;
         data_size_ += added_size;
     } else if (field == "event") {
         std::string decoded;
-        decode_utf8(value, false, decoded);
+        append_utf8(value, false, decoded);
         event_ = decoded.empty() ? "message" : std::move(decoded);
     } else if (field == "id") {
         if (value.find('\0') == std::string_view::npos) {
             std::string decoded;
-            decode_utf8(value, false, decoded);
+            append_utf8(value, false, decoded);
             last_id_ = std::move(decoded);
         }
     } else if (field == "retry") {

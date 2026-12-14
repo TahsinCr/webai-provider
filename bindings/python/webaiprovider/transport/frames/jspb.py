@@ -39,6 +39,7 @@ class JSPBFrameDecoder:
         )
         self.decoder = codecs.getincrementaldecoder("utf-8")()
         self.pending = ""
+        self._offset = 0
         self.expected_units = None
         self.payload_start = 0
         self.scanned_chars = 0
@@ -69,7 +70,8 @@ class JSPBFrameDecoder:
                 break
 
             end = self.payload_start + self.scanned_chars
-            payload, self.pending = self.pending[self.payload_start : end], self.pending[end:]
+            payload = self.pending[self.payload_start : end]
+            self._offset = end
             self._reset_frame()
             try:
                 rows = json_loads(payload)
@@ -77,6 +79,12 @@ class JSPBFrameDecoder:
                 raise FrameDecodeError("JSPB stream format has changed") from error
             yield rows
 
+        # Discard consumed frames once, even when a chunk contains thousands.
+        if self._offset:
+            self.pending = self.pending[self._offset :]
+            if self.expected_units is not None:
+                self.payload_start -= self._offset
+            self._offset = 0
         if len(self.pending) > self.max_frame_units + 16:
             raise FrameDecodeError("JSPB stream frame exceeds the size limit")
         if final and self.pending.strip():
@@ -94,14 +102,16 @@ class JSPBFrameDecoder:
     def _read_length_marker(self):
         if not self.prefix_checked:
             return False
-        self.pending = self.pending.lstrip()
-        if not self.pending:
+        while self._offset < len(self.pending) and self.pending[self._offset].isspace():
+            self._offset += 1
+        if self._offset == len(self.pending):
             return False
-        match = self._LENGTH_MARKER.match(self.pending)
+        match = self._LENGTH_MARKER.match(self.pending, self._offset)
         if match is None:
-            if self.pending.isdecimal() and len(self.pending) <= 10:
+            tail = self.pending[self._offset :]
+            if len(tail) <= 10 and tail.isdecimal():
                 return False
-            if self.pending[0].isdigit() and "\n" not in self.pending:
+            if tail[0].isdigit() and "\n" not in tail:
                 raise FrameDecodeError("JSPB stream frame length is invalid")
             raise FrameDecodeError("JSPB stream frame length field is invalid")
 

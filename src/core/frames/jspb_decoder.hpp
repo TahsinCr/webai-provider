@@ -32,8 +32,8 @@ public:
 private:
     wp_status_t decode_utf8_incremental(const uint8_t *data, size_t len, bool final_chunk, wp_error_t *err);
     void strip_prefix();
-    int read_length_marker(wp_error_t *err);  // 1 = ready, 0 = need more, -1 = error
-    int scan_payload(wp_error_t *err);        // 1 = ready, 0 = need more, -1 = error
+    int read_length_marker(std::string_view &pending, wp_error_t *err);  // 1 = ready, 0 = need more, -1 = error
+    int scan_payload(std::string_view pending, wp_error_t *err);        // 1 = ready, 0 = need more, -1 = error
     void reset_frame() noexcept;
 
     std::string prefix_;

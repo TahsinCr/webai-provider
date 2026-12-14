@@ -6,7 +6,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "core/memory.hpp"
 #include "webaiprovider/transport.h"
@@ -54,7 +53,8 @@ private:
     size_t max_data_lines_;
     bool strict_utf8_;
     std::string line_;
-    std::vector<std::string> data_lines_;
+    std::string data_;
+    size_t data_lines_ = 0;
     size_t data_size_ = 0;
     bool skip_lf_ = false;
     bool first_line_ = true;
