@@ -237,12 +237,68 @@ void record_curl_timings(CURL *easy, SendTiming &timing) {
     }
 }
 
+struct PreparedRequest {
+    std::string method;
+    std::string url;
+    std::vector<std::pair<std::string, std::string>> headers;
+};
+
+wp_status_t prepare_request(
+    wp_transport_t *transport,
+    const wp_http_request_t &req,
+    wp_cancel_token_t *cancel_token,
+    PreparedRequest &out,
+    wp_error_t *err
+) {
+    if (cancel_token && cancel_token->state->is_cancelled()) {
+        return set_error(err, WP_ERR_CANCELLED, "Request cancelled before sending", {}, 0, -1, WP_TRISTATE_FALSE);
+    }
+    {
+        std::lock_guard<std::mutex> lock(transport->rate_limit_mu);
+        auto now = std::chrono::steady_clock::now();
+        if (transport->rate_limited_until > now) {
+            auto remaining = std::chrono::ceil<std::chrono::milliseconds>(transport->rate_limited_until - now);
+            return set_error(
+                err, WP_ERR_RATE_LIMITED, "Transport rate limit cooldown active", {}, 429,
+                remaining.count(), WP_TRISTATE_FALSE
+            );
+        }
+    }
+    if (!req.url.data || (req.method.len && !req.method.data) || (req.body.len && !req.body.data)) {
+        return set_error(err, WP_ERR_INVALID_ARG, "Invalid request buffer");
+    }
+    out.method = req.method.len ? sv_to_str(req.method) : "GET";
+    if (contains_control_chars(out.method) || out.method.find(' ') != std::string::npos) {
+        return set_error(err, WP_ERR_INVALID_ARG, "Invalid HTTP method");
+    }
+    auto resolved = transport->origin_policy.resolve_url({req.url.data, req.url.len}, err);
+    if (!resolved) return WP_ERR_INVALID_ARG;
+    out.url = std::move(*resolved);
+    for (const auto *list : {&req.headers, &req.cookies}) {
+        if (list->count && !list->items) {
+            return set_error(err, WP_ERR_INVALID_ARG, "Missing request headers or cookies");
+        }
+        if (list == &req.headers) out.headers.reserve(list->count);
+        for (size_t i = 0; i < list->count; ++i) {
+            const auto &kv = list->items[i];
+            if (!kv.key.data || !kv.key.len || (kv.value.len && !kv.value.data)) {
+                return set_error(err, WP_ERR_INVALID_ARG, "Invalid header or cookie buffer");
+            }
+            std::string_view key(kv.key.data, kv.key.len);
+            std::string_view value(kv.value.data ? kv.value.data : "", kv.value.len);
+            if (contains_control_chars(key) || contains_control_chars(value)) {
+                return set_error(err, WP_ERR_INVALID_ARG, "Header or cookie contains invalid control characters");
+            }
+            if (list == &req.headers) out.headers.emplace_back(key, value);
+        }
+    }
+    return transport->origin_policy.validate_host_header(out.headers, err);
+}
+
 wp_status_t execute_curl_transfer(
     wp_transport_t *transport,
     const wp_http_request_t *req,
-    const std::string &resolved_url,
-    const std::string &method,
-    const std::vector<std::pair<std::string, std::string>> &req_headers,
+    const PreparedRequest &prepared,
     bool is_stream,
     wp_cancel_token_t *cancel_token,
     wp_http_head_cb on_head,
@@ -257,10 +313,7 @@ wp_status_t execute_curl_transfer(
 
     std::shared_ptr<concurrency::CancelTokenState> cancel_state =
         cancel_token ? cancel_token->state : nullptr;
-    if (cancel_state && cancel_state->is_cancelled()) {
-        return set_error(err, WP_ERR_CANCELLED, "Request cancelled before sending", {}, 0, -1, WP_TRISTATE_FALSE);
-    }
-
+    const auto &[method, resolved_url, req_headers] = prepared;
     const bool is_idempotent = (method == "GET" || method == "HEAD");
     const std::string &host = transport->origin_policy.host();
     const std::uint16_t port = transport->origin_policy.port();
@@ -268,6 +321,9 @@ wp_status_t execute_curl_transfer(
         has_proxy_configured(transport->proxy_url, transport->config.trust_env_proxy != 0, host);
 
     for (int attempt = 0; attempt < 2; ++attempt) {
+        if (attempt && cancel_state && cancel_state->is_cancelled()) {
+            return set_error(err, WP_ERR_CANCELLED, "Request cancelled before retry", {}, 0, -1, WP_TRISTATE_FALSE);
+        }
         out_state = TransferState{};
         out_state.config = &transport->config;
         out_state.check_status = req->check_status != 0;
@@ -342,7 +398,7 @@ wp_status_t execute_curl_transfer(
 
         if (method == "HEAD") {
             curl_easy_setopt(easy, CURLOPT_NOBODY, 1L);
-        } else if (method != "GET") {
+        } else if (method != "GET" || req->body.len > 0) {
             curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, method.c_str());
         }
 
@@ -758,56 +814,13 @@ wp_status_t wp_transport_send(
     wp_http_response_free(out_resp);
     out_resp->struct_size = sizeof(wp_http_response_t);
 
-    {
-        std::lock_guard<std::mutex> lock(transport->rate_limit_mu);
-        auto now = std::chrono::steady_clock::now();
-        if (transport->rate_limited_until > now) {
-            auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                transport->rate_limited_until - now
-            ).count();
-            return wp::core::set_error(
-                err,
-                WP_ERR_RATE_LIMITED,
-                "Transport rate limit cooldown active",
-                {},
-                429,
-                std::max<std::int64_t>(1, rem_ms),
-                WP_TRISTATE_FALSE
-            );
-        }
-    }
-
-    std::string method = wp::core::transport::sv_to_str(req->method);
-    if (method.empty()) method = "GET";
-    std::string_view req_url(req->url.data ? req->url.data : "", req->url.len);
-    auto resolved = transport->origin_policy.resolve_url(req_url, err);
-    if (!resolved.has_value()) {
-        return WP_ERR_INVALID_ARG;
-    }
-
-    std::vector<std::pair<std::string, std::string>> req_headers;
-    if (req->headers.count > 0 && req->headers.items != nullptr) {
-        req_headers.reserve(req->headers.count);
-        for (size_t i = 0; i < req->headers.count; ++i) {
-            const wp_kv_t &kv = req->headers.items[i];
-            std::string k = wp::core::transport::sv_to_str(kv.key);
-            std::string v = wp::core::transport::sv_to_str(kv.value);
-            if (wp::core::transport::contains_control_chars(k) ||
-                wp::core::transport::contains_control_chars(v)) {
-                return wp::core::set_error(
-                    err, WP_ERR_INVALID_ARG, "Header contains invalid control characters"
-                );
-            }
-            req_headers.emplace_back(std::move(k), std::move(v));
-        }
-    }
-    if (transport->origin_policy.validate_host_header(req_headers, err) != WP_OK) {
-        return WP_ERR_INVALID_ARG;
-    }
+    wp::core::transport::PreparedRequest prepared;
+    auto status = wp::core::transport::prepare_request(transport, *req, cancel_token, prepared, err);
+    if (status != WP_OK) return status;
 
     if (transport->has_custom_vtable && transport->custom_vtable.request_buffered != nullptr) {
         wp_http_request_t forwarded = *req;
-        forwarded.url = wp_str_view_t{resolved->data(), resolved->size()};
+        forwarded.url = wp_str_view_t{prepared.url.data(), prepared.url.size()};
         wp_status_t vrc = transport->custom_vtable.request_buffered(
             transport->custom_vtable.ctx, &forwarded, out_resp, err
         );
@@ -842,9 +855,7 @@ wp_status_t wp_transport_send(
     wp_status_t rc = wp::core::transport::execute_curl_transfer(
         transport,
         req,
-        *resolved,
-        method,
-        req_headers,
+        prepared,
         /*is_stream=*/false,
         cancel_token,
         nullptr,
@@ -892,50 +903,13 @@ wp_status_t wp_transport_stream(
         return wp::core::set_error(err, WP_ERR_ABI_MISMATCH, "wp_http_request_t struct_size mismatch");
     }
 
-    {
-        std::lock_guard<std::mutex> lock(transport->rate_limit_mu);
-        auto now = std::chrono::steady_clock::now();
-        if (transport->rate_limited_until > now) {
-            auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                transport->rate_limited_until - now
-            ).count();
-            return wp::core::set_error(
-                err,
-                WP_ERR_RATE_LIMITED,
-                "Transport rate limit cooldown active",
-                {},
-                429,
-                std::max<std::int64_t>(1, rem_ms),
-                WP_TRISTATE_FALSE
-            );
-        }
-    }
-
-    std::string method = wp::core::transport::sv_to_str(req->method);
-    if (method.empty()) method = "GET";
-    std::string_view req_url(req->url.data ? req->url.data : "", req->url.len);
-    auto resolved = transport->origin_policy.resolve_url(req_url, err);
-    if (!resolved.has_value()) {
-        return WP_ERR_INVALID_ARG;
-    }
-
-    std::vector<std::pair<std::string, std::string>> req_headers;
-    if (req->headers.count > 0 && req->headers.items != nullptr) {
-        req_headers.reserve(req->headers.count);
-        for (size_t i = 0; i < req->headers.count; ++i) {
-            req_headers.emplace_back(
-                wp::core::transport::sv_to_str(req->headers.items[i].key),
-                wp::core::transport::sv_to_str(req->headers.items[i].value)
-            );
-        }
-    }
-    if (transport->origin_policy.validate_host_header(req_headers, err) != WP_OK) {
-        return WP_ERR_INVALID_ARG;
-    }
+    wp::core::transport::PreparedRequest prepared;
+    auto status = wp::core::transport::prepare_request(transport, *req, cancel_token, prepared, err);
+    if (status != WP_OK) return status;
 
     if (transport->has_custom_vtable && transport->custom_vtable.request_stream != nullptr) {
         wp_http_request_t forwarded = *req;
-        forwarded.url = wp_str_view_t{resolved->data(), resolved->size()};
+        forwarded.url = wp_str_view_t{prepared.url.data(), prepared.url.size()};
         uint32_t status_code = 0;
         wp_status_t vrc = transport->custom_vtable.request_stream(
             transport->custom_vtable.ctx, &forwarded, on_chunk, userdata, &status_code, err
@@ -951,9 +925,7 @@ wp_status_t wp_transport_stream(
     return wp::core::transport::execute_curl_transfer(
         transport,
         req,
-        *resolved,
-        method,
-        req_headers,
+        prepared,
         /*is_stream=*/true,
         cancel_token,
         on_head,
@@ -967,7 +939,11 @@ wp_status_t wp_transport_stream(
 
 void wp_transport_record_rate_limit(wp_transport_t *transport, int64_t retry_after_ms) {
     if (transport == nullptr || retry_after_ms <= 0) return;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(retry_after_ms);
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    const auto max_deadline = steady_clock::time_point::max();
+    const auto room = duration_cast<milliseconds>(max_deadline - now).count();
+    const auto deadline = retry_after_ms >= room ? max_deadline : now + milliseconds(retry_after_ms);
     std::lock_guard<std::mutex> lock(transport->rate_limit_mu);
     if (deadline > transport->rate_limited_until) {
         transport->rate_limited_until = deadline;

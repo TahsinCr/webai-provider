@@ -17,6 +17,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Describe the actual audio support in all four SDKs and report the transcription capability when the reserved C audio stream operation is requested.
 - Share Rust stream polling between `next()` and `try_next()` and release the stream cancellation handle when the terminal result is consumed.
 - Reject invalid Node.js stream options before sending. Settle promises and release native resources when asynchronous work cannot be created or queued.
+- Preserve GET requests with bodies, validate buffered and streaming requests consistently, honor pre-cancellation on custom transports and prevent excessive retry delays from overflowing the cooldown clock.
 
 ## [3.0.0] - 2026-12-14
 

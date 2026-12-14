@@ -360,9 +360,11 @@ void test_http_echo_reuse_sse_and_cancel(LocalTestServer &srv) {
 
     // Second request reuses keep-alive connection from CURLSH.
     wp_timing_snapshot_t t2{};
-    auto r2 = tp.send("GET", "/echo", {{"X-Custom", "v2"}}, {}, {}, nullptr, true, &t2);
+    auto r2 = tp.send("GET", "/echo", {{"X-Custom", "v2"}}, {}, post_bytes, nullptr, true, &t2);
     assert(r2.has_value());
     assert(t2.connections_reused == 1);
+    assert(r2.value().text().find(R"("method":"GET")") != std::string::npos);
+    assert(r2.value().text().find(*dumped) != std::string::npos);
 
     // Streaming + SSE decoder integration.
     auto sse_res = wp::SseDecoder::create();
@@ -565,11 +567,28 @@ void test_custom_transport_vtable() {
     vt.struct_size = sizeof(wp_transport_vtable_t);
     vt.ctx = &mctx;
     vt.request_buffered = &mock_buffered;
+    vt.request_stream = [](void *ctx, const wp_http_request_t *, wp_http_chunk_cb, void *,
+                           uint32_t *status, wp_error_t *) {
+        ++static_cast<MockVtableCtx *>(ctx)->calls;
+        *status = 200;
+        return WP_OK;
+    };
 
     auto tp = wp::Transport::create(rt, "https://chatgpt.com", nullptr, &vt).value();
     auto resp = tp.send("GET", "/backend-api/models");
     assert(resp.has_value());
     assert(resp.value().text() == "from-custom-vtable");
+    auto token = wp::CancelToken::create().value();
+    token.cancel();
+    auto chunk = [](std::span<const uint8_t>) { return true; };
+    assert(tp.send("GET", "/", {}, {}, {}, &token).error().status == WP_ERR_CANCELLED);
+    assert(tp.stream("GET", "/", chunk, {}, {}, &token).error().status == WP_ERR_CANCELLED);
+    assert(tp.stream("GET", "/", chunk, {{"X-Test", "invalid\nvalue"}}).error().status == WP_ERR_INVALID_ARG);
+    assert(tp.send("GET", "/", {}, {{"sid", "invalid\rvalue"}}).error().status == WP_ERR_INVALID_ARG);
+    wp_transport_record_rate_limit(tp.raw(), INT64_MAX);
+    wp_transport_record_rate_limit(tp.raw(), 1);
+    auto gated = tp.send("GET", "/");
+    assert(gated.error().status == WP_ERR_RATE_LIMITED && gated.error().retry_after_ms > 1000);
     assert(mctx.calls == 1);
 }
 
