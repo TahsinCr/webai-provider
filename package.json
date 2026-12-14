@@ -1,6 +1,6 @@
 {
   "name": "webaiprovider",
-  "version": "2.3.1",
+  "version": "3.0.0",
   "description": "Multi-language native core Node.js SDK for ChatGPT, Claude, Gemini, and Grok web sessions",
   "license": "GPL-3.0-only",
   "main": "bindings/nodejs/webaiprovider/index.js",

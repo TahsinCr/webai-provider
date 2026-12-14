@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "webaiprovider"
-version = "0.1.0"
+version = "3.0.0"
 
 [[package]]
 name = "webaiprovider-browser-auth"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "webaiprovider",
 ]
 
 [[package]]
 name = "webaiprovider-rust-tests"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "webaiprovider",
  "webaiprovider-browser-auth",

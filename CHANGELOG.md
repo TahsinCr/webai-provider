@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-14
+
 ### Added
 
 - Shared **C++20 + C99 ABI native core (`libwebaiprovider`)** alongside multi-language SDKs under `include/webaiprovider/` (`abi.h`, `errors.h`, `types.h`, `transport.h`, `webaiprovider.h`, `webaiprovider.hpp`) and `src/core/`:
@@ -16,12 +18,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Node.js SDK & Add-on (`package.json`, `binding.gyp`, `bindings/nodejs/`):** Pure-C99 Node-API v8 `webaiprovider` SDK (libuv non-blocking async Promises, `async function* stream()`, TypeScript declarations, error taxonomy) and optional `@webaiprovider/browser-auth` add-on (`bindings/nodejs/browser-auth`).
 - **CPython native bridge & add-on:** Pure-C99 CPython extension `webaiprovider._core` (`bindings/python/webaiprovider/_core.c`) + `_native_bridge.py` and optional desktop `webaiprovider-browser-auth` extension (`bindings/python/browser-auth/`).
 - Per-language test directories: C99/C++20 tests under `tests/` (`sentinel_c99`, `core_c99_abi`, `core_cpp20`, `core_transport`, `core_providers`, `addon_browser_auth`), comprehensive Python unit & opt-in live suites under `bindings/python/tests/`, Node.js suites under `bindings/nodejs/tests/`, and Rust integration tests under `bindings/rust/tests/`.
-- Cross-compilation CMake presets (`cmake/toolchains/{android-ndk,ios}.cmake`), architecture guide (`docs/architecture/native-core.md`), and Linux C++20 ASan/UBSan + Release + `_core` CI checks.
+- Cross-compilation CMake presets (`cmake/toolchains/{android-ndk,ios}.cmake`), architecture guide (`docs/architecture/native-core.md`), multi-language CI checks (`ci.yml` covering Python, C/C++ ASan/Release, Rust, Node.js, and Pyright), and native `webaiprovider._core` wheel compilation in `wheels.yml` (Linux & macOS).
 
 ### Changed
 
 - Relocated the Python package to `bindings/python/webaiprovider/` (`pyproject.toml`, `setup.py`, `MANIFEST.in`, `run_tests.py`) and updated `setup.py` to build optional `webaiprovider._core` alongside `webaiprovider.providers.chatgpt.sentinel._native` while preserving full pure-Python compatibility.
-- Wired Python hot paths (`SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after`, and `session_fingerprint`) to delegate transparently to `webaiprovider._core` when compiled, falling back cleanly to pure Python when built without C extensions.
+- Wired Python hot paths (`SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after`, `session_fingerprint`, Firefox `.jsonlz4` decompression, and optional `webaiprovider_browser_auth` cookie extraction) to delegate transparently to native C99 extensions when compiled, falling back cleanly to pure Python.
+- Hardened live Gemini `ImageGenerationTool` tests (`bindings/python/tests/live/test_tools.py`) to retry once in a fresh temporary chat if Gemini omits image artifacts on the first turn.
 - Replaced the legacy Python/`pyperf` benchmark suite (`run_benchmarks.py`, `benchmarks/*.py`, `benchmark` optional extra) with a modular pure-C99 benchmark and invariant verification suite (`benchmarks/{main,bench_common,bench_core,bench_transport,bench_providers,bench_concurrency,bench_browser_auth}.c`, `wp_benchmarks` CMake target, and `native_benchmarks_smoke` CTest target).
 
 ## [2.3.1] - 2026-12-13

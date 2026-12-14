@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(webaiprovider
-    VERSION 2.3.1
+    VERSION 3.0.0
     DESCRIPTION "Multi-language native core and C ABI for webai-provider"
     LANGUAGES C CXX
 )

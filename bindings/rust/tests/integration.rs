@@ -27,7 +27,7 @@ extern "C" {
 fn abi_primitives_decoders_and_policies() {
     assert_eq!(abi_version(), 1 << 16);
     assert_eq!(unsafe { webaiprovider::sys::wp_abi_version() }, abi_version());
-    assert_eq!(version_string(), "2.3.1");
+    assert_eq!(version_string(), "3.0.0");
     assert_eq!("gemini".parse::<ProviderType>().unwrap(), ProviderType::Gemini);
     assert_eq!(ProviderType::ChatGPT.as_str(), "chatgpt");
     assert_eq!(sentinel_fnv1a_utf8("seed-🚀").unwrap(), "91c6ee9b");

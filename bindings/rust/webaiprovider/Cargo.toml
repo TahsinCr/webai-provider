@@ -1,6 +1,6 @@
 [package]
 name = "webaiprovider"
-version = "0.1.0"
+version = "3.0.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Idiomatic Rust SDK and raw C99 FFI bindings backed by libwebaiprovider"

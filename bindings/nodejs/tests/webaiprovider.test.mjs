@@ -20,7 +20,7 @@ const FIXTURES_DIR = path.resolve(
 
 test("Node-API primitives, decoders, compression, and cookie policies", () => {
   assert.equal(wp.abiVersion(), 1 << 16);
-  assert.equal(wp.versionString(), "2.3.1");
+  assert.equal(wp.versionString(), "3.0.0");
   assert.equal(wp.sentinelFnv1aUtf8("seed-🚀"), "91c6ee9b");
   assert.equal(wp.parseRetryAfterMs("4.25"), 4250);
   assert.equal(wp.parseRetryAfterMs("invalid"), null);
