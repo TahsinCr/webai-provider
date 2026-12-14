@@ -22,6 +22,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Relocated the Python package to `bindings/python/webaiprovider/` (`pyproject.toml`, `setup.py`, `MANIFEST.in`, `run_tests.py`) and updated `setup.py` to build optional `webaiprovider._core` alongside `webaiprovider.providers.chatgpt.sentinel._native` while preserving full pure-Python compatibility.
 - Wired Python hot paths (`SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after`, and `session_fingerprint`) to delegate transparently to `webaiprovider._core` when compiled, falling back cleanly to pure Python when built without C extensions.
+- Replaced the legacy Python/`pyperf` benchmark suite (`run_benchmarks.py`, `benchmarks/*.py`, `benchmark` optional extra) with a modular pure-C99 benchmark and invariant verification suite (`benchmarks/{main,bench_common,bench_core,bench_transport,bench_providers,bench_concurrency,bench_browser_auth}.c`, `wp_benchmarks` CMake target, and `native_benchmarks_smoke` CTest target).
 
 ## [2.3.1] - 2026-12-13
 
