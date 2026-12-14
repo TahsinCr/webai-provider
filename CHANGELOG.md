@@ -8,6 +8,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - The native and Python JSPB decoders process batches without copying the remaining input after each frame. The native SSE decoder also uses fewer temporary buffers.
 - Grok skips markup parsing for plain text and scans only newly received bytes for line breaks in partial NDJSON records.
+- Rust incremental streams reuse the worker pool. `next()` and `try_next()` share the same polling logic and release the cancellation handle when the terminal result is consumed.
+- Node.js bounds the native event queue and copies each event once. Reading `Account.id` or `Account.provider` no longer computes a session fingerprint.
 
 ### Fixed
 
@@ -16,14 +18,18 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Cancellation** — Cancelling a parent still reaches its descendants after an intermediate token is dropped. Late cancellation callbacks can no longer wake a curl handle after it returns to the pool.
 - **HTTP** — A GET request with a body keeps its method instead of being sent as POST. Buffered and streaming requests now share header, cookie and buffer validation. Pre-cancelled requests stop before calling a custom transport.
 - **Rate limits** — The transport rounds remaining cooldowns up to the next millisecond and prevents large `Retry-After` values from overflowing the deadline.
-- Reuse the Rust worker pool for incremental streams, propagate token creation failures and contain callback panics at the Rust boundary. Rebuild on native archive changes and package both crates together.
-- Cancel Node.js streams on iterator exit or callback refusal without cancelling siblings. Bound the native event queue, copy each event once and honor `proxyUrl`.
-- Ship TypeScript error declarations and named ES module exports. Resolve the Node.js add-on’s headers and shared errors in installed packages and exclude local build artifacts.
-- Report native capability and content errors correctly in Python. Relink extensions when static libraries change and include the headers needed to build the optional desktop add-on from a source distribution.
-- Preserve the CMake release libraries during npm installation in a source checkout and document the native build prerequisites.
-- Describe the actual audio support in all four SDKs and report the transcription capability when the reserved C audio stream operation is requested.
-- Share Rust stream polling between `next()` and `try_next()` and release the stream cancellation handle when the terminal result is consumed.
-- Reject invalid Node.js stream options before sending. Settle promises and release native resources when asynchronous work cannot be created or queued.
+- **Python** — `FeatureUnavailable` identifies the affected capability across all 22 native capabilities. Unknown codes no longer default to chat. Native content errors raise `ContentError`.
+- **Rust** — Streams propagate cancellation token creation failures. Callback panics are caught before they cross the C ABI.
+- **Node.js** — Breaking out of `chats.stream()` or returning `false` from a `sendStream()` callback stops that stream without cancelling sibling requests. Callback exceptions retain their original values.
+- **Node.js** — Clients honor `proxyUrl`. Invalid stream options raise `TypeError` before sending. If native work cannot be created or queued, the promise rejects and resources are released.
+- **Audio** — The C API identifies transcription as the unsupported capability when opening a live audio stream. The guides now distinguish audio limit queries in all four SDKs from live transcription in Python.
+
+### Packaging
+
+- Python and Rust rebuild their bindings when linked static libraries change. The Rust browser add-on declares a version for its core dependency so both crates can be packaged together.
+- The Python desktop add-on includes the C headers required to build from its source distribution. A failed native build with the static libraries present now fails the build instead of producing an incomplete wheel.
+- The npm package includes TypeScript error declarations and supports named ES module imports. The desktop add-on resolves headers and shared errors from the installed core package and excludes local build artifacts.
+- Running `npm install` in a source checkout preserves existing CMake release libraries. The installation guides explain how to locate the matching native libraries with `WP_CORE_LIB_DIR`.
 
 ## [3.0.0] - 2026-12-14
 
