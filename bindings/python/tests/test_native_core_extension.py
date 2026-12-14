@@ -11,6 +11,7 @@ from webaiprovider._native_bridge import (
     _core,
     default_runtime,
     has_native_core,
+    native_lz4_decompress,
     translate_core_error,
 )
 from webaiprovider.accounts.account import session_fingerprint
@@ -47,6 +48,7 @@ class NativeCoreExtensionTests(unittest.TestCase):
         payload = b"webai-provider-native-lz4-" * 16
         compressed = _core.lz4_compress(payload)
         self.assertEqual(_core.lz4_decompress(compressed, len(payload) + 128), payload)
+        self.assertEqual(native_lz4_decompress(compressed), payload)
         with self.assertRaises(_core.CoreError):
             _core.lz4_decompress(compressed, 4)
 

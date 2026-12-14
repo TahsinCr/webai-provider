@@ -125,6 +125,19 @@ def translate_core_error(exc: Exception) -> WebAIProviderError:
     return WebAIProviderError(msg)
 
 
+def native_lz4_decompress(
+    payload: bytes,
+    max_output_bytes: int = 64 * 1024 * 1024,
+) -> bytes | None:
+    """Decompress a 4-byte-LE length-prefixed LZ4 block via native C core when available."""
+    if _core is None:
+        return None
+    try:
+        return bytes(_core.lz4_decompress(payload, max_output_bytes))
+    except _core.CoreError:
+        return None
+
+
 def native_session_fingerprint(provider_name: str, cookie_map: Mapping[str, str]) -> str | None:
     """Compute a validated SHA-256 session fingerprint via native C core when available."""
     if _core is None or not cookie_map:

@@ -143,13 +143,51 @@ def import_cookies(
     raise ProfileSessionNotFoundError()
 
 
+def _try_native_browser_auth(data: dict) -> dict[str, str] | None:
+    try:
+        import webaiprovider_browser_auth  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    if not webaiprovider_browser_auth.has_native_addon():
+        return None
+    try:
+        extracted = webaiprovider_browser_auth.extract_cookies_from_profile(
+            data["provider"],
+            data["family"],
+            data["cookies"],
+            data.get("key_file") or None,
+        )
+    except ProfileError:
+        return None
+    jar = [
+        {
+            "name": item.name,
+            "value": item.value,
+            "domain": item.domain,
+            "path": item.path,
+            "expires": item.expires_unix,
+            "secure": item.secure,
+        }
+        for item in extracted
+    ]
+    try:
+        return select_cookies(jar, data["provider"])
+    except ProfileError:
+        return None
+
+
 def _main():
     try:
         import sqlite3
 
+        data = json.load(sys.stdin)
+        native_values = _try_native_browser_auth(data)
+        if native_values:
+            sys.stdout.write(json.dumps(native_values))
+            return 0
+
         import browser_cookie3
 
-        data = json.load(sys.stdin)
         family = data["family"]
         if family == "firefox":
             from http.cookiejar import CookieJar

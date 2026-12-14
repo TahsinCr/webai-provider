@@ -721,13 +721,18 @@ def _firefox_session_cookies(directory, provider):
         if len(raw) > limit:
             return []
         if path.suffix == ".jsonlz4":
-            import lz4.block
+            from .._native_bridge import native_lz4_decompress
 
             if not raw.startswith(b"mozLz40\0") or len(raw) < 12:
                 return []
             if int.from_bytes(raw[8:12], "little") > limit:
                 return []
-            raw = lz4.block.decompress(raw[8:])
+            decompressed = native_lz4_decompress(raw[8:], limit)
+            if decompressed is None:
+                import lz4.block
+
+                decompressed = lz4.block.decompress(raw[8:])
+            raw = decompressed
         data = json.loads(raw)
         if not isinstance(data, dict):
             return []
