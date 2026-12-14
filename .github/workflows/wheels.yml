@@ -49,10 +49,36 @@ jobs:
     env:
       CIBW_BUILD: cp310-* cp311-* cp312-* cp313-* cp314-*
       CIBW_ARCHS: auto64
-      CIBW_TEST_COMMAND: >-
+      CIBW_BEFORE_ALL_LINUX: >-
+        if command -v dnf >/dev/null 2>&1; then
+          dnf install -y cmake git libcurl-devel lz4-devel openssl-devel;
+        elif command -v yum >/dev/null 2>&1; then
+          yum install -y cmake git libcurl-devel lz4-devel openssl-devel;
+        elif command -v apk >/dev/null 2>&1; then
+          apk add --no-cache cmake git curl-dev lz4-dev openssl-dev;
+        elif command -v apt-get >/dev/null 2>&1; then
+          apt-get update && apt-get install -y cmake git libcurl4-openssl-dev liblz4-dev libssl-dev;
+        fi
+      CIBW_ENVIRONMENT_LINUX: WP_ALLOW_FETCH_DEPS=1
+      CIBW_TEST_COMMAND_LINUX: >-
+        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
+      CIBW_TEST_COMMAND_MACOS: >-
+        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
+      CIBW_TEST_COMMAND_WINDOWS: >-
         python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; assert proof._native is not None"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install native core build dependencies (macOS)
+        if: startsWith(matrix.target, 'macos-')
+        run: |
+          brew install cmake lz4 yyjson openssl@3
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          LZ4_PREFIX="$(brew --prefix lz4)"
+          YYJSON_PREFIX="$(brew --prefix yyjson)"
+          PREFIX_PATHS="${OPENSSL_PREFIX};${LZ4_PREFIX};${YYJSON_PREFIX}"
+          INC_DIRS="${OPENSSL_PREFIX}/include:${LZ4_PREFIX}/include:${YYJSON_PREFIX}/include"
+          LIB_DIRS="${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib:${YYJSON_PREFIX}/lib"
+          echo "CIBW_ENVIRONMENT_MACOS=WP_ALLOW_FETCH_DEPS=1 CMAKE_PREFIX_PATH=${PREFIX_PATHS} WP_EXTRA_INCLUDE_DIRS=${INC_DIRS} WP_EXTRA_LIB_DIRS=${LIB_DIRS}" >> "$GITHUB_ENV"
       - name: Build and test platform wheels
         run: pipx run cibuildwheel==4.3.5 --output-dir wheelhouse
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

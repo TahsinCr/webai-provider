@@ -54,6 +54,8 @@ def _build_static_core_with_cmake(build_temp: Path) -> Path | None:
         "-DWP_BUILD_ADDONS=OFF",
         "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
     ]
+    if prefix_path := os.environ.get("CMAKE_PREFIX_PATH"):
+        cfg_cmd.append(f"-DCMAKE_PREFIX_PATH={prefix_path}")
     if os.environ.get("WP_ALLOW_FETCH_DEPS") == "1":
         cfg_cmd.append("-DWP_ALLOW_FETCH_DEPS=ON")
     try:
@@ -100,7 +102,18 @@ class _BuildExt(build_ext):
             if static_lib is None:
                 self.extensions = [e for e in self.extensions if e is not core_ext]
             else:
+                if extra_inc := os.environ.get("WP_EXTRA_INCLUDE_DIRS"):
+                    core_ext.include_dirs = [
+                        *core_ext.include_dirs,
+                        *[p for p in extra_inc.split(os.pathsep) if p],
+                    ]
+                if extra_lib := os.environ.get("WP_EXTRA_LIB_DIRS"):
+                    core_ext.library_dirs = [
+                        *core_ext.library_dirs,
+                        *[p for p in extra_lib.split(os.pathsep) if p],
+                    ]
                 core_ext.extra_objects = [*core_ext.extra_objects, str(static_lib)]
+                bundled_yyjson = list(static_lib.parent.glob("_deps/yyjson-build/libyyjson*.a"))
                 if sys.platform == "win32":
                     core_ext.libraries = [
                         *core_ext.libraries,
@@ -111,18 +124,27 @@ class _BuildExt(build_ext):
                         "ws2_32",
                     ]
                 elif sys.platform == "darwin":
-                    core_ext.libraries = [
-                        *core_ext.libraries,
-                        "curl",
-                        "lz4",
-                        "yyjson",
-                        "crypto",
-                        "c++",
-                        "pthread",
-                    ]
+                    if bundled_yyjson:
+                        core_ext.extra_objects = [*core_ext.extra_objects, str(bundled_yyjson[0])]
+                        core_ext.libraries = [
+                            *core_ext.libraries,
+                            "curl",
+                            "lz4",
+                            "crypto",
+                            "c++",
+                            "pthread",
+                        ]
+                    else:
+                        core_ext.libraries = [
+                            *core_ext.libraries,
+                            "curl",
+                            "lz4",
+                            "yyjson",
+                            "crypto",
+                            "c++",
+                            "pthread",
+                        ]
                 else:
-                    # Handle bundled yyjson static archive when built via FetchContent.
-                    bundled_yyjson = list(static_lib.parent.glob("_deps/yyjson-build/libyyjson*.a"))
                     if bundled_yyjson:
                         core_ext.extra_objects = [*core_ext.extra_objects, str(bundled_yyjson[0])]
                         core_ext.libraries = [

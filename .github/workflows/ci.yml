@@ -28,23 +28,45 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python run_tests.py
-      - name: Run native C99/C++20 tests (ASan + UBSan) and CPython/Addon bridges
-        if: runner.os == 'Linux' && matrix.python == '3.13'
+
+  native:
+    name: Native C/C++, Rust, Node.js, and CPython Bridges
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install native C/C++ dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev liblz4-dev libyyjson-dev libssl-dev libsqlite3-dev
+          sudo apt-get install -y libcurl4-openssl-dev liblz4-dev libyyjson-dev libssl-dev libsqlite3-dev ninja-build
+      - name: Build and test C99/C++20 core and benchmarks (ASan + Release)
+        run: |
           cmake --preset debug-asan -DWP_ALLOW_FETCH_DEPS=ON
           cmake --build --preset debug-asan
           ctest --preset debug-asan --output-on-failure
           cmake --preset release -DWP_ALLOW_FETCH_DEPS=ON
           cmake --build --preset release
           ctest --preset release --output-on-failure
+      - name: Build and test Rust SDK and browser-auth crate
+        run: WP_CORE_LIB_DIR="$PWD/build/release" cargo test --workspace
+      - name: Build and test Node.js SDK and browser-auth addon
+        run: |
+          node --version && npm --version
+          npm install -g node-gyp
+          WP_CORE_LIB_DIR="$PWD/build/release" node-gyp configure build
+          npm test
+          (cd bindings/nodejs/browser-auth && WP_CORE_LIB_DIR="$PWD/../../../build/release" node-gyp configure build && npm test)
+      - name: Build and test CPython _core and browser-auth extensions
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
           WP_CORE_LIB_DIR="$PWD/build/release" python setup.py build_ext --inplace
           (cd bindings/python/browser-auth && WP_CORE_LIB_DIR="$PWD/../../../build/release" python setup.py build_ext --inplace)
           PYTHONPATH="$PWD/bindings/python${PYTHONPATH:+:$PYTHONPATH}" python -m unittest discover -s bindings/python/tests -t bindings/python -p 'test_native_*.py' -v
           PYTHONPATH="$PWD/bindings/python${PYTHONPATH:+:$PYTHONPATH}" python -m unittest bindings/python/tests/test_browser_auth_addon.py -v
       - name: Run Pyright type contract check
-        if: runner.os == 'Linux' && matrix.python == '3.13'
         run: PYTHONPATH="$PWD/bindings/python${PYTHONPATH:+:$PYTHONPATH}" npx --yes pyright bindings/python/tests/typing_contracts.py
 
   package:
