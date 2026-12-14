@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "fnv1a_vectors": [
+    {
+      "input": "seed-\ud83d\ude80",
+      "expected_hex": "91c6ee9b"
+    }
+  ]
+}

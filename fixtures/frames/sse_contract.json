@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "name": "bom_crlf_multiline_id_retry",
+      "chunks": [
+        "\ufeff: comment\r",
+        "\nevent: delta\r\nid: evt-1\r\nretry: 1500\r\ndata: line 1\r",
+        "\ndata:line 2\n\n"
+      ],
+      "expected": [
+        {
+          "event": "delta",
+          "id": "evt-1",
+          "retry": 1500,
+          "data": "line 1\nline 2"
+        }
+      ]
+    },
+    {
+      "name": "final_flush_without_trailing_blank_line",
+      "chunks": [
+        "data: partial",
+        " tail"
+      ],
+      "expected": [
+        {
+          "event": "message",
+          "id": null,
+          "retry": null,
+          "data": "partial tail"
+        }
+      ]
+    }
+  ]
+}

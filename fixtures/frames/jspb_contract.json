@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "name": "xssi_prefix_ascii_and_astral_utf16_frames",
+      "prefix": ")]}'",
+      "chunks": [
+        ")]}'\n  5\n[\"a\"",
+        "]\n10\n[\"hi ",
+        "\uD83D\uDE80!\"]"
+      ],
+      "expected": [
+        "[\"a\"]",
+        "[\"hi \ud83d\ude80!\"]"
+      ]
+    }
+  ]
+}

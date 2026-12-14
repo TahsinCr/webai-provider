@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "policies": [
+    {
+      "provider": "chatgpt",
+      "origin": "https://chatgpt.com",
+      "host": "chatgpt.com",
+      "browser_domain": null,
+      "required_cookie": "__Secure-next-auth.session-token",
+      "allow_chunks": true,
+      "valid_cookies": {
+        "__Secure-next-auth.session-token.0": "part0",
+        "__Secure-next-auth.session-token.1": "part1",
+        "cf_clearance": "noise-token"
+      },
+      "invalid_cookies": {
+        "__Secure-next-auth.session-token.1": "missing-part0",
+        "cf_clearance": "only-noise"
+      },
+      "expected_fingerprint_sha256": "ed4e9138542512f3860c8b8a4e8fee46cb4c62335ed4cee4239f846945cd4218"
+    },
+    {
+      "provider": "claude",
+      "origin": "https://claude.ai",
+      "host": "claude.ai",
+      "browser_domain": null,
+      "required_cookie": "sessionKey",
+      "allow_chunks": true,
+      "valid_cookies": {
+        "sessionKey": "sk-ant-sid01-abc",
+        "__cf_bm": "cf-noise"
+      },
+      "invalid_cookies": {
+        "__cf_bm": "cf-noise"
+      },
+      "expected_fingerprint_sha256": "2b2dcd5700af6976ed0f89a8ca62c1885aaf3b62d6604f33ea7605a2055a4e25"
+    },
+    {
+      "provider": "gemini",
+      "origin": "https://gemini.google.com",
+      "host": "gemini.google.com",
+      "browser_domain": "google.com",
+      "required_cookie": "__Secure-1PSID",
+      "allow_chunks": false,
+      "valid_cookies": {
+        "__Secure-1PSID": "psid-val",
+        "SID": "sid-val"
+      },
+      "invalid_cookies": {
+        "SID": "sid-only"
+      },
+      "expected_fingerprint_sha256": "13bd7debaa641c4a1654b4c5352357ad53dca20f8abe7b226f1a7f1512359166"
+    },
+    {
+      "provider": "grok",
+      "origin": "https://grok.com",
+      "host": "grok.com",
+      "browser_domain": null,
+      "required_cookie": "sso",
+      "allow_chunks": false,
+      "valid_cookies": {
+        "sso": "sso-token",
+        "sso-rw": "rw-token"
+      },
+      "invalid_cookies": {
+        "cf_clearance": "only-cf"
+      },
+      "expected_fingerprint_sha256": "f71150d0d50966a76f944d06581c88e37e1e41dbae9fab856f0d42e79d435ee2"
+    }
+  ]
+}
