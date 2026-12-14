@@ -222,6 +222,18 @@ class Client {
       if (typeof prompt !== "string" || typeof onEvent !== "function") {
         throw new TypeError("Expected a prompt string and an event callback");
       }
+      const chatId = options.chatId ?? "";
+      const model = options.model ?? "";
+      const effort = options.effort ?? "";
+      const tool = options.tool ?? ToolKind.None;
+      const temporary = options.temporary ?? false;
+      if (typeof chatId !== "string" || typeof model !== "string" || typeof effort !== "string") {
+        throw new TypeError("chatId, model and effort must be strings");
+      }
+      if (typeof temporary !== "boolean") throw new TypeError("temporary must be a boolean");
+      if (!Number.isInteger(tool) || tool < ToolKind.None || tool > ToolKind.DeepResearch) {
+        throw new TypeError("Expected a valid ToolKind");
+      }
       let failure;
       const dispatch = (event) => {
         try {
@@ -233,9 +245,7 @@ class Client {
       };
       try {
         return await native.clientSendStream(
-          this._handle, prompt, dispatch, options.chatId ?? "", options.model ?? "",
-          options.effort ?? "", options.tool ?? ToolKind.None, options.temporary ?? false,
-          token._handle
+          this._handle, prompt, dispatch, chatId, model, effort, tool, temporary, token._handle
         );
       } catch (err) {
         throw failure ? failure.error : translateNativeError(err);

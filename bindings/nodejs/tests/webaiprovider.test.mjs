@@ -193,6 +193,9 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       verifyTls: false,
     });
     await client.open();
+    for (const options of [{ chatId: 42 }, { model: {} }, { effort: 2 }, { temporary: "true" }, { tool: 1.5 }]) {
+      await assert.rejects(client.chats.sendStream("Hi", () => {}, options), TypeError);
+    }
     let calls = 0;
     await assert.rejects(client.chats.sendStream("Hi", () => {
       calls++;

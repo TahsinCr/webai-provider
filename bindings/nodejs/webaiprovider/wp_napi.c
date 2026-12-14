@@ -1051,8 +1051,8 @@ static void exec_client_async(napi_env env, void *data) {
 }
 
 static void done_client_async(napi_env env, napi_status st, void *data) {
-    (void)st;
     client_async_req_t *r = (client_async_req_t *)data;
+    if (st != napi_ok) r->status = st == napi_cancelled ? WP_ERR_CANCELLED : WP_ERR_INVALID_STATE;
     if (r->status != WP_OK) {
         wp_owned_str_free(&r->out_str);
         napi_reject_deferred(env, r->deferred, make_wp_error_obj(env, r->status, &r->err));
@@ -1072,8 +1072,8 @@ static void done_client_async(napi_env env, napi_status st, void *data) {
     }
     free(r->s1.data);
     free(r->s2.data);
-    napi_delete_reference(env, r->client_ref);
-    napi_delete_async_work(env, r->work);
+    if (r->client_ref) napi_delete_reference(env, r->client_ref);
+    if (r->work) napi_delete_async_work(env, r->work);
     free(r);
 }
 
@@ -1132,11 +1132,19 @@ static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
     }
 
     napi_value promise, res_name;
-    NAPI_CHECK(env, napi_create_promise(env, &r->deferred, &promise));
-    napi_create_reference(env, argv[0], 1, &r->client_ref);
-    napi_create_string_utf8(env, "wp_client_async", NAPI_AUTO_LENGTH, &res_name);
-    napi_create_async_work(env, NULL, res_name, exec_client_async, done_client_async, r, &r->work);
-    napi_queue_async_work(env, r->work);
+    if (napi_create_promise(env, &r->deferred, &promise) != napi_ok) {
+        free(r->s1.data);
+        free(r->s2.data);
+        free(r);
+        napi_throw_error(env, NULL, "Could not create request promise");
+        return NULL;
+    }
+    if (napi_create_reference(env, argv[0], 1, &r->client_ref) != napi_ok ||
+        napi_create_string_utf8(env, "wp_client_async", NAPI_AUTO_LENGTH, &res_name) != napi_ok ||
+        napi_create_async_work(env, NULL, res_name, exec_client_async, done_client_async, r, &r->work) != napi_ok ||
+        napi_queue_async_work(env, r->work) != napi_ok) {
+        done_client_async(env, napi_generic_failure, r);
+    }
     return promise;
 }
 
@@ -1173,6 +1181,17 @@ typedef struct {
     int pending_callbacks;
 } stream_req_t;
 
+static void free_stream_request(napi_env env, stream_req_t *sr) {
+    free(sr->prompt.data);
+    free(sr->chat_id.data);
+    free(sr->model.data);
+    free(sr->effort.data);
+    if (sr->cancel_ref) napi_delete_reference(env, sr->cancel_ref);
+    if (sr->client_ref) napi_delete_reference(env, sr->client_ref);
+    if (sr->work) napi_delete_async_work(env, sr->work);
+    free(sr);
+}
+
 static void maybe_finish_stream(napi_env env, stream_req_t *sr) {
     sr->pending_callbacks -= 1;
     if (sr->pending_callbacks > 0) return;
@@ -1205,14 +1224,7 @@ static void maybe_finish_stream(napi_env env, stream_req_t *sr) {
         napi_resolve_deferred(env, sr->deferred, obj);
     }
 
-    free(sr->prompt.data);
-    free(sr->chat_id.data);
-    free(sr->model.data);
-    free(sr->effort.data);
-    if (sr->cancel_ref) napi_delete_reference(env, sr->cancel_ref);
-    napi_delete_reference(env, sr->client_ref);
-    napi_delete_async_work(env, sr->work);
-    free(sr);
+    free_stream_request(env, sr);
 }
 
 static void tsfn_finalize(napi_env env, void *finalize_data, void *finalize_hint) {
@@ -1312,8 +1324,12 @@ static void exec_stream_async(napi_env env, void *data) {
 }
 
 static void done_stream_async(napi_env env, napi_status st, void *data) {
-    (void)st;
     stream_req_t *sr = (stream_req_t *)data;
+    if (st == napi_cancelled) {
+        // Cancellation before execution skips the worker's release.
+        sr->status = WP_ERR_CANCELLED;
+        napi_release_threadsafe_function(sr->tsfn, napi_tsfn_abort);
+    }
     maybe_finish_stream(env, sr);
 }
 
@@ -1322,8 +1338,18 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
     napi_value argv[9];
     NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 
+    if (argc != 9) {
+        napi_throw_type_error(env, NULL, "Expected normalized stream arguments");
+        return NULL;
+    }
     wp_js_client_t *w = NULL;
+    wp_js_cancel_t *cw = NULL;
+    int32_t tool;
+    bool temporary;
     NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
+    NAPI_CHECK(env, napi_get_value_int32(env, argv[6], &tool));
+    NAPI_CHECK(env, napi_get_value_bool(env, argv[7], &temporary));
+    NAPI_CHECK(env, napi_get_value_external(env, argv[8], (void **)&cw));
 
     stream_req_t *sr = (stream_req_t *)calloc(1, sizeof(stream_req_t));
     if (!sr) {
@@ -1331,71 +1357,40 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
         return NULL;
     }
     sr->client = w->handle;
+    sr->cancel = cw->handle;
+    sr->tool = (wp_tool_kind_t)tool;
+    sr->temporary = temporary;
     sr->timing.struct_size = (uint32_t)sizeof(sr->timing);
     wp_error_init(&sr->err);
-
-    if (copy_utf8_arg(env, argv[1], &sr->prompt) != 0) {
-        free(sr);
+    napi_value promise, res_name;
+    if (copy_utf8_arg(env, argv[1], &sr->prompt) != 0 ||
+        copy_utf8_arg(env, argv[3], &sr->chat_id) != 0 ||
+        copy_utf8_arg(env, argv[4], &sr->model) != 0 ||
+        copy_utf8_arg(env, argv[5], &sr->effort) != 0 ||
+        napi_create_promise(env, &sr->deferred, &promise) != napi_ok) {
+        free_stream_request(env, sr);
+        napi_throw_error(env, NULL, "Could not prepare stream arguments");
         return NULL;
     }
-    /* argv[2] is onEvent function */
-    if (argc >= 4) {
-        napi_valuetype t;
-        napi_typeof(env, argv[3], &t);
-        if (t == napi_string) copy_utf8_arg(env, argv[3], &sr->chat_id);
-    }
-    if (argc >= 5) {
-        napi_valuetype t;
-        napi_typeof(env, argv[4], &t);
-        if (t == napi_string) copy_utf8_arg(env, argv[4], &sr->model);
-    }
-    if (argc >= 6) {
-        napi_valuetype t;
-        napi_typeof(env, argv[5], &t);
-        if (t == napi_string) copy_utf8_arg(env, argv[5], &sr->effort);
-    }
-    if (argc >= 7) {
-        int32_t tool_i = 0;
-        napi_valuetype t;
-        napi_typeof(env, argv[6], &t);
-        if (t == napi_number && napi_get_value_int32(env, argv[6], &tool_i) == napi_ok) {
-            sr->tool = (wp_tool_kind_t)tool_i;
-        }
-    }
-    if (argc >= 8) {
-        bool tmp = false;
-        napi_valuetype t;
-        napi_typeof(env, argv[7], &t);
-        if (t == napi_boolean && napi_get_value_bool(env, argv[7], &tmp) == napi_ok) {
-            sr->temporary = tmp ? 1u : 0u;
-        }
-    }
-    if (argc >= 9) {
-        napi_valuetype t;
-        napi_typeof(env, argv[8], &t);
-        if (t == napi_external) {
-            wp_js_cancel_t *cw = NULL;
-            if (napi_get_value_external(env, argv[8], (void **)&cw) == napi_ok && cw) {
-                sr->cancel = cw->handle;
-                napi_create_reference(env, argv[8], 1, &sr->cancel_ref);
-            }
-        }
-    }
 
-    napi_value promise, res_name;
-    NAPI_CHECK(env, napi_create_promise(env, &sr->deferred, &promise));
-    napi_create_reference(env, argv[0], 1, &sr->client_ref);
-    napi_create_string_utf8(env, "wp_chats_send_stream", NAPI_AUTO_LENGTH, &res_name);
-
-    sr->pending_callbacks = 2;
-    NAPI_CHECK(
-        env,
+    sr->pending_callbacks = 1;
+    if (napi_create_reference(env, argv[0], 1, &sr->client_ref) != napi_ok ||
+        napi_create_reference(env, argv[8], 1, &sr->cancel_ref) != napi_ok ||
+        napi_create_string_utf8(env, "wp_chats_send_stream", NAPI_AUTO_LENGTH, &res_name) != napi_ok ||
+        napi_create_async_work(env, NULL, res_name, exec_stream_async, done_stream_async, sr, &sr->work) != napi_ok ||
         napi_create_threadsafe_function(
             env, argv[2], NULL, res_name, 64, 1, sr, tsfn_finalize, sr, tsfn_call_js, &sr->tsfn
-        )
-    );
-    napi_create_async_work(env, NULL, res_name, exec_stream_async, done_stream_async, sr, &sr->work);
-    napi_queue_async_work(env, sr->work);
+        ) != napi_ok) {
+        sr->status = WP_ERR_INVALID_STATE;
+        maybe_finish_stream(env, sr);
+    } else {
+        sr->pending_callbacks++;
+        if (napi_queue_async_work(env, sr->work) != napi_ok) {
+            sr->status = WP_ERR_INVALID_STATE;
+            napi_release_threadsafe_function(sr->tsfn, napi_tsfn_abort);
+            maybe_finish_stream(env, sr);
+        }
+    }
     return promise;
 }
 
