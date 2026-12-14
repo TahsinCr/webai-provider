@@ -4,7 +4,7 @@
 
 Kayıtlı ses dosyalarını (`bytes`, `Path`, ikili akışlar) ve canlı mikrofon parçalarını **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumların üzerinden — sıfır ek PortAudio bağımlılığıyla — yazıya dök.
 
-> **Diller Arası Kapsam (`v3.0.0`):** **C (`C99 ABI`)**, **Rust** ve **Node.js** çalışma zamanında sağlayıcının ses limitlerini ve desteklenen biçimlerini (`audio.limits` JSON) sorgular; C ayrıca yerel WebSocket/ses akışı uçlarını (`wp_audio_open_stream` + `wp_ws_*`) sunar. **Python (`webai-provider`) SDK’sı** ise ek olarak tam konuşmayı metne çevirme yığınını (`transcribe()`, `transcribe_stream()`, etkileşimli `session()`, `inspect()`, `validate()`) sağlar.
+> Dört dilde de sağlayıcının ses sınırlarını sorgulayabilirsiniz. Python’da ayrıca `transcribe()`, `transcribe_stream()` ve etkileşimli `session()` ile sesi metne çevirebilir, `inspect()` ve `validate()` ile dosyaları yerel olarak denetleyebilirsiniz. Kullanım hakkı ve kotalar hesabınıza bağlıdır.
 
 ---
 
@@ -33,7 +33,7 @@ if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
 }
 ```
 
-Yerel ses oturumu açma ve kapatma `wp_audio_open_stream` ve `wp_audio_stream_destroy` (`include/webaiprovider/webaiprovider.h`) ile tanımlıdır ve `wp_ws_*` (`include/webaiprovider/transport.h`) üzerine oturur.
+C arayüzündeki `wp_audio_open_stream` henüz kullanıma açık değildir. Geçerli bir çağrı `WP_ERR_UNSUPPORTED_OPERATION` döndürür ve akış işaretçisi boş kalır. `wp_ws_*` işlevleri yalnızca düşük seviyeli WebSocket iletişimini sağlar.
 
 ### 2. Python (`webai-provider`)
 

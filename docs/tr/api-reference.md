@@ -207,7 +207,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ## Ses ve Konuşmayı Metne Çevirme
 
-- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits`, `wp_audio_open_stream`, `wp_audio_stream_destroy`
+- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits`. `wp_audio_open_stream` henüz kullanıma açık olmadığı için `WP_ERR_UNSUPPORTED_OPERATION` döndürür.
 - **Python (`webaiprovider`):** `provider.audio` (`limits`, `inspect`, `validate`, `transcribe`, `transcribe_stream`, `session`), `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
 - **Rust (`webaiprovider`):** `client.audio().limits()`, `async_client.audio().limits().await`
 - **Node.js (`webaiprovider`):** `client.audio.limits()`

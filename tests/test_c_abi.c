@@ -599,6 +599,7 @@ static void test_c99_chatgpt_streaming_resources_and_leaks(void) {
 
     wp_audio_stream_t *astream = NULL;
     assert(wp_audio_open_stream(cli, WP_AUDIO_PCM16, 24000, sv("en"), &astream, &err) == WP_ERR_UNSUPPORTED_OPERATION);
+    assert(astream == NULL && err.capability == WP_CAP_TRANSCRIBE);
     wp_audio_stream_destroy(astream);
 
     wp_chat_send_options_t send_opts;

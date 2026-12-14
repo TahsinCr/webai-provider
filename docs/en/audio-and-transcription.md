@@ -4,7 +4,7 @@
 
 Transcribe recorded audio (`bytes`, `Path`, or binary streams) and live microphone chunks across **ChatGPT**, **Claude**, **Gemini**, and **Grok** using your existing web sessions—with zero extra PortAudio/audio runtime dependencies.
 
-> **Scope across bindings (`v3.0.0`):** **C (`C99 ABI`)**, **Rust**, and **Node.js** expose unified provider dictation limit inspection (`audio.limits` JSON) and C provides native WebSocket/audio-stream primitives (`wp_audio_open_stream` + `wp_ws_*`). The **Python (`webai-provider`) SDK** additionally provides the complete high-level speech-to-text stack (`transcribe()`, `transcribe_stream()`, interactive push-to-talk `session()`, `inspect()`, and `validate()`). Availability and quotas depend on your provider account tier.
+> All four SDKs can query provider audio limits. Python also supports transcription with `transcribe()`, `transcribe_stream()` and interactive `session()`, plus local checks with `inspect()` and `validate()`. Quotas and availability depend on your account.
 
 ---
 
@@ -35,7 +35,7 @@ if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
 }
 ```
 
-Native audio session opening & cleanup are defined via `wp_audio_open_stream` and `wp_audio_stream_destroy` (`include/webaiprovider/webaiprovider.h`), built over `wp_ws_*` (`include/webaiprovider/transport.h`).
+The C ABI reserves `wp_audio_open_stream` for future use. A valid call returns `WP_ERR_UNSUPPORTED_OPERATION` and leaves the stream pointer null. The `wp_ws_*` functions provide low-level WebSocket transport only.
 
 ### 2. Python (`webai-provider`)
 

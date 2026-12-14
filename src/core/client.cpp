@@ -498,8 +498,12 @@ wp_status_t wp_audio_open_stream(
     return wp::core::set_error(
         err,
         WP_ERR_UNSUPPORTED_OPERATION,
-        "Live audio stream session is scheduled for Phase 4",
-        wp_provider_type_name(client->provider)
+        "The native API supports audio limits only. Use the Python SDK for live transcription.",
+        wp_provider_type_name(client->provider),
+        0,
+        -1,
+        WP_TRISTATE_FALSE,
+        WP_CAP_TRANSCRIBE
     );
 }
 

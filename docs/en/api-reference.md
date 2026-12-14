@@ -269,7 +269,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ## Audio & Speech-to-Text
 
-- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits(client, &out_json, &err)`, `wp_audio_open_stream(...)`, `wp_audio_stream_destroy(...)`
+- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits(client, &out_json, &err)`. `wp_audio_open_stream` is reserved and returns `WP_ERR_UNSUPPORTED_OPERATION`.
 - **Python (`webaiprovider`):**
   - `provider.audio` (`AudioCollection` / `AsyncAudioCollection`, provider subclasses `ChatGPTAudio`, `ClaudeAudio`, `GeminiAudio`, `GrokAudio`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
   - Types: `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`

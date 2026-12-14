@@ -205,6 +205,8 @@ WP_API wp_status_t wp_audio_limits(
     wp_owned_str_t *out_limits_json,
     wp_error_t *err
 );
+/* Reserved for live transcription. Currently returns WP_ERR_UNSUPPORTED_OPERATION
+ * for valid calls on an open client and leaves *out_stream null. */
 WP_API wp_status_t wp_audio_open_stream(
     wp_client_t *client,
     wp_audio_format_t format,
