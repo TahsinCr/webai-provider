@@ -71,10 +71,9 @@ python -m pip install -e .
 
 # Geliştirme ve test araçlarıyla (build, ruff, twine)
 python -m pip install -e '.[dev]'
-
-# Offline benchmark paketiyle (pyperf)
-python -m pip install -e '.[benchmark]'
 ```
+
+Yerel C99/C++20 offline benchmark ve doğrulama paketi için [benchmark kılavuzuna](../../benchmarks/README.md) bakabilirsin.
 
 Bu rehberler `webai-provider` **v2.0.0** API’sini anlatır. Kurulu sürümünü `python -m pip show webai-provider` ile kontrol edebilir, gerekirse `python -m pip install -U webai-provider` ile güncelleyebilirsin.
 

@@ -9,6 +9,7 @@ project(webaiprovider
 option(WP_BUILD_SHARED "Build shared library libwebaiprovider" ON)
 option(WP_BUILD_STATIC "Build static library libwebaiprovider" ON)
 option(WP_BUILD_TESTS "Build native C/C++ test binaries" ON)
+option(WP_BUILD_BENCHMARKS "Build native C99 benchmark suite" ON)
 option(WP_BUILD_ADDONS "Build optional desktop addon targets" OFF)
 option(WP_ENABLE_SANITIZERS "Enable ASan and UBSan on supported compilers" OFF)
 option(WP_ALLOW_FETCH_DEPS "Allow FetchContent fallback when optional deps are missing" OFF)
@@ -240,5 +241,35 @@ if(WP_BUILD_ADDONS)
         target_compile_options(test_browser_auth PRIVATE ${WP_TEST_UNDEF_NDEBUG})
         target_link_libraries(test_browser_auth PRIVATE webaiprovider_browser_auth_static)
         add_test(NAME addon_browser_auth COMMAND test_browser_auth)
+    endif()
+endif()
+
+if(WP_BUILD_BENCHMARKS AND WP_BUILD_STATIC)
+    find_package(Threads REQUIRED)
+    set(WP_BENCH_SOURCES
+        benchmarks/main.c
+        benchmarks/bench_common.c
+        benchmarks/bench_core.c
+        benchmarks/bench_transport.c
+        benchmarks/bench_providers.c
+        benchmarks/bench_concurrency.c
+    )
+    if(WP_BUILD_ADDONS AND TARGET webaiprovider_browser_auth_static)
+        list(APPEND WP_BENCH_SOURCES benchmarks/bench_browser_auth.c)
+    endif()
+    add_executable(wp_benchmarks ${WP_BENCH_SOURCES})
+    target_include_directories(wp_benchmarks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks)
+    wp_apply_target_flags(wp_benchmarks)
+    target_link_libraries(wp_benchmarks PRIVATE webaiprovider_static Threads::Threads)
+    if(NOT MSVC)
+        target_link_libraries(wp_benchmarks PRIVATE m)
+    endif()
+    if(WP_BUILD_ADDONS AND TARGET webaiprovider_browser_auth_static)
+        target_compile_definitions(wp_benchmarks PRIVATE WP_HAS_BROWSER_AUTH=1)
+        target_link_libraries(wp_benchmarks PRIVATE webaiprovider_browser_auth_static)
+    endif()
+    set_target_properties(wp_benchmarks PROPERTIES LINKER_LANGUAGE CXX)
+    if(WP_BUILD_TESTS)
+        add_test(NAME native_benchmarks_smoke COMMAND wp_benchmarks --quick)
     endif()
 endif()

@@ -1,61 +1,48 @@
-# Offline benchmarks
+# Native C99 Benchmarks & Invariant Suite
 
-The suite uses [pyperf](https://pyperf.readthedocs.io/) worker processes and
-synthetic inputs. It uses no browser profile, account credentials, sockets, or
-provider test service. Install the optional tools from the repository root:
+The offline benchmark suite is implemented in modular pure C99 against the `libwebaiprovider` C ABI (`benchmarks/`), with zero Python or `pyperf` dependencies:
+
+- `bench_common.h` / `bench_common.c` — Portable monotonic clock, mutex/thread helpers, tracked `wp_allocator_t` byte/leak telemetry, string builder, and always-on `WP_CHECK` invariant macro.
+- `bench_core.c` — `frames`, `compression`, `sentinel`, and `auth` benchmarks & bounds/security checks.
+- `bench_transport.c` — `transport` buffered/streaming benchmarks + origin/path-traversal/forged-Host/size-limit checks.
+- `bench_providers.c` — `providers` (`ChatGPT`, `Claude`, `Gemini`, `Grok`, cached models, abort, 429) benchmarks & checks.
+- `bench_concurrency.c` — 4-thread parallel client streaming & `CancelToken` tree checks.
+- `bench_browser_auth.c` — Optional addon SQLite extraction benchmark (`WP_BUILD_ADDONS=ON`).
+- `main.c` — CLI, registry, percentile statistics (`P50`, `P95`, `P99`, `Ops/s`, `MiB/s`), and JSON exporter.
+
+## Build and Run
 
 ```sh
-python -m pip install -e ".[benchmark]"
-python run_benchmarks.py --list-cases
+cmake --preset release
+cmake --build --preset release --target wp_benchmarks
+./build/release/wp_benchmarks
 ```
 
-| Suite | Workloads |
+Common options:
+
+```sh
+# List all benchmark cases
+./build/release/wp_benchmarks --list
+
+# Quick verification + smoke timing (also registered in CTest under ASan+UBSan and Release)
+./build/release/wp_benchmarks --quick
+
+# Strict invariant & leak verification pass only
+./build/release/wp_benchmarks --verify-only
+
+# Filter cases and export JSON report for baseline comparisons
+./build/release/wp_benchmarks --filter providers --iterations 50 --json /tmp/wp_bench_providers.json
+```
+
+## Suites
+
+| Suite | Coverage & Strong Invariant Checks |
 | --- | --- |
-| `history` | Blocking and async chat opening with one or two history reads, opening the last 25 responses from a 20,000-message history, eight overlapping reads of one chat, and a fresh read of an already opened history. |
-| `collections` | Listings of 100, 1,000, and 10,000 chats, a 1,000-chat listing with an event subscriber, project fanout, and 10,000 jobs on four workers. |
-| `providers` | Read a synthetic 1,000-turn history through each provider, and prepare a retry for a past Gemini or Claude turn. Fixtures replace remote calls and keep actual provider parsing and selection in the timed path. |
-| `transport` | 16 KiB and 8 MiB buffered reads through sync and async HTTP transports, 4,000 stream chunks through the synchronous provider on the calling thread, and split SSE and JSPB frames. |
-
-Each value measures one full operation. Large workloads return their batch
-duration. Fixture preparation, provider opening, and event loop
-startup are outside the reported elapsed time. The transport workloads exercise
-the library above an injected client. TLS, DNS, transfer speed, server latency,
-and browser behavior require separate measurements.
-
-## Run and compare
-
-```sh
-# One value per case to check that the entire suite runs
-python run_benchmarks.py --debug-single-value
-
-# From the baseline checkout
-python run_benchmarks.py --suite history --fast -o /tmp/webai-base.json
-
-# From the candidate checkout, using the same environment and workload
-python run_benchmarks.py --suite history --fast -o /tmp/webai-candidate.json
-python -m pyperf compare_to /tmp/webai-base.json /tmp/webai-candidate.json --table
-```
-
-For a narrow comparison, use the same `--match` pattern on both sides, for
-example `--match 'history.open.*'`. Run on the same machine, Python build,
-dependency versions, and CPU affinity. Use `--rigorous` and repeat noisy cases
-before drawing conclusions. If an older revision predates the suite, use the
-same benchmark sources on both revisions and compare only the cases supported
-by both. Each JSON records the Git revision, dirty state, checkout fingerprint,
-dependency versions, workload sizes, and pyperf's Python/host metadata. The
-fingerprint excludes result files.
-
-## Memory and CPU diagnostics
-
-```sh
-python run_benchmarks.py --suite transport --match 'transport.buffer.*.8m' \
-  --tracemalloc --fast -o /tmp/webai-python-allocations.json
-python run_benchmarks.py --suite history --match 'history.list.fresh.*' \
-  --profile /tmp/webai-history.prof --debug-single-value
-```
-
-`--tracemalloc` reports Python allocation peaks. Where supported, `--track-memory`
-records process memory. These whole sample metrics may include fixture setup and
-worker overhead. Run them separately from timing and compare like metrics.
-`--profile` diagnoses CPU hotspots in a separate run. Use `benchmarks/results/`
-or a directory outside the checkout for generated artifacts.
+| `frames` | 2,000 split SSE frames (`11 B` chunks), 2,000 JSPB ASCII & UTF-16 surrogate emoji frames (`13 B` chunks), plus bounded oversized-line/frame rejection. |
+| `compression` | 64 KiB LZ4 compress/decompress roundtrip, byte-for-byte `memcmp` identity, and `WP_ERR_BUFFER_TOO_SMALL` max-output enforcement. |
+| `sentinel` | 1,000 UTF-8 FNV-1a hashes (`seed-🚀` golden vector check) and Sentinel PoW solver (`00` difficulty). |
+| `auth` | Cookie policy validation across all 4 providers, missing-cookie & CRLF injection rejection, and deterministic SHA-256 fingerprint verification. |
+| `transport` | 16 KiB & 8 MiB buffered transfers and 4,000-chunk streaming through `wp_transport_t`, plus cross-origin rejection, private-IP SSRF guard, and `max_response_bytes` enforcement. |
+| `providers` | End-to-end streaming through `ChatGPT`, `Claude`, `Gemini`, and `Grok` native engines, cached `wp_models_list`, mid-stream callback abort (`WP_ERR_CANCELLED`), and HTTP 429 `retry_after_ms` propagation. |
+| `concurrency` | 4 OS worker threads sharing one `wp_runtime_t` running parallel client streams, plus 128-child `wp_cancel_token_t` tree atomic cancellation and zero-leak assertion. |
+| `browser_auth` | Optional addon SQLite cookie extraction (500-row Firefox DB) and `WP_ERR_PROFILE_NOT_FOUND` verification when `WP_BUILD_ADDONS=ON`. |

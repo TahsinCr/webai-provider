@@ -49,6 +49,7 @@ def _build_static_core_with_cmake(build_temp: Path) -> Path | None:
         str(build_dir),
         "-DCMAKE_BUILD_TYPE=Release",
         "-DWP_BUILD_TESTS=OFF",
+        "-DWP_BUILD_BENCHMARKS=OFF",
         "-DWP_BUILD_SHARED=OFF",
         "-DWP_BUILD_ADDONS=OFF",
         "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",

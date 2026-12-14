@@ -71,10 +71,9 @@ python -m pip install -e .
 
 # With development and packaging tools (build, ruff, twine)
 python -m pip install -e '.[dev]'
-
-# With the offline benchmark suite dependency (pyperf)
-python -m pip install -e '.[benchmark]'
 ```
+
+For native C99/C++20 offline benchmarks and invariant verification, see the [benchmark guide](../../benchmarks/README.md).
 
 These guides document the `webai-provider` **v2.0.0** API. Check your installed version with `python -m pip show webai-provider` and upgrade with `python -m pip install -U webai-provider` if needed.
 
