@@ -167,3 +167,78 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     target_link_libraries(test_providers PRIVATE webaiprovider_static)
     add_test(NAME core_providers COMMAND test_providers)
 endif()
+
+if(WP_BUILD_ADDONS)
+    add_library(webaiprovider_browser_auth_obj OBJECT
+        src/browser_auth/browser_auth.cpp
+    )
+    target_compile_definitions(webaiprovider_browser_auth_obj PRIVATE
+        WP_EXPORTS=1
+        WP_STATIC=1
+    )
+    target_include_directories(webaiprovider_browser_auth_obj
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    wp_apply_target_flags(webaiprovider_browser_auth_obj)
+    target_link_libraries(webaiprovider_browser_auth_obj PRIVATE
+        wp::sqlite3
+        wp::yyjson
+        wp::crypto
+    )
+
+    if(WP_BUILD_STATIC)
+        add_library(webaiprovider_browser_auth_static STATIC
+            $<TARGET_OBJECTS:webaiprovider_browser_auth_obj>
+        )
+        set_target_properties(webaiprovider_browser_auth_static PROPERTIES
+            OUTPUT_NAME webaiprovider_browser_auth
+        )
+        target_compile_definitions(webaiprovider_browser_auth_static PUBLIC WP_STATIC=1)
+        target_include_directories(webaiprovider_browser_auth_static
+            PUBLIC
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        )
+        target_link_libraries(webaiprovider_browser_auth_static PUBLIC
+            webaiprovider_static
+            wp::sqlite3
+            wp::yyjson
+            wp::crypto
+        )
+    endif()
+
+    if(WP_BUILD_SHARED AND TARGET webaiprovider_shared)
+        add_library(webaiprovider_browser_auth_shared SHARED
+            $<TARGET_OBJECTS:webaiprovider_browser_auth_obj>
+        )
+        set_target_properties(webaiprovider_browser_auth_shared PROPERTIES
+            OUTPUT_NAME webaiprovider_browser_auth
+            VERSION ${PROJECT_VERSION}
+            SOVERSION 1
+        )
+        target_include_directories(webaiprovider_browser_auth_shared
+            PUBLIC
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        )
+        target_link_libraries(webaiprovider_browser_auth_shared PRIVATE
+            webaiprovider_shared
+            wp::sqlite3
+            wp::yyjson
+            wp::crypto
+        )
+        if(WP_ENABLE_SANITIZERS AND NOT MSVC)
+            target_link_options(webaiprovider_browser_auth_shared PRIVATE -fsanitize=address,undefined)
+        endif()
+    endif()
+
+    if(WP_BUILD_TESTS AND TARGET webaiprovider_browser_auth_static)
+        add_executable(test_browser_auth tests/native/test_browser_auth.cpp)
+        target_include_directories(test_browser_auth PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        wp_apply_target_flags(test_browser_auth)
+        target_compile_options(test_browser_auth PRIVATE ${WP_TEST_UNDEF_NDEBUG})
+        target_link_libraries(test_browser_auth PRIVATE webaiprovider_browser_auth_static)
+        add_test(NAME addon_browser_auth COMMAND test_browser_auth)
+    endif()
+endif()

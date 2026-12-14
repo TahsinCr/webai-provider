@@ -14,7 +14,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "WP_ENABLE_SANITIZERS": "ON",
-        "WP_BUILD_TESTS": "ON"
+        "WP_BUILD_TESTS": "ON",
+        "WP_BUILD_ADDONS": "ON"
       }
     },
     {
@@ -25,7 +26,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "WP_ENABLE_SANITIZERS": "OFF",
-        "WP_BUILD_TESTS": "ON"
+        "WP_BUILD_TESTS": "ON",
+        "WP_BUILD_ADDONS": "ON"
       }
     }
   ],

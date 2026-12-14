@@ -1,5 +1,5 @@
 #include "webaiprovider/webaiprovider.h"
-#include "webaiprovider_addons/browser_auth.h"
+#include "webaiprovider/browser_auth.h"
 
 #include <assert.h>
 #include <stdio.h>

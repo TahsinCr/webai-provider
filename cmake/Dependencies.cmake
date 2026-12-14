@@ -96,3 +96,10 @@ elseif(WP_ALLOW_FETCH_DEPS)
 else()
     message(FATAL_ERROR "yyjson not found on system. Install yyjson or configure with -DWP_ALLOW_FETCH_DEPS=ON.")
 endif()
+
+# --- Optional Desktop Addon Dependencies ---
+if(WP_BUILD_ADDONS)
+    find_package(SQLite3 REQUIRED)
+    add_library(wp::sqlite3 INTERFACE IMPORTED)
+    target_link_libraries(wp::sqlite3 INTERFACE SQLite3::SQLite3 ${CMAKE_DL_LIBS})
+endif()

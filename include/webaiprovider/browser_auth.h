@@ -1,18 +1,21 @@
-#ifndef WEBAIPROVIDER_ADDONS_BROWSER_AUTH_H
-#define WEBAIPROVIDER_ADDONS_BROWSER_AUTH_H
+#ifndef WEBAIPROVIDER_BROWSER_AUTH_H
+#define WEBAIPROVIDER_BROWSER_AUTH_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include "../webaiprovider/abi.h"
-#include "../webaiprovider/errors.h"
-#include "../webaiprovider/types.h"
+#include "abi.h"
+#include "errors.h"
+#include "types.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define WP_BROWSER_AUTH_ABI_VERSION 1u
+
+struct wp_runtime;
+struct wp_cancel_token;
 
 typedef struct wp_browser_profile {
     wp_owned_str_t family;
@@ -64,6 +67,27 @@ WP_API wp_status_t wp_browser_extract_cookies(
     wp_error_t *err
 );
 
+WP_API wp_status_t wp_browser_extract_cookies_from_profile(
+    wp_provider_type_t provider,
+    wp_str_view_t family,
+    wp_str_view_t cookies_path,
+    wp_str_view_t key_file_path,
+    const wp_allocator_t *allocator,
+    wp_browser_cookie_list_t *out_cookies,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_browser_cdp_extract_cookies(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t cdp_http_url,
+    uint32_t timeout_ms,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    wp_browser_cookie_list_t *out_cookies,
+    wp_error_t *err
+);
+
 WP_API void wp_browser_profile_list_free(wp_browser_profile_list_t *list);
 WP_API void wp_browser_cookie_list_free(wp_browser_cookie_list_t *list);
 
@@ -71,4 +95,4 @@ WP_API void wp_browser_cookie_list_free(wp_browser_cookie_list_t *list);
 }
 #endif
 
-#endif /* WEBAIPROVIDER_ADDONS_BROWSER_AUTH_H */
+#endif /* WEBAIPROVIDER_BROWSER_AUTH_H */
