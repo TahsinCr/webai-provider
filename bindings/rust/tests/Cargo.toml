@@ -1,0 +1,18 @@
+[package]
+name = "webaiprovider-rust-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+
+[lib]
+path = "lib.rs"
+test = false
+
+[[test]]
+name = "integration"
+path = "integration.rs"
+
+[dev-dependencies]
+webaiprovider = { path = "../webaiprovider" }
+webaiprovider-browser-auth = { path = "../browser-auth" }

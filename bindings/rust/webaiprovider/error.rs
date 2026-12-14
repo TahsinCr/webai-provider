@@ -5,7 +5,7 @@ use std::ptr::null;
 use std::slice;
 use std::time::Duration;
 
-use webaiprovider_sys as sys;
+use crate::sys;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ErrorKind {

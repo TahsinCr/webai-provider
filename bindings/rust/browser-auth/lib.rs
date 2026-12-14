@@ -6,7 +6,7 @@ use std::slice;
 
 use webaiprovider::error::{str_view, ErrorGuard};
 use webaiprovider::{CancelToken, ProviderType, Result, Runtime};
-use webaiprovider_sys as core_sys;
+use webaiprovider::sys as core_sys;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserProfile {
@@ -175,56 +175,4 @@ pub fn cdp_extract_cookies(
     let out = read_cookie_list(&raw);
     unsafe { sys::wp_browser_cookie_list_free(&mut raw) };
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::ffi::{c_char, c_int, c_void, CString};
-
-    extern "C" {
-        fn sqlite3_open(filename: *const c_char, pp_db: *mut *mut c_void) -> c_int;
-        fn sqlite3_exec(
-            db: *mut c_void,
-            sql: *const c_char,
-            cb: *mut c_void,
-            arg: *mut c_void,
-            errmsg: *mut *mut c_char,
-        ) -> c_int;
-        fn sqlite3_close(db: *mut c_void) -> c_int;
-    }
-
-    #[test]
-    fn direct_firefox_sqlite_extraction() {
-        assert_eq!(abi_version(), 1);
-        let dir = std::env::temp_dir().join("wp_rust_browser_auth_test");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("cookies.sqlite");
-        let c_path = CString::new(db_path.to_str().unwrap()).unwrap();
-        let sql = CString::new(
-            "CREATE TABLE moz_cookies(name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, isSecure INTEGER);\
-             INSERT INTO moz_cookies VALUES('sessionKey','sk-rs-ff','.claude.ai','/',1893456000,1);",
-        )
-        .unwrap();
-
-        unsafe {
-            let mut db: *mut c_void = null_mut();
-            assert_eq!(sqlite3_open(c_path.as_ptr(), &mut db), 0);
-            assert_eq!(sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut()), 0);
-            sqlite3_close(db);
-        }
-
-        let cookies = extract_cookies_from_profile(
-            ProviderType::Claude,
-            "firefox",
-            db_path.to_str().unwrap(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(cookies.len(), 1);
-        assert_eq!(cookies[0].name, "sessionKey");
-        assert_eq!(cookies[0].value, "sk-rs-ff");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

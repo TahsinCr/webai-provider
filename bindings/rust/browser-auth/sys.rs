@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use webaiprovider_sys::{
+use webaiprovider::sys::{
     wp_allocator_t, wp_cancel_token_t, wp_error_t, wp_owned_str_t, wp_provider_type_t,
     wp_runtime_t, wp_status_t, wp_str_view_t,
 };

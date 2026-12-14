@@ -9,7 +9,7 @@ This document defines the multi-language architecture transforming `webai-provid
 ```text
 webapi-provider/
 ├── pyproject.toml / setup.py     # Root Python core package (`webai-provider`) + `_core` C99 bridge
-├── Cargo.toml                    # Root Rust workspace (`webaiprovider-sys`, `webaiprovider`, `browser-auth`)
+├── Cargo.toml                    # Root Rust workspace (`webaiprovider`, `browser-auth`)
 ├── package.json / binding.gyp    # Root Node.js core package (`webaiprovider`) + Node-API C99 addon
 ├── include/
 │   └── webaiprovider/            # Pure C99 ABI (`abi.h`, `errors.h`, `types.h`, `transport.h`, `webaiprovider.h`, `browser_auth.h`) + C++20 RAII (`webaiprovider.hpp`)
@@ -27,15 +27,16 @@ webapi-provider/
 │   │   ├── webaiprovider/        # Python API + EventBus + C99 `_core.c` & `_native_bridge.py`
 │   │   └── browser-auth/         # Optional `webaiprovider-browser-auth` CPython C99 extension (flat layout)
 │   ├── rust/
-│   │   ├── webaiprovider-sys/    # Flat C99 FFI crate (`lib.rs`, `build.rs`, `Cargo.toml`)
-│   │   ├── webaiprovider/        # Flat idiomatic Rust SDK (`lib.rs`, `error.rs`, `client.rs`, `stream.rs`)
-│   │   └── browser-auth/         # Optional `webaiprovider-browser-auth` Rust crate (`lib.rs`, `sys.rs`)
+│   │   ├── webaiprovider/        # Flat idiomatic Rust SDK + bundled `sys` FFI (`lib.rs`, `sys.rs`, `build.rs`, `error.rs`, `client.rs`, `stream.rs`)
+│   │   ├── browser-auth/         # Optional `webaiprovider-browser-auth` Rust crate (`lib.rs`, `sys.rs`)
+│   │   └── tests/                # Rust workspace integration tests (`integration.rs`)
 │   └── nodejs/
 │       ├── webaiprovider/        # Node-API C99 binding (`wp_napi.c`, `index.js`, `errors.js`, `index.d.ts`)
-│       └── browser-auth/         # Optional `@webaiprovider/browser-auth` Node-API package (`wp_napi.c`, `index.js`)
+│       ├── browser-auth/         # Optional `@webaiprovider/browser-auth` Node-API package (`wp_napi.c`, `index.js`)
+│       └── tests/                # Node.js test suite (`webaiprovider.test.mjs`, `browser_auth.test.mjs`)
 ├── fixtures/                     # Language-agnostic JSON/SSE/JSPB/NDJSON/auth/sentinel contract replay vectors
 ├── cmake/                        # Shared compiler/sanitizer/cross-compile toolchains
-└── tests/native/                 # C99 ABI (`test_c_abi.c`), C++20 (`test_cpp_core.cpp`, `test_transport.cpp`, `test_providers.cpp`), Addon (`test_browser_auth.cpp`), Sentinel (`test_sentinel.c`)
+└── tests/                        # C99 ABI (`test_c_abi.c`), C++20 (`test_cpp_core.cpp`, `test_transport.cpp`, `test_providers.cpp`), Addon (`test_browser_auth.cpp`), Sentinel (`test_sentinel.c`)
 ```
 
 ---
@@ -65,7 +66,7 @@ webapi-provider/
 
 ## 4. Phased Delivery Roadmap
 
-- **Phase 1 (Completed):** Multi-language repo layout (`git mv`), full C99 ABI & C++20 headers, CMake ASan/UBSan + Release presets, core concurrency/state/timing/cookie-policy/SHA-256 fingerprint/SSE/JSPB primitives, Sentinel C99 library migration, golden `fixtures/`, C99/C++20/Python fixture parity tests, and Rust `webaiprovider-sys` + `webaiprovider` FFI crate.
+- **Phase 1 (Completed):** Multi-language repo layout (`git mv`), full C99 ABI & C++20 headers, CMake ASan/UBSan + Release presets, core concurrency/state/timing/cookie-policy/SHA-256 fingerprint/SSE/JSPB primitives, Sentinel C99 library migration, golden `fixtures/`, C99/C++20/Python fixture parity tests, and Rust `webaiprovider` FFI + idiomatic SDK crate.
 - **Phase 2 (Completed):** Native lightweight transport, JSON, and compression engine inside `src/core/` (`libcurl` + optional `lexiforest/curl-impersonate` + OpenSSL/BoringSSL, `yyjson`, bounded `lz4`, `curl_multi_poll` + `curl_multi_wakeup` cancellation, shared `CURLSH*` pooling, origin/path/Host/SSRF DNS-pinning security policy, per-transport rate-limit gating, native `curl_ws_*` WebSocket client, and `cmake/toolchains/{android-ndk,ios}.cmake`), verified end-to-end against loopback HTTP & RFC 6455 WebSocket servers under ASan+UBSan, Release, Rust, and Python suites.
 - **Phase 3 (Completed):** Migrated all four providers (`chatgpt`, `claude`, `gemini`, `grok`) cleanly into `src/core/providers/` (`ChatGPTProviderEngine`, `ClaudeProviderEngine`, `GeminiProviderEngine`, `GrokProviderEngine` + `factory.cpp`), wired into C99 `wp_chats_*` / `wp_models_list` / `wp_projects_list_page` / `wp_audio_limits` / `wp_research_cancel`, C++20 `wp::Client::{chats,models,projects,audio,research}()`, and Rust `Client::{chats,models,projects,audio,research}()`, validated against shared `fixtures/providers/*` stream replay vectors and embedded loopback HTTP servers across C++20, C99, Rust, and Python.
 - **Phase 4 (Completed):** Compiled pure-C99 CPython bridge extension [`bindings/python/webaiprovider/_core.c`](../../bindings/python/webaiprovider/_core.c) (`webaiprovider._core`) over `webaiprovider.h` (with GIL release around blocking core/transport calls, reference-counted `Runtime`/`Account`/`Client`/`CancelToken`/`SseDecoder`/`JspbDecoder` handles, structured `CoreError` -> domain exception translation in `_native_bridge.py`, and zero-change pure-Python fallback), accelerating SSE decoding, UTF-16 JSPB framing, `Retry-After` parsing, and validated cookie session fingerprinting while preserving all public Python APIs, types, and `EventBus` behavior intact.
@@ -74,5 +75,5 @@ webapi-provider/
 ## 5. Multi-Language Publishing Targets
 
 - **Python (PyPI):** Root `pyproject.toml` + `setup.py` builds `webai-provider` (with optional `_core` and Sentinel `_native` C extensions); `bindings/python/browser-auth/` publishes `webaiprovider-browser-auth`.
-- **Rust (crates.io):** Root `Cargo.toml` workspace publishes `webaiprovider-sys`, `webaiprovider`, and `webaiprovider-browser-auth` (`bindings/rust/{webaiprovider-sys,webaiprovider,browser-auth}`).
+- **Rust (crates.io):** Root `Cargo.toml` workspace publishes `webaiprovider` (with bundled `sys` FFI) and `webaiprovider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
 - **Node.js (npm):** Root `package.json` + `binding.gyp` publishes `webaiprovider`; `bindings/nodejs/browser-auth/` publishes `@webaiprovider/browser-auth`.

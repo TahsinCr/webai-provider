@@ -1,7 +1,7 @@
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
 
-use webaiprovider_sys as sys;
+use crate::sys;
 
 use crate::error::{bytes_view, str_view, view_to_string, ErrorGuard, Result};
 
