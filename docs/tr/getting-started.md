@@ -61,6 +61,8 @@ python -m pip install -e ./bindings/python/browser-auth
 python -m pip install -e '.[dev]'
 ```
 
+İsteğe bağlı masaüstü eklentisini derlemeden önce CMake’in `release` yapılandırmasını `WP_BUILD_ADDONS=ON` ile derleyin. Depo dışında derleme yapıyorsanız `WP_CORE_LIB_DIR` ile iki statik kütüphanenin bulunduğu dizini belirtin.
+
 Kurulu sürümü `python -m pip show webai-provider` ile doğrulayabilirsin.
 
 ### Rust (`webaiprovider` ve `webaiprovider-browser-auth`)

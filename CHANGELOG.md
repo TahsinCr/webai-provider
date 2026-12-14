@@ -11,6 +11,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Reuse the Rust worker pool for incremental streams, propagate token creation failures and contain callback panics at the Rust boundary. Rebuild on native archive changes and package both crates together.
 - Cancel Node.js streams on iterator exit or callback refusal without cancelling siblings. Bound the native event queue, copy each event once and honor `proxyUrl`.
 - Ship TypeScript error declarations and named ES module exports. Resolve the Node.js add-on’s headers and shared errors in installed packages and exclude local build artifacts.
+- Report native capability and content errors correctly in Python. Relink extensions when static libraries change and include the headers needed to build the optional desktop add-on from a source distribution.
 
 ## [3.0.0] - 2026-12-14
 

@@ -15,9 +15,11 @@ from webaiprovider._native_bridge import (
     translate_core_error,
 )
 from webaiprovider.accounts.account import session_fingerprint
+from webaiprovider.base import Capability
 from webaiprovider.errors import (
     AccountPaused,
     ChatRateLimit,
+    ContentError,
     FeatureUnavailable,
     FrameDecodeError,
     OperationCancelledError,
@@ -88,7 +90,7 @@ class NativeCoreExtensionTests(unittest.TestCase):
             (_core.WP_ERR_CHAT_RATE_LIMIT, ChatRateLimit, -1),
             (_core.WP_ERR_PROMPT_TOO_LONG, PromptTooLong, -1),
             (_core.WP_ERR_ACCOUNT_PAUSED, AccountPaused, -1),
-            (_core.WP_ERR_FEATURE_UNAVAILABLE, FeatureUnavailable, -1),
+            (_core.WP_ERR_CONTENT, ContentError, -1),
             (_core.WP_ERR_CANCELLED, OperationCancelledError, -1),
             (_core.WP_ERR_RATE_LIMITED, RateLimited, 3500),
         ]
@@ -98,13 +100,21 @@ class NativeCoreExtensionTests(unittest.TestCase):
             err.provider = "gemini"
             err.retry_after_ms = retry_ms
             err.message_submitted = False
-            err.capability = 1
             err.fatal = False
             err.message = "synthetic error"
             mapped = translate_core_error(err)
             self.assertIsInstance(mapped, expected_cls)
             if isinstance(mapped, RateLimited):
                 self.assertEqual(mapped.retry_after, 3.5)
+
+        err = _core.CoreError("unsupported")
+        err.status = _core.WP_ERR_FEATURE_UNAVAILABLE
+        for capability in Capability:
+            with self.subTest(capability=capability):
+                err.capability = getattr(_core, f"WP_CAP_{capability.name}")
+                mapped = translate_core_error(err)
+                self.assertIsInstance(mapped, FeatureUnavailable)
+                self.assertEqual(mapped.capability, capability)
 
     @unittest.skipUnless(_FIXTURES_DIR.is_dir(), "Provider replay fixtures live in checkout")
     def test_loopback_end_to_end_across_all_four_providers(self) -> None:

@@ -61,6 +61,8 @@ python -m pip install -e ./bindings/python/browser-auth
 python -m pip install -e '.[dev]'
 ```
 
+To build the optional desktop add-on, first build the CMake release preset with `WP_BUILD_ADDONS=ON`. Outside the repository, set `WP_CORE_LIB_DIR` to the directory containing both static libraries.
+
 Check your installed version anytime via `python -m pip show webai-provider`.
 
 ### Rust (`webaiprovider` & `webaiprovider-browser-auth`)

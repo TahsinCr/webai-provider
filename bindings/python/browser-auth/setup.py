@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
+from setuptools.command.sdist import sdist
 
 _PKG_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _PKG_DIR.parent.parent.parent
+_INCLUDE = (_PKG_DIR if (_PKG_DIR / "include").is_dir() else _REPO_ROOT) / "include"
+
+
+class _Sdist(sdist):
+    def make_release_tree(self, base_dir, files):
+        super().make_release_tree(base_dir, files)
+        target = Path(base_dir) / "include" / "webaiprovider"
+        target.mkdir(parents=True, exist_ok=True)
+        for header in (_INCLUDE / "webaiprovider").glob("*.h"):
+            shutil.copyfile(header, target / header.name)
 
 
 def _lib_name(base: str) -> str:
@@ -45,42 +57,19 @@ class _BuildExt(build_ext):
         if ext is not None and lib_dir is not None:
             ba_lib = lib_dir / _lib_name("webaiprovider_browser_auth")
             core_lib = lib_dir / _lib_name("webaiprovider")
-            ext.extra_objects = [*ext.extra_objects, str(ba_lib), str(core_lib)]
+            ext.optional = False
+            ext.extra_objects.extend([str(ba_lib), str(core_lib)])
+            ext.depends.extend(ext.extra_objects)
+            ext.libraries.append("sqlite3")
             if sys.platform == "win32":
-                ext.libraries = [
-                    *ext.libraries,
-                    "sqlite3",
-                    "crypt32",
-                    "libcurl",
-                    "lz4",
-                    "yyjson",
-                    "libcrypto",
-                    "ws2_32",
-                ]
-            elif sys.platform == "darwin":
-                ext.libraries = [
-                    *ext.libraries,
-                    "sqlite3",
-                    "curl",
-                    "lz4",
-                    "yyjson",
-                    "crypto",
-                    "c++",
-                    "pthread",
-                ]
-                ext.extra_link_args = [*ext.extra_link_args, "-framework", "Security"]
+                ext.libraries.extend(["crypt32", "libcurl", "lz4", "yyjson", "libcrypto", "ws2_32"])
             else:
-                ext.libraries = [
-                    *ext.libraries,
-                    "sqlite3",
-                    "curl",
-                    "lz4",
-                    "yyjson",
-                    "crypto",
-                    "dl",
-                    "stdc++",
-                    "pthread",
-                ]
+                ext.libraries.extend(["curl", "lz4", "yyjson", "crypto"])
+                if sys.platform == "darwin":
+                    ext.libraries.extend(["c++", "pthread"])
+                    ext.extra_link_args.extend(["-framework", "Security"])
+                else:
+                    ext.libraries.extend(["dl", "stdc++", "pthread"])
         elif ext is not None:
             self.extensions = [e for e in self.extensions if e is not ext]
 
@@ -92,14 +81,9 @@ class _BuildExt(build_ext):
 _EXT = Extension(
     "webaiprovider_browser_auth._native",
     sources=["_native.c"],
-    include_dirs=[str(_REPO_ROOT / "include")],
+    include_dirs=[str(_INCLUDE)],
     define_macros=[("WP_STATIC", "1")],
     optional=True,
 )
 
-setup(
-    packages=["webaiprovider_browser_auth"],
-    package_dir={"webaiprovider_browser_auth": "."},
-    ext_modules=[_EXT],
-    cmdclass={"build_ext": _BuildExt},
-)
+setup(ext_modules=[_EXT], cmdclass={"build_ext": _BuildExt, "sdist": _Sdist})

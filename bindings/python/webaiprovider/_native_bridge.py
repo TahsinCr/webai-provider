@@ -15,6 +15,7 @@ from .errors import (
     ChatRateLimit,
     CompatibilityError,
     ConfigurationError,
+    ContentError,
     FeatureUnavailable,
     FrameDecodeError,
     OperationCancelledError,
@@ -33,6 +34,9 @@ try:
 except ImportError:  # pragma: no cover - optional compiled extension fallback
     _core = None  # type: ignore[assignment]
 
+_CAPABILITIES = (
+    {getattr(_core, f"WP_CAP_{cap.name}"): cap for cap in Capability} if _core is not None else {}
+)
 _RUNTIME_LOCK = threading.Lock()
 _DEFAULT_RUNTIME: Any = None
 
@@ -51,19 +55,6 @@ def default_runtime() -> Any:
         if _DEFAULT_RUNTIME is None:
             _DEFAULT_RUNTIME = _core.Runtime()
         return _DEFAULT_RUNTIME
-
-
-def _capability_from_code(raw_cap: int) -> Capability:
-    for cap in Capability:
-        if raw_cap != 0 and cap.name:
-            continue
-    mapping = {
-        1: Capability.CHAT,
-        14: Capability.MODELS,
-        18: Capability.CHAT_BRANCH,
-        21: Capability.DEEP_RESEARCH,
-    }
-    return mapping.get(raw_cap, Capability.CHAT)
 
 
 def translate_core_error(exc: Exception) -> WebAIProviderError:
@@ -95,8 +86,8 @@ def translate_core_error(exc: Exception) -> WebAIProviderError:
     if status == _core.WP_ERR_AUTH:
         return AuthenticationError(msg)
     if status == _core.WP_ERR_FEATURE_UNAVAILABLE:
-        cap = _capability_from_code(int(getattr(exc, "capability", 0)))
-        return FeatureUnavailable(cap, reason=msg)
+        cap = _CAPABILITIES.get(getattr(exc, "capability", 0))
+        return FeatureUnavailable(cap, reason=msg) if cap is not None else WebAIProviderError(msg)
     if status == _core.WP_ERR_REMOTE_NOT_FOUND:
         return RemoteNotFound(msg)
     if status == _core.WP_ERR_CANCELLED:
@@ -113,6 +104,8 @@ def translate_core_error(exc: Exception) -> WebAIProviderError:
         return StreamError(msg)
     if status == _core.WP_ERR_REQUEST_NOT_SENT:
         return RequestNotSentError(msg)
+    if status == _core.WP_ERR_CONTENT:
+        return ContentError(msg)
     if status == _core.WP_ERR_AUDIO_VALIDATION:
         return AudioValidationError(msg)
     if status == _core.WP_ERR_TRANSCRIPTION:

@@ -112,59 +112,19 @@ class _BuildExt(build_ext):
                         *core_ext.library_dirs,
                         *[p for p in extra_lib.split(os.pathsep) if p],
                     ]
-                core_ext.extra_objects = [*core_ext.extra_objects, str(static_lib)]
-                bundled_yyjson = list(static_lib.parent.glob("_deps/yyjson-build/libyyjson*.a"))
+                core_ext.extra_objects.append(str(static_lib))
+                bundled = next(static_lib.parent.glob("_deps/yyjson-build/libyyjson*.a"), None)
                 if sys.platform == "win32":
-                    core_ext.libraries = [
-                        *core_ext.libraries,
-                        "libcurl",
-                        "lz4",
-                        "yyjson",
-                        "libcrypto",
-                        "ws2_32",
-                    ]
-                elif sys.platform == "darwin":
-                    if bundled_yyjson:
-                        core_ext.extra_objects = [*core_ext.extra_objects, str(bundled_yyjson[0])]
-                        core_ext.libraries = [
-                            *core_ext.libraries,
-                            "curl",
-                            "lz4",
-                            "crypto",
-                            "c++",
-                            "pthread",
-                        ]
-                    else:
-                        core_ext.libraries = [
-                            *core_ext.libraries,
-                            "curl",
-                            "lz4",
-                            "yyjson",
-                            "crypto",
-                            "c++",
-                            "pthread",
-                        ]
+                    core_ext.libraries.extend(["libcurl", "lz4", "yyjson", "libcrypto", "ws2_32"])
                 else:
-                    if bundled_yyjson:
-                        core_ext.extra_objects = [*core_ext.extra_objects, str(bundled_yyjson[0])]
-                        core_ext.libraries = [
-                            *core_ext.libraries,
-                            "curl",
-                            "lz4",
-                            "crypto",
-                            "stdc++",
-                            "pthread",
-                        ]
+                    core_ext.libraries.extend(["curl", "lz4"])
+                    if bundled:
+                        core_ext.extra_objects.append(str(bundled))
                     else:
-                        core_ext.libraries = [
-                            *core_ext.libraries,
-                            "curl",
-                            "lz4",
-                            "yyjson",
-                            "crypto",
-                            "stdc++",
-                            "pthread",
-                        ]
+                        core_ext.libraries.append("yyjson")
+                    cxx = "c++" if sys.platform == "darwin" else "stdc++"
+                    core_ext.libraries.extend(["crypto", cxx, "pthread"])
+                core_ext.depends.extend(core_ext.extra_objects)
 
         for ext in self.extensions:
             ext.extra_compile_args = [*ext.extra_compile_args, *compile_args]
