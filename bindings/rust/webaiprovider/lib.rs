@@ -1,3 +1,4 @@
+pub mod async_client;
 mod client;
 pub mod error;
 pub mod stream;
@@ -10,10 +11,13 @@ use std::ptr::null;
 use std::slice;
 use std::str::FromStr;
 
-
+pub use async_client::{
+    spawn_c_task, AsyncAudioView, AsyncChatSendOptions, AsyncChatsView, AsyncClient,
+    AsyncModelsView, AsyncProjectsView, AsyncResearchView, ChatStream,
+};
 pub use client::{
     Account, AccountOptions, AudioView, CancelToken, ChatSendOptions, ChatsView, Client,
-    ClientOptions, ModelsView, ProjectsView, ResearchView, Runtime,
+    ClientOptions, ModelsView, ProjectsView, Runtime, ResearchView,
 };
 pub use error::{ErrorKind, Result, WebAIError};
 pub use stream::{

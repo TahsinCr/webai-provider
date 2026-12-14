@@ -1,7 +1,10 @@
 use std::ffi::{c_int, c_void};
+use std::fmt;
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
 
+use crate::async_client::AsyncClient;
 use crate::sys;
 
 use crate::error::{owned_str_to_string, str_view, view_to_string, ErrorGuard, Result};
@@ -10,8 +13,24 @@ use crate::stream::{
 };
 use crate::{Capability, LifecycleState, ProviderType};
 
+struct RuntimeHandle(*mut sys::wp_runtime_t);
+
+impl Drop for RuntimeHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { sys::wp_runtime_destroy(self.0) };
+        }
+    }
+}
+
+// SAFETY: `wp_runtime` is immutable once constructed (`allocator`, `worker_threads`), and
+// `wp_runtime_destroy` is only called when the final `Arc<RuntimeHandle>` drops.
+unsafe impl Send for RuntimeHandle {}
+unsafe impl Sync for RuntimeHandle {}
+
+#[derive(Clone)]
 pub struct Runtime {
-    pub(crate) raw: *mut sys::wp_runtime_t,
+    inner: Arc<RuntimeHandle>,
 }
 
 impl Runtime {
@@ -32,25 +51,43 @@ impl Runtime {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
-        Ok(Self { raw })
+        Ok(Self {
+            inner: Arc::new(RuntimeHandle(raw)),
+        })
     }
 
     pub fn raw(&self) -> *mut sys::wp_runtime_t {
-        self.raw
+        self.inner.0
     }
 }
 
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        if !self.raw.is_null() {
-            unsafe { sys::wp_runtime_destroy(self.raw) };
-        }
+impl fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Runtime")
+            .field("raw", &self.inner.0)
+            .finish()
     }
 }
 
 #[derive(Debug)]
+struct CancelTokenHandle(*mut sys::wp_cancel_token_t);
+
+impl Drop for CancelTokenHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { sys::wp_cancel_token_destroy(self.0) };
+        }
+    }
+}
+
+// SAFETY: `CancelToken` wraps a thread-safe `std::shared_ptr<CancelTokenState>` protected by
+// `std::mutex` and atomic flags in native C++.
+unsafe impl Send for CancelTokenHandle {}
+unsafe impl Sync for CancelTokenHandle {}
+
+#[derive(Debug, Clone)]
 pub struct CancelToken {
-    pub(crate) raw: *mut sys::wp_cancel_token_t,
+    inner: Arc<CancelTokenHandle>,
 }
 
 impl CancelToken {
@@ -61,39 +98,35 @@ impl CancelToken {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
-        Ok(Self { raw })
+        Ok(Self {
+            inner: Arc::new(CancelTokenHandle(raw)),
+        })
     }
 
     pub fn child(&self) -> Result<Self> {
         let mut raw = null_mut();
         let mut err = ErrorGuard::new();
         let rc = unsafe {
-            sys::wp_cancel_token_create_child(self.raw, null(), &mut raw, err.as_mut_ptr())
+            sys::wp_cancel_token_create_child(self.inner.0, null(), &mut raw, err.as_mut_ptr())
         };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
-        Ok(Self { raw })
+        Ok(Self {
+            inner: Arc::new(CancelTokenHandle(raw)),
+        })
     }
 
     pub fn cancel(&self) {
-        unsafe { sys::wp_cancel_token_cancel(self.raw) };
+        unsafe { sys::wp_cancel_token_cancel(self.inner.0) };
     }
 
     pub fn is_cancelled(&self) -> bool {
-        unsafe { sys::wp_cancel_token_is_cancelled(self.raw) != 0 }
+        unsafe { sys::wp_cancel_token_is_cancelled(self.inner.0) != 0 }
     }
 
     pub fn raw(&self) -> *mut sys::wp_cancel_token_t {
-        self.raw
-    }
-}
-
-impl Drop for CancelToken {
-    fn drop(&mut self) {
-        if !self.raw.is_null() {
-            unsafe { sys::wp_cancel_token_destroy(self.raw) };
-        }
+        self.inner.0
     }
 }
 
@@ -104,8 +137,24 @@ pub struct AccountOptions<'a> {
     pub is_active: bool,
 }
 
+struct AccountHandle(*mut sys::wp_account_t);
+
+impl Drop for AccountHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { sys::wp_account_destroy(self.0) };
+        }
+    }
+}
+
+// SAFETY: `wp_account` fields are immutable after creation; read accessors and SHA-256
+// fingerprinting do not mutate internal state.
+unsafe impl Send for AccountHandle {}
+unsafe impl Sync for AccountHandle {}
+
+#[derive(Clone)]
 pub struct Account {
-    pub(crate) raw: *mut sys::wp_account_t,
+    inner: Arc<AccountHandle>,
 }
 
 impl Account {
@@ -158,23 +207,29 @@ impl Account {
         };
         let mut raw = null_mut();
         let mut err = ErrorGuard::new();
-        let rc = unsafe { sys::wp_account_create(runtime.raw, &o, &mut raw, err.as_mut_ptr()) };
+        let rc = unsafe { sys::wp_account_create(runtime.raw(), &o, &mut raw, err.as_mut_ptr()) };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
-        Ok(Self { raw })
+        Ok(Self {
+            inner: Arc::new(AccountHandle(raw)),
+        })
+    }
+
+    pub fn raw(&self) -> *mut sys::wp_account_t {
+        self.inner.0
     }
 
     pub fn provider(&self) -> Option<ProviderType> {
-        ProviderType::from_raw(unsafe { sys::wp_account_provider(self.raw) })
+        ProviderType::from_raw(unsafe { sys::wp_account_provider(self.inner.0) })
     }
 
     pub fn id(&self) -> String {
-        view_to_string(unsafe { sys::wp_account_id(self.raw) })
+        view_to_string(unsafe { sys::wp_account_id(self.inner.0) })
     }
 
     pub fn name(&self) -> String {
-        view_to_string(unsafe { sys::wp_account_name(self.raw) })
+        view_to_string(unsafe { sys::wp_account_name(self.inner.0) })
     }
 
     pub fn session_fingerprint(&self) -> Result<String> {
@@ -182,7 +237,7 @@ impl Account {
         let mut owned = unsafe { owned.assume_init() };
         let mut err = ErrorGuard::new();
         let rc = unsafe {
-            sys::wp_account_session_fingerprint(self.raw, &mut owned, err.as_mut_ptr())
+            sys::wp_account_session_fingerprint(self.inner.0, &mut owned, err.as_mut_ptr())
         };
         if rc != sys::WP_OK {
             unsafe { sys::wp_owned_str_free(&mut owned) };
@@ -192,11 +247,12 @@ impl Account {
     }
 }
 
-impl Drop for Account {
-    fn drop(&mut self) {
-        if !self.raw.is_null() {
-            unsafe { sys::wp_account_destroy(self.raw) };
-        }
+impl fmt::Debug for Account {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Account")
+            .field("provider", &self.provider())
+            .field("id", &self.id())
+            .finish()
     }
 }
 
@@ -313,7 +369,7 @@ impl<'a> ChatsView<'a> {
         }
         o.tool = options.tool.to_raw();
         o.temporary = u8::from(options.temporary);
-        o.cancel_token = options.cancel_token.map_or(null_mut(), |c| c.raw);
+        o.cancel_token = options.cancel_token.map_or(null_mut(), |c| c.raw());
 
         let mut timing = sys::wp_timing_snapshot_t {
             struct_size: std::mem::size_of::<sys::wp_timing_snapshot_t>() as u32,
@@ -514,7 +570,7 @@ impl Client {
         let mut raw = null_mut();
         let mut err = ErrorGuard::new();
         let rc = unsafe {
-            sys::wp_client_create(runtime.raw, account.raw, &o, &mut raw, err.as_mut_ptr())
+            sys::wp_client_create(runtime.raw(), account.raw(), &o, &mut raw, err.as_mut_ptr())
         };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
@@ -523,6 +579,14 @@ impl Client {
     }
 
     pub fn open(&mut self) -> Result<()> {
+        self.open_shared()
+    }
+
+    pub fn close(&mut self) -> Result<()> {
+        self.close_shared()
+    }
+
+    pub(crate) fn open_shared(&self) -> Result<()> {
         let mut err = ErrorGuard::new();
         let rc = unsafe { sys::wp_client_open(self.raw, err.as_mut_ptr()) };
         if rc != sys::WP_OK {
@@ -531,7 +595,7 @@ impl Client {
         Ok(())
     }
 
-    pub fn close(&mut self) -> Result<()> {
+    pub(crate) fn close_shared(&self) -> Result<()> {
         let mut err = ErrorGuard::new();
         let rc = unsafe { sys::wp_client_close(self.raw, err.as_mut_ptr()) };
         if rc != sys::WP_OK {
@@ -575,6 +639,10 @@ impl Client {
     pub fn has_capability(&self, cap: Capability) -> bool {
         unsafe { sys::wp_client_has_capability(self.raw, cap as sys::wp_capability_t) != 0 }
     }
+
+    pub fn into_async(self) -> AsyncClient {
+        AsyncClient::from_client(self)
+    }
 }
 
 impl Drop for Client {
@@ -582,5 +650,19 @@ impl Drop for Client {
         if !self.raw.is_null() {
             unsafe { sys::wp_client_destroy(self.raw) };
         }
+    }
+}
+
+// SAFETY: `wp_client` synchronizes lifecycle transitions and provider engine access via `mu`,
+// per-engine `std::mutex`, `SingleFlight`, `BoundedCache`, and `libcurl` share locks.
+unsafe impl Send for Client {}
+unsafe impl Sync for Client {}
+
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client")
+            .field("provider", &self.provider())
+            .field("lifecycle_state", &self.lifecycle_state())
+            .finish()
     }
 }

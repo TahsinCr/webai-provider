@@ -1,11 +1,12 @@
 pub mod sys;
 
+use std::future::Future;
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
 use std::slice;
 
 use webaiprovider::error::{str_view, ErrorGuard};
-use webaiprovider::{CancelToken, ProviderType, Result, Runtime};
+use webaiprovider::{spawn_c_task, CancelToken, ProviderType, Result, Runtime};
 use webaiprovider::sys as core_sys;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,4 +176,56 @@ pub fn cdp_extract_cookies(
     let out = read_cookie_list(&raw);
     unsafe { sys::wp_browser_cookie_list_free(&mut raw) };
     Ok(out)
+}
+
+pub fn list_profiles_async(
+    browser_selector: Option<&str>,
+) -> impl Future<Output = Result<Vec<BrowserProfile>>> + Send + 'static {
+    let browser = browser_selector.map(str::to_owned);
+    spawn_c_task(None, move || list_profiles(browser.as_deref()))
+}
+
+pub fn extract_cookies_async(
+    provider: ProviderType,
+    browser_selector: Option<&str>,
+    profile_id: Option<&str>,
+) -> impl Future<Output = Result<Vec<BrowserCookie>>> + Send + 'static {
+    let browser = browser_selector.map(str::to_owned);
+    let profile = profile_id.map(str::to_owned);
+    spawn_c_task(None, move || {
+        extract_cookies(provider, browser.as_deref(), profile.as_deref())
+    })
+}
+
+pub fn extract_cookies_from_profile_async(
+    provider: ProviderType,
+    family: &str,
+    cookies_path: &str,
+    key_file_path: Option<&str>,
+) -> impl Future<Output = Result<Vec<BrowserCookie>>> + Send + 'static {
+    let family_owned = family.to_owned();
+    let cookies_owned = cookies_path.to_owned();
+    let key_owned = key_file_path.map(str::to_owned);
+    spawn_c_task(None, move || {
+        extract_cookies_from_profile(provider, &family_owned, &cookies_owned, key_owned.as_deref())
+    })
+}
+
+pub fn cdp_extract_cookies_async(
+    runtime: &Runtime,
+    provider: ProviderType,
+    cdp_http_url: &str,
+    timeout_ms: u32,
+    cancel_token: Option<&CancelToken>,
+) -> impl Future<Output = Result<Vec<BrowserCookie>>> + Send + 'static {
+    let rt = runtime.clone();
+    let url = cdp_http_url.to_owned();
+    let cancel_on_drop = cancel_token
+        .and_then(|parent| parent.child().ok())
+        .or_else(|| CancelToken::new().ok());
+    let worker_cancel = cancel_on_drop.clone();
+
+    spawn_c_task(cancel_on_drop, move || {
+        cdp_extract_cookies(&rt, provider, &url, timeout_ms, worker_cancel.as_ref())
+    })
 }

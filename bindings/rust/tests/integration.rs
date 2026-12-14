@@ -3,12 +3,13 @@ use std::ptr::null_mut;
 
 use webaiprovider::{
     abi_version, cookie_policy_info, cookie_policy_validate, lz4_compress, lz4_decompress,
-    parse_retry_after_ms, sentinel_fnv1a_utf8, version_string, Account, CancelToken,
-    ChatSendOptions, Client, ClientOptions, JspbDecoder, LifecycleState, OperationState,
-    ProviderType, Runtime, SseDecoder, StreamEventKind,
+    parse_retry_after_ms, sentinel_fnv1a_utf8, version_string, Account, AsyncChatSendOptions,
+    AsyncClient, CancelToken, ChatSendOptions, ChatStream, Client, ClientOptions, JspbDecoder,
+    LifecycleState, OperationState, ProviderType, Runtime, SseDecoder, StreamEventKind,
 };
 use webaiprovider_browser_auth::{
     abi_version as browser_auth_abi_version, extract_cookies_from_profile,
+    extract_cookies_from_profile_async, list_profiles_async,
 };
 
 extern "C" {
@@ -248,4 +249,246 @@ fn browser_auth_firefox_sqlite_extraction() {
     assert_eq!(cookies[0].name, "sessionKey");
     assert_eq!(cookies[0].value, "sk-rs-ff");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn test_block_on<F: std::future::Future>(fut: F) -> F::Output {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct ParkWaker {
+        ready: Mutex<bool>,
+        cv: Condvar,
+    }
+    impl Wake for ParkWaker {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            let mut r = self.ready.lock().unwrap();
+            *r = true;
+            self.cv.notify_one();
+        }
+    }
+
+    let signal = Arc::new(ParkWaker {
+        ready: Mutex::new(false),
+        cv: Condvar::new(),
+    });
+    let waker = Waker::from(Arc::clone(&signal));
+    let mut cx = Context::from_waker(&waker);
+    let mut pinned = pin!(fut);
+    loop {
+        if let Poll::Ready(val) = Future::poll(pinned.as_mut(), &mut cx) {
+            return val;
+        }
+        let mut r = signal.ready.lock().unwrap();
+        while !*r {
+            r = signal.cv.wait(r).unwrap();
+        }
+        *r = false;
+    }
+}
+
+fn assert_send<T: Send>() {}
+fn assert_send_sync<T: Send + Sync>() {}
+
+#[test]
+fn send_sync_bounds_and_cross_thread_move() {
+    assert_send_sync::<Runtime>();
+    assert_send_sync::<CancelToken>();
+    assert_send_sync::<Account>();
+    assert_send_sync::<Client>();
+    assert_send_sync::<AsyncClient>();
+    assert_send::<SseDecoder>();
+    assert_send::<JspbDecoder>();
+    assert_send::<ChatStream>();
+
+    let rt = std::sync::Arc::new(Runtime::new().unwrap());
+    let tok = CancelToken::new().unwrap();
+    let rt2 = std::sync::Arc::clone(&rt);
+    std::thread::spawn(move || {
+        assert!(!rt2.raw().is_null());
+        tok.cancel();
+        assert!(tok.is_cancelled());
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn async_client_streaming_cancellation_and_browser_auth() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fixtures_dir = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/providers"
+    ));
+    let gpt_sse = std::fs::read(fixtures_dir.join("chatgpt_stream.sse")).unwrap();
+
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        while stop_rx.try_recv().is_err() {
+            let Ok((mut sock, _)) = listener.accept() else {
+                break;
+            };
+            if stop_rx.try_recv().is_ok() {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or("");
+            if first_line.contains("/api/auth/session") {
+                let b = br#"{"accessToken":"tok-async-rs"}"#;
+                let _ = sock.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = sock.write_all(b);
+            } else if first_line.contains("/backend-api/models") {
+                let b = br#"{"models":[{"slug":"gpt-5"}]}"#;
+                let _ = sock.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = sock.write_all(b);
+            } else if first_line.contains("/backend-api/f/conversation") {
+                if req.contains("slow-cancel-prompt") {
+                    let _ = sock.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"v\":\"part-1\"}\n\n",
+                    );
+                    let _ = sock.flush();
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                } else {
+                    let _ = sock.write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            gpt_sse.len()
+                        )
+                        .as_bytes(),
+                    );
+                    let _ = sock.write_all(&gpt_sse);
+                }
+            }
+        }
+    });
+
+    let origin = format!("http://127.0.0.1:{port}");
+    let rt = Runtime::new().unwrap();
+    let acc = Account::from_cookies(
+        &rt,
+        ProviderType::ChatGPT,
+        &[("__Secure-next-auth.session-token", "tok-async")],
+    )
+    .unwrap();
+    let client = AsyncClient::create_with_options(
+        &rt,
+        &acc,
+        &ClientOptions {
+            origin_override: Some(origin),
+            allow_private_ips: true,
+            verify_tls: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    test_block_on(async {
+        client.open().await.unwrap();
+        assert_eq!(client.lifecycle_state(), LifecycleState::Open);
+        assert!(client.models().list(false).await.unwrap().contains("gpt-5"));
+        assert!(client.audio().limits().await.unwrap().contains("chatgpt"));
+
+        let mut stream = client
+            .chats()
+            .stream("Hello async", &AsyncChatSendOptions::default());
+        let mut output = String::new();
+        let mut completed = false;
+        while let Some(item) = stream.next().await {
+            let ev = item.unwrap();
+            if ev.kind == StreamEventKind::OutputDelta {
+                output.push_str(&ev.text);
+            } else if ev.kind == StreamEventKind::StatusTerminal
+                && ev.operation_state == OperationState::Completed
+            {
+                completed = true;
+            }
+        }
+        assert_eq!(output, "Hello native world!");
+        assert!(completed);
+        assert!(stream.timing().is_some());
+
+        // Dropping an inflight slow stream cancels the socket cleanly.
+        let slow_stream = client
+            .chats()
+            .stream("slow-cancel-prompt", &AsyncChatSendOptions::default());
+        drop(slow_stream);
+
+        // Async browser-auth functions execute on worker threads cleanly.
+        let _profiles = list_profiles_async(Some("firefox")).await.unwrap();
+        let dir = std::env::temp_dir().join("wp_rust_async_browser_auth_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("cookies.sqlite");
+        let c_path = CString::new(db_path.to_str().unwrap()).unwrap();
+        let sql = CString::new(
+            "CREATE TABLE moz_cookies(name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, isSecure INTEGER);\
+             INSERT INTO moz_cookies VALUES('sessionKey','sk-rs-async','.claude.ai','/',1893456000,1);",
+        )
+        .unwrap();
+        unsafe {
+            let mut db: *mut c_void = null_mut();
+            assert_eq!(sqlite3_open(c_path.as_ptr(), &mut db), 0);
+            assert_eq!(sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut()), 0);
+            sqlite3_close(db);
+        }
+        let cookies = extract_cookies_from_profile_async(
+            ProviderType::Claude,
+            "firefox",
+            db_path.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(cookies.len(), 1);
+        assert_eq!(cookies[0].value, "sk-rs-async");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Zero-friction ChatSendOptions -> AsyncChatSendOptions preserves cancel_token & collect_text().
+        let parent_cancel = CancelToken::new().unwrap();
+        let sync_opts = ChatSendOptions {
+            cancel_token: Some(&parent_cancel),
+            ..Default::default()
+        };
+        let async_opts = AsyncChatSendOptions::from(&sync_opts);
+        assert!(async_opts.cancel_token.is_some());
+        let text = client
+            .chats()
+            .stream("Hello collect_text", &async_opts)
+            .collect_text()
+            .await
+            .unwrap();
+        assert_eq!(text, "Hello native world!");
+
+        client.close().await.unwrap();
+        assert_eq!(client.lifecycle_state(), LifecycleState::Closed);
+    });
+
+    // Zero-cost conversion between sync Client <-> AsyncClient.
+    let async_from_sync = client.into_sync().unwrap().into_async();
+    assert_eq!(async_from_sync.lifecycle_state(), LifecycleState::Closed);
+    let _back_to_sync: Client = async_from_sync.into_sync().ok().unwrap();
+
+    let _ = stop_tx.send(());
+    let _ = std::net::TcpStream::connect(format!("127.0.0.1:{port}"));
+    handle.join().unwrap();
 }

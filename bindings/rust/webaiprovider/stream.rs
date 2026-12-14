@@ -239,6 +239,9 @@ impl Drop for SseDecoder {
     }
 }
 
+// SAFETY: `SseDecoder` has no thread-local affinity and requires `&mut self` for `feed()`.
+unsafe impl Send for SseDecoder {}
+
 pub struct JspbDecoder {
     raw: *mut sys::wp_jspb_decoder_t,
 }
@@ -295,3 +298,6 @@ impl Drop for JspbDecoder {
         }
     }
 }
+
+// SAFETY: `JspbDecoder` has no thread-local affinity and requires `&mut self` for `feed()`.
+unsafe impl Send for JspbDecoder {}
