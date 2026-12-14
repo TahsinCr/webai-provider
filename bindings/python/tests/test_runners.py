@@ -76,9 +76,9 @@ def _fake_popen_factory(
 
 class TestRunnerTests(unittest.TestCase):
     def test_offline_runner_filters_live_package(self) -> None:
-        root = Path(__file__).resolve().parents[1]
+        python_root = Path(__file__).resolve().parent.parent
         suite = unittest.defaultTestLoader.discover(
-            str(root / "tests"), pattern="test_*.py", top_level_dir=str(root)
+            str(python_root / "tests"), pattern="test_*.py", top_level_dir=str(python_root)
         )
         offline = run_tests._without_live_tests(suite)
 
@@ -120,7 +120,10 @@ class TestRunnerTests(unittest.TestCase):
         self.assertTrue(run.call_args.args[0][1].endswith("run_tests.py"))
         self.assertEqual(len(popen_cls.calls), len(PROVIDERS))
         first_call = popen_cls.calls[0]
-        self.assertEqual(first_call["args"][0][2:6], ["unittest", "discover", "-s", "tests/live"])
+        self.assertEqual(
+            first_call["args"][0][2:8],
+            ["unittest", "discover", "-s", "bindings/python/tests/live", "-t", "bindings/python"],
+        )
         self.assertEqual(first_call["args"][0][-4:], ["-p", "test_*.py", "-v", "-c"])
         self.assertEqual(first_call["kwargs"]["env"]["WEBAI_LIVE_TESTS"], "1")
         seen_pairs = {

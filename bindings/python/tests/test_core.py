@@ -25,7 +25,7 @@ from webaiprovider.resources.message.protocol import (
 from webaiprovider.resources.operations import execute_with_hooks
 from webaiprovider.transport.frames import iter_bounded_lines
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _PACKAGE_ROOT = Path(webaiprovider.__file__).resolve().parent
 _NATIVE_SYNC_MODULES = (
     "webaiprovider/base.py",

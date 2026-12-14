@@ -25,9 +25,9 @@ def main() -> int:
     if python_binding_root.is_dir() and str(python_binding_root) not in sys.path:
         sys.path.insert(0, str(python_binding_root))
     suite = unittest.defaultTestLoader.discover(
-        start_dir=str(project_root / "tests"),
+        start_dir=str(python_binding_root / "tests"),
         pattern="test_*.py",
-        top_level_dir=str(project_root),
+        top_level_dir=str(python_binding_root),
     )
     result = unittest.TextTestRunner(verbosity=2).run(_without_live_tests(suite))
     return 0 if result.wasSuccessful() else 1

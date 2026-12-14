@@ -12,10 +12,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tests.live.support.actions import DEFAULT_COMBINED_RUN_LIMIT, DEFAULT_SINGLE_API_LIMIT
-from tests.live.support.config import PROVIDERS, supports_process_credentials_lock
-from tests.live.support.errors import SafetyError
-from tests.live.support.journal import read_cleanup_journal
+_PROJECT_ROOT = Path(__file__).resolve().parent
+_PYTHON_BINDING_ROOT = _PROJECT_ROOT / "bindings" / "python"
+if _PYTHON_BINDING_ROOT.is_dir() and str(_PYTHON_BINDING_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PYTHON_BINDING_ROOT))
+
+from tests.live.support.actions import DEFAULT_COMBINED_RUN_LIMIT, DEFAULT_SINGLE_API_LIMIT  # noqa: E402
+from tests.live.support.config import PROVIDERS, supports_process_credentials_lock  # noqa: E402
+from tests.live.support.errors import SafetyError  # noqa: E402
+from tests.live.support.journal import read_cleanup_journal  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -110,9 +115,9 @@ def _live_command(recovering: bool) -> list[str]:
         "unittest",
         "discover",
         "-s",
-        "tests/live",
+        "bindings/python/tests/live",
         "-t",
-        ".",
+        "bindings/python",
         "-p",
         "test_*.py",
         "-v",
@@ -193,6 +198,13 @@ def _run_provider(
     environment["WEBAI_LIVE_GATE_LIMIT"] = str(gate_limit)
     environment["WEBAI_LIVE_REPORT_FILE"] = str(report_file)
     environment["PYTHONUNBUFFERED"] = "1"
+    python_binding_root = str(project_root / "bindings" / "python")
+    existing_pypath = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = (
+        f"{python_binding_root}{os.pathsep}{existing_pypath}"
+        if existing_pypath
+        else python_binding_root
+    )
     process = subprocess.Popen(
         command,
         cwd=project_root,

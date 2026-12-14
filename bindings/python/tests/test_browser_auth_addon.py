@@ -15,7 +15,7 @@ from typing import Any
 
 from webaiprovider.errors import ProfileNotFoundError
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _ADDON_DIR = _REPO_ROOT / "bindings" / "python" / "browser-auth"
 
 

@@ -25,7 +25,7 @@ from webaiprovider.errors import (
 )
 from webaiprovider.transport.frames import JSPBFrameDecoder, SSEFrameDecoder
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _FIXTURES_DIR = _REPO_ROOT / "fixtures" / "providers"
 
 

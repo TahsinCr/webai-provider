@@ -15,7 +15,7 @@ from webaiprovider.resources.message.protocol import ProviderRequest, TextDelta
 from webaiprovider.transport.frames.jspb import JSPBFrameDecoder
 from webaiprovider.transport.frames.sse import SSEFrameDecoder
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _FIXTURES_DIR = _REPO_ROOT / "fixtures"
 
 

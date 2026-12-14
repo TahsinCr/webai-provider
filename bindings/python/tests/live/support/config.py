@@ -15,7 +15,7 @@ from typing import Any
 
 from .errors import SafetyError
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[5]
 CONFIG_DIR = ROOT / ".config"
 CREDENTIALS_FILE = CONFIG_DIR / "credentials.json"
 PROVIDERS = frozenset({"chatgpt", "gemini", "claude", "grok"})
