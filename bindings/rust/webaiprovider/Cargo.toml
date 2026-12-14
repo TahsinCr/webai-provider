@@ -5,5 +5,9 @@ edition = "2021"
 license = "GPL-3.0-only"
 description = "Idiomatic Rust SDK backed by libwebaiprovider C ABI"
 
+[lib]
+name = "webaiprovider"
+path = "lib.rs"
+
 [dependencies]
 webaiprovider-sys = { path = "../webaiprovider-sys" }

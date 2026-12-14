@@ -1,0 +1,14 @@
+[package]
+name = "webaiprovider-browser-auth"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Optional desktop browser profile and cookie extraction add-on for webaiprovider"
+
+[lib]
+name = "webaiprovider_browser_auth"
+path = "lib.rs"
+
+[dependencies]
+webaiprovider = { path = "../webaiprovider" }
+webaiprovider-sys = { path = "../webaiprovider-sys" }

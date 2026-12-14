@@ -78,6 +78,19 @@ pub const WP_ERR_FEATURE_UNAVAILABLE: wp_status_t = 202;
 pub const WP_ERR_RATE_LIMITED: wp_status_t = 203;
 pub const WP_ERR_CHAT_RATE_LIMIT: wp_status_t = 204;
 pub const WP_ERR_PROMPT_TOO_LONG: wp_status_t = 205;
+pub const WP_ERR_CONTENT: wp_status_t = 300;
+pub const WP_ERR_AUDIO_VALIDATION: wp_status_t = 301;
+pub const WP_ERR_TRANSCRIPTION: wp_status_t = 302;
+pub const WP_ERR_PROFILE: wp_status_t = 400;
+pub const WP_ERR_PROFILE_NOT_FOUND: wp_status_t = 401;
+pub const WP_ERR_PROFILE_SESSION_NOT_FOUND: wp_status_t = 402;
+pub const WP_ERR_PROFILE_DEPENDENCY: wp_status_t = 403;
+pub const WP_ERR_PROFILE_PERMISSION: wp_status_t = 404;
+pub const WP_ERR_PROFILE_DATABASE: wp_status_t = 405;
+pub const WP_ERR_PROFILE_KEYRING: wp_status_t = 406;
+pub const WP_ERR_PROFILE_DECRYPTION: wp_status_t = 407;
+pub const WP_ERR_PROFILE_TIMEOUT: wp_status_t = 408;
+pub const WP_ERR_PROFILE_INVALID_RESULT: wp_status_t = 409;
 
 pub type wp_tristate_t = c_int;
 pub const WP_TRISTATE_UNKNOWN: wp_tristate_t = -1;
@@ -109,10 +122,31 @@ pub const WP_PROVIDER_GEMINI: wp_provider_type_t = 3;
 pub const WP_PROVIDER_GROK: wp_provider_type_t = 4;
 
 pub type wp_capability_t = c_int;
+pub const WP_CAP_NONE: wp_capability_t = 0;
 pub const WP_CAP_CHAT: wp_capability_t = 1;
+pub const WP_CAP_TEMPORARY: wp_capability_t = 2;
+pub const WP_CAP_HISTORY: wp_capability_t = 3;
+pub const WP_CAP_RENAME: wp_capability_t = 4;
+pub const WP_CAP_DELETE: wp_capability_t = 5;
+pub const WP_CAP_AUTH: wp_capability_t = 6;
+pub const WP_CAP_ATTACHMENTS: wp_capability_t = 7;
+pub const WP_CAP_RESOURCES: wp_capability_t = 8;
+pub const WP_CAP_PROJECTS: wp_capability_t = 9;
+pub const WP_CAP_PROJECT_CREATE: wp_capability_t = 10;
+pub const WP_CAP_PROJECT_UPDATE: wp_capability_t = 11;
+pub const WP_CAP_PROJECT_DELETE: wp_capability_t = 12;
+pub const WP_CAP_PROJECT_MEMBERSHIP: wp_capability_t = 13;
 pub const WP_CAP_MODELS: wp_capability_t = 14;
+pub const WP_CAP_EFFORT: wp_capability_t = 15;
+pub const WP_CAP_MESSAGE_EDIT: wp_capability_t = 16;
+pub const WP_CAP_MESSAGE_RETRY: wp_capability_t = 17;
 pub const WP_CAP_CHAT_BRANCH: wp_capability_t = 18;
+pub const WP_CAP_WEB_SEARCH: wp_capability_t = 19;
+pub const WP_CAP_IMAGE_GENERATION: wp_capability_t = 20;
 pub const WP_CAP_DEEP_RESEARCH: wp_capability_t = 21;
+pub const WP_CAP_TRANSCRIBE: wp_capability_t = 22;
+
+pub type wp_capability_mask_t = u64;
 
 pub type wp_lifecycle_state_t = c_int;
 pub const WP_LIFECYCLE_CREATED: wp_lifecycle_state_t = 0;
@@ -167,6 +201,7 @@ pub const WP_TOOL_IMAGE_GENERATION: wp_tool_kind_t = 2;
 pub const WP_TOOL_DEEP_RESEARCH: wp_tool_kind_t = 3;
 
 #[repr(C)]
+#[derive(Copy, Clone, Default)]
 pub struct wp_timing_snapshot_t {
     pub struct_size: u32,
     pub dns_ms: f64,
@@ -299,6 +334,7 @@ extern "C" {
     pub fn wp_abi_version() -> u32;
     pub fn wp_version_string() -> *const c_char;
     pub fn wp_owned_str_free(s: *mut wp_owned_str_t);
+    pub fn wp_owned_bytes_free(bytes: *mut wp_owned_bytes_t);
 
     pub fn wp_error_init(err: *mut wp_error_t);
     pub fn wp_error_reset(err: *mut wp_error_t);
@@ -306,6 +342,7 @@ extern "C" {
 
     pub fn wp_provider_type_parse(name: wp_str_view_t) -> wp_provider_type_t;
     pub fn wp_provider_type_name(provider: wp_provider_type_t) -> *const c_char;
+    pub fn wp_capability_name(cap: wp_capability_t) -> *const c_char;
 
     pub fn wp_runtime_options_init(opts: *mut wp_runtime_options_t);
     pub fn wp_runtime_create(
@@ -350,6 +387,7 @@ extern "C" {
     ) -> wp_status_t;
     pub fn wp_account_provider(account: *const wp_account_t) -> wp_provider_type_t;
     pub fn wp_account_id(account: *const wp_account_t) -> wp_str_view_t;
+    pub fn wp_account_name(account: *const wp_account_t) -> wp_str_view_t;
     pub fn wp_account_session_fingerprint(
         account: *const wp_account_t,
         out_sha256_hex: *mut wp_owned_str_t,
@@ -368,6 +406,8 @@ extern "C" {
     pub fn wp_client_open(client: *mut wp_client_t, err: *mut wp_error_t) -> wp_status_t;
     pub fn wp_client_close(client: *mut wp_client_t, err: *mut wp_error_t) -> wp_status_t;
     pub fn wp_client_lifecycle_state(client: *const wp_client_t) -> wp_lifecycle_state_t;
+    pub fn wp_client_provider(client: *const wp_client_t) -> wp_provider_type_t;
+    pub fn wp_client_capabilities(client: *const wp_client_t) -> wp_capability_mask_t;
     pub fn wp_client_has_capability(client: *const wp_client_t, cap: wp_capability_t) -> u8;
     pub fn wp_client_destroy(client: *mut wp_client_t);
 
@@ -475,8 +515,6 @@ extern "C" {
         out_hex: *mut c_char,
         err: *mut wp_error_t,
     ) -> wp_status_t;
-
-    pub fn wp_owned_bytes_free(bytes: *mut wp_owned_bytes_t);
 
     pub fn wp_retry_after_parse(
         value: wp_str_view_t,

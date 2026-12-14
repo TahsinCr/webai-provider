@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "bindings/rust/webaiprovider-sys",
+    "bindings/rust/webaiprovider",
+    "bindings/rust/browser-auth",
+]
+resolver = "2"

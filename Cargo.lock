@@ -10,5 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "webaiprovider-browser-auth"
+version = "0.1.0"
+dependencies = [
+ "webaiprovider",
+ "webaiprovider-sys",
+]
+
+[[package]]
 name = "webaiprovider-sys"
 version = "0.1.0"
