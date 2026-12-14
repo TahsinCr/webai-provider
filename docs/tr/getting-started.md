@@ -84,6 +84,10 @@ cargo test
 
 **Node.js 18+** ve `node-gyp` gerekir. Yerel eklentiler saf C99 Node-API (`wp_napi.c`) köprüsünü `libwebaiprovider` üzerine derler:
 
+Önce yerel kütüphaneleri derleyin. Depoda çalışırken `npm install` mevcut CMake `release` derlemesini kullanır. npm üzerinden kurulumda önce `WP_CORE_LIB_DIR` değerini aynı sürüme ait statik kütüphanelerin bulunduğu dizinin tam yoluna ayarlayın. Bağlayıcıları yeniden derlemek için `npm run build` kullanın. Doğrudan `node-gyp rebuild` çalıştırmak CMake çıktılarıyla birlikte `build/` dizinini siler.
+
+npm bağımlılıkların kurulum betiklerini engellerse `npm install-scripts ls` ile listeyi inceleyin. Uygulama projesinde yalnızca güvendiğiniz paketlere izin verin ve `npm ci` ile kurulumu tekrarlayın.
+
 ```bash
 # Ana Node.js eklentisini derle ve test et
 npm run build

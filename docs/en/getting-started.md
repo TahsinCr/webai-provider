@@ -85,6 +85,10 @@ cargo test
 
 Requires **Node.js 18+** and `node-gyp`. Native addons compile pure C99 Node-API (`wp_napi.c`) bindings against `libwebaiprovider` (and `libwebaiprovider_browser_auth` for the add-on):
 
+Build the native libraries first. In a checkout, `npm install` reuses the CMake release build. When installing from npm, set `WP_CORE_LIB_DIR` to the absolute path of the matching static libraries before installing. To recompile the bindings, use `npm run build`. Running `node-gyp rebuild` directly deletes the entire `build/` directory, including the CMake output.
+
+If npm blocks dependency install scripts, review the affected packages with `npm install-scripts ls`. Approve only the packages you trust in the consuming project, then rerun the installation with `npm ci`.
+
 ```bash
 # Build core Node.js addon and run tests
 npm run build

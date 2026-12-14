@@ -26,6 +26,7 @@
     "bindings/nodejs/webaiprovider/*.d.ts"
   ],
   "scripts": {
+    "install": "node-gyp configure build",
     "build": "node-gyp configure build",
     "test": "node --test bindings/nodejs/tests/webaiprovider.test.mjs"
   },
