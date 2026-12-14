@@ -2,6 +2,25 @@
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Shared **C++20 + C99 ABI native core (`libwebaiprovider`)** alongside multi-language SDKs under `include/webaiprovider/` (`abi.h`, `errors.h`, `types.h`, `transport.h`, `webaiprovider.h`, `webaiprovider.hpp`) and `src/core/`:
+  - Cooperative cancellation (`CancelToken` parent/child tree), `SingleFlight`, `LatestCoordinator`, `KeyedLimiter`, `BoundedCache`, `Pipeline`, client lifecycle state machine, origin cookie policies, and deterministic SHA-256 session fingerprinting.
+  - Native C99 Sentinel PoW/FNV-1a/XOR library (`src/core/sentinel/`) and add-on C ABI header (`include/webaiprovider_addons/browser_auth.h`).
+  - Native transport, compression, and JSON engine built on `libcurl` (`curl_multi_poll` + `curl_multi_wakeup` cancellation, shared `CURLSH*` pooling, DNS-pinning SSRF guard, per-transport rate-limit tracking, `curl_ws_*` WebSocket client), `yyjson`, and bounded `lz4`.
+  - Native C++20 provider engines (`chatgpt`, `claude`, `gemini`, `grok` + factory) implementing session verification, `SingleFlight` model catalogs, conversation CRUD, branching, projects, audio limits, incremental SSE/JSPB/NDJSON streaming, and domain error classification.
+- **Rust FFI & SDK crates (`bindings/rust/`):** `webaiprovider-sys` C99 bindings and idiomatic `webaiprovider` wrapper exposing `Runtime`, `Account`, `Client` (`chats`, `models`, `projects`, `audio`, `research`), `CancelToken`, `SseDecoder`, LZ4 helpers, and `Retry-After` parsing.
+- **CPython native bridge (`webaiprovider._core`):** Pure-C99 CPython extension (`bindings/python/webaiprovider/_core.c`) and adapter (`webaiprovider._native_bridge`) with GIL-released `Client`/`SseDecoder`/`JspbDecoder`/`Account`/`CancelToken` handles and domain error mapping (`translate_core_error`).
+- Cross-language golden contract and stream replay fixtures in `fixtures/{frames,auth,sentinel,providers}/` and native CMake/CTest suites (`sentinel_c99`, `core_c99_abi`, `core_cpp20`, `core_transport`, `core_providers`), `tests/test_native_fixtures_parity.py`, and `tests/test_native_core_extension.py`.
+- Cross-compilation CMake presets (`cmake/toolchains/{android-ndk,ios}.cmake`), architecture guide (`docs/architecture/native-core.md`), and Linux C++20 ASan/UBSan + Release + `_core` CI checks.
+
+### Changed
+
+- Relocated the Python package to `bindings/python/webaiprovider/` (`pyproject.toml`, `setup.py`, `MANIFEST.in`, `run_tests.py`) and updated `setup.py` to build optional `webaiprovider._core` alongside `webaiprovider.providers.chatgpt.sentinel._native` while preserving full pure-Python compatibility.
+- Wired Python hot paths (`SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after`, and `session_fingerprint`) to delegate transparently to `webaiprovider._core` when compiled, falling back cleanly to pure Python when built without C extensions.
+
 ## [2.3.1] - 2026-12-13
 
 ### Changed
