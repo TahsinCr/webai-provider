@@ -6,7 +6,7 @@
         "wp_napi.c"
       ],
       "include_dirs": [
-        "../../../include"
+        "<!(node -e \"const fs=require('fs'),path=require('path');console.log(fs.existsSync('../../../include/webaiprovider/abi.h')?'../../../include':path.resolve(path.dirname(require.resolve('webaiprovider')),'../../../include'))\")"
       ],
       "defines": [
         "NAPI_VERSION=8",

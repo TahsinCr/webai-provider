@@ -17,5 +17,14 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "files": [
+    "binding.gyp",
+    "wp_napi.c",
+    "index.js",
+    "index.d.ts"
+  ],
+  "dependencies": {
+    "webaiprovider": "^3.0.0"
   }
 }

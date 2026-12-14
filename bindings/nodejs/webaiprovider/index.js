@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("node:path");
-const { translateNativeError, ...errors } = require("./errors");
+const { translateNativeError } = require("./errors");
 
 const native = require(
   path.resolve(__dirname, "..", "..", "..", "build", "Release", "webaiprovider_native.node")
@@ -160,7 +160,7 @@ class Account {
     return native.accountInfo(this._handle).provider;
   }
   sessionFingerprint() {
-    return wrapSync(() => native.accountInfo(this._handle).fingerprint)();
+    return wrapSync(() => native.accountFingerprint(this._handle))();
   }
 }
 
@@ -175,7 +175,7 @@ class SseDecoder {
     )();
   }
   feed(chunk, finalChunk = false) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const buf = asBuffer(chunk);
     return wrapSync(() => native.sseFeed(this._handle, buf, Boolean(finalChunk)))();
   }
 }
@@ -191,7 +191,7 @@ class JspbDecoder {
     )();
   }
   feed(chunk, finalChunk = false) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const buf = asBuffer(chunk);
     return wrapSync(() => native.jspbFeed(this._handle, buf, Boolean(finalChunk)))();
   }
 }
@@ -206,87 +206,79 @@ class Client {
         options.allowPrivateIps ?? false,
         options.verifyTls ?? true,
         options.connectTimeoutMs ?? 0,
-        options.readTimeoutMs ?? 0
+        options.readTimeoutMs ?? 0,
+        options.proxyUrl ?? ""
       )
     )();
 
-    this.chats = {
-      sendStream: async (prompt, onEvent, sendOpts = {}) => {
-        let cbErr = null;
-        const wrappedCb = (ev) => {
-          try {
-            return onEvent(ev);
-          } catch (err) {
-            cbErr = err;
-            return false;
-          }
-        };
+    const streamToken = (options) => {
+      if (options.cancelToken == null) return new CancelToken();
+      if (!(options.cancelToken instanceof CancelToken)) {
+        throw new TypeError("cancelToken must be a CancelToken");
+      }
+      return options.cancelToken.child();
+    };
+    const send = async (prompt, onEvent, options, token) => {
+      if (typeof prompt !== "string" || typeof onEvent !== "function") {
+        throw new TypeError("Expected a prompt string and an event callback");
+      }
+      let failure;
+      const dispatch = (event) => {
         try {
-          const result = await wrapAsync(
-            native.clientSendStream(
-              this._handle,
-              prompt,
-              wrappedCb,
-              sendOpts.chatId ?? "",
-              sendOpts.model ?? "",
-              sendOpts.effort ?? "",
-              sendOpts.tool ?? ToolKind.None,
-              sendOpts.temporary ?? false,
-              sendOpts.cancelToken ? sendOpts.cancelToken._handle : null
-            )
-          );
-          if (cbErr) throw cbErr;
-          return result;
-        } catch (err) {
-          if (cbErr) throw cbErr;
-          throw err;
+          return onEvent(event);
+        } catch (error) {
+          failure = { error };
+          return false;
         }
-      },
-      stream: async function* (prompt, sendOpts = {}) {
-        const queue = [];
-        let done = false;
-        let streamErr = null;
-        let wake = null;
-
-        const notify = () => {
-          if (wake) {
-            const w = wake;
-            wake = null;
-            w();
-          }
-        };
-
-        const runPromise = this.sendStream(
-          prompt,
-          (ev) => {
-            queue.push(ev);
-            notify();
-            return true;
-          },
-          sendOpts
-        ).then(
-          () => {
-            done = true;
-            notify();
-          },
-          (err) => {
-            streamErr = err;
-            done = true;
-            notify();
-          }
+      };
+      try {
+        return await native.clientSendStream(
+          this._handle, prompt, dispatch, options.chatId ?? "", options.model ?? "",
+          options.effort ?? "", options.tool ?? ToolKind.None, options.temporary ?? false,
+          token._handle
         );
+      } catch (err) {
+        throw failure ? failure.error : translateNativeError(err);
+      }
+    };
 
-        while (!done || queue.length > 0) {
-          if (queue.length > 0) {
-            yield queue.shift();
-          } else {
-            await new Promise((resolve) => {
-              wake = resolve;
-            });
+    this.chats = {
+      sendStream: async (prompt, onEvent, options = {}) =>
+        send(prompt, onEvent, options, streamToken(options)),
+      stream: async function* (prompt, options = {}) {
+        const token = streamToken(options);
+        let queue = [];
+        let wake;
+        let done = false;
+        let failure;
+        const notify = () => {
+          wake?.();
+          wake = undefined;
+        };
+        const run = send(prompt, (event) => {
+          queue.push(event);
+          notify();
+        }, options, token).catch((error) => {
+          failure = error;
+        }).finally(() => {
+          done = true;
+          notify();
+        });
+
+        try {
+          while (!done || queue.length) {
+            if (!queue.length) {
+              await new Promise((resolve) => { wake = resolve; });
+            }
+            const batch = queue;
+            queue = [];
+            for (const event of batch) yield event;
           }
+          if (failure) throw failure;
+        } finally {
+          if (!done) token.cancel();
+          await run;
         }
-        await runPromise;
-        if (streamErr) throw streamErr;
       },
       listPage: (cursor = "", limit = 50) =>
         wrapAsync(
@@ -361,6 +353,18 @@ class Client {
   }
 }
 
+const abiVersion = () => native.abiVersion();
+const versionString = () => native.versionString();
+const cookiePolicyInfo = wrapSync((p) => native.cookiePolicyInfo(p));
+const cookiePolicyValidate = wrapSync((p, c) => native.cookiePolicyValidate(p, c));
+const parseRetryAfterMs = wrapSync((v, now) =>
+  now === undefined ? native.parseRetryAfterMs(v) : native.parseRetryAfterMs(v, now)
+);
+const asBuffer = (bytes) => Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+const lz4Compress = wrapSync((bytes) => native.lz4Compress(asBuffer(bytes)));
+const lz4Decompress = wrapSync((bytes, max) => native.lz4Decompress(asBuffer(bytes), max));
+const sentinelFnv1aUtf8 = wrapSync((s) => native.sentinelFnv1aUtf8(s));
+
 module.exports = {
   ProviderType,
   Capability,
@@ -374,19 +378,13 @@ module.exports = {
   Client,
   SseDecoder,
   JspbDecoder,
-  abiVersion: () => native.abiVersion(),
-  versionString: () => native.versionString(),
-  cookiePolicyInfo: wrapSync((p) => native.cookiePolicyInfo(p)),
-  cookiePolicyValidate: wrapSync((p, c) => native.cookiePolicyValidate(p, c)),
-  parseRetryAfterMs: wrapSync((v, now) =>
-    now === undefined ? native.parseRetryAfterMs(v) : native.parseRetryAfterMs(v, now)
-  ),
-  lz4Compress: wrapSync((b) =>
-    native.lz4Compress(Buffer.isBuffer(b) ? b : Buffer.from(b))
-  ),
-  lz4Decompress: wrapSync((b, max) =>
-    native.lz4Decompress(Buffer.isBuffer(b) ? b : Buffer.from(b), max)
-  ),
-  sentinelFnv1aUtf8: wrapSync((s) => native.sentinelFnv1aUtf8(s)),
-  ...errors,
+  abiVersion,
+  versionString,
+  cookiePolicyInfo,
+  cookiePolicyValidate,
+  parseRetryAfterMs,
+  lz4Compress,
+  lz4Decompress,
+  sentinelFnv1aUtf8,
+  ...require("./errors"),
 };

@@ -9,6 +9,10 @@
     ".": {
       "types": "./bindings/nodejs/webaiprovider/index.d.ts",
       "default": "./bindings/nodejs/webaiprovider/index.js"
+    },
+    "./errors": {
+      "types": "./bindings/nodejs/webaiprovider/errors.d.ts",
+      "default": "./bindings/nodejs/webaiprovider/errors.js"
     }
   },
   "files": [

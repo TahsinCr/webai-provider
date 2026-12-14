@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
+import * as esm from "../webaiprovider/index.js";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -19,6 +20,7 @@ const FIXTURES_DIR = path.resolve(
 );
 
 test("Node-API primitives, decoders, compression, and cookie policies", () => {
+  for (const name of Object.keys(wp)) assert.equal(esm[name], wp[name], name);
   assert.equal(wp.abiVersion(), 1 << 16);
   assert.equal(wp.versionString(), "3.0.0");
   assert.equal(wp.sentinelFnv1aUtf8("seed-🚀"), "91c6ee9b");
@@ -54,7 +56,7 @@ test("Node-API primitives, decoders, compression, and cookie policies", () => {
   assert.equal(pkts.length, 2);
 });
 
-test("Node.js async Client works end-to-end across all 4 providers via loopback server", async () => {
+test("Node.js async Client works end-to-end across all 4 providers via loopback server", { timeout: 10000 }, async () => {
   const fixtures = {
     chatgpt: fs.readFileSync(path.join(FIXTURES_DIR, "chatgpt_stream.sse")),
     claude: fs.readFileSync(path.join(FIXTURES_DIR, "claude_stream.sse")),
@@ -63,11 +65,13 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
   };
   const claudeOrg = "11111111-1111-1111-1111-111111111111";
 
+  let disconnected;
+  const stopped = new Promise((resolve) => { disconnected = resolve; });
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
-      if (req.method === "GET" && req.url === "/api/auth/session") {
+      if (req.method === "GET" && (req.url === "/api/auth/session" || req.url === "http://sdk.invalid/api/auth/session")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end('{"accessToken":"tok-js"}');
       } else if (req.method === "GET" && req.url === "/backend-api/models") {
@@ -75,7 +79,12 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
         res.end('{"models":[{"slug":"gpt-5"}]}');
       } else if (req.method === "POST" && req.url === "/backend-api/f/conversation") {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
-        res.end(fixtures.chatgpt);
+        if (Buffer.concat(chunks).includes("hold-open")) {
+          res.on("close", disconnected);
+          res.write(fixtures.chatgpt.subarray(0, fixtures.chatgpt.indexOf("data: [DONE]")));
+        } else {
+          res.end(fixtures.chatgpt);
+        }
       } else if (req.method === "GET" && req.url === "/api/bootstrap") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
@@ -132,6 +141,9 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
 
     for (const [pname, cookies, expectedModel, expectedText] of cases) {
       const acc = new wp.Account(rt, pname, cookies);
+      assert.equal(acc.provider, pname);
+      assert.ok(acc.id);
+      assert.match(acc.sessionFingerprint(), /^[0-9a-f]{64}$/);
       const client = new wp.Client(rt, acc, {
         originOverride: origin,
         allowPrivateIps: true,
@@ -156,9 +168,22 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       }
       assert.equal(out, expectedText);
       assert.equal(completed, true);
+      if (pname === "chatgpt") {
+        const parent = new wp.CancelToken();
+        for await (const _ of client.chats.stream("hold-open", { cancelToken: parent })) break;
+        await stopped;
+        assert.equal(parent.isCancelled(), false);
+      }
       await client.close();
       assert.equal(client.lifecycleState(), wp.LifecycleState.Closed);
     }
+
+    const proxied = new wp.Client(rt, new wp.Account(rt, "chatgpt", cases[0][1]), {
+      originOverride: "http://sdk.invalid",
+      proxyUrl: origin,
+    });
+    await proxied.open();
+    await proxied.close();
 
     // Callback error propagation check
     const acc = new wp.Account(rt, "gemini", { "__Secure-1PSID": "p", SID: "s" });
@@ -168,6 +193,12 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       verifyTls: false,
     });
     await client.open();
+    let calls = 0;
+    await assert.rejects(client.chats.sendStream("Hi", () => {
+      calls++;
+      return false;
+    }), wp.OperationCancelledError);
+    assert.equal(calls, 1);
     await assert.rejects(
       client.chats.sendStream("Hi", () => {
         throw new Error("js callback error");

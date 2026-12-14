@@ -39,14 +39,6 @@ static int copy_utf8_arg(napi_env env, napi_value val, wp_cstr_buf_t *out) {
     return 0;
 }
 
-static char *dup_slice(const char *src, size_t len) {
-    char *p = (char *)malloc(len + 1u);
-    if (!p) return NULL;
-    if (len > 0 && src) memcpy(p, src, len);
-    p[len] = '\0';
-    return p;
-}
-
 static wp_str_view_t view_from_buf(const wp_cstr_buf_t *b) {
     wp_str_view_t v;
     v.data = (b->data && b->len > 0) ? b->data : NULL;
@@ -628,6 +620,21 @@ static napi_value js_account_info(napi_env env, napi_callback_info info) {
 
     wp_str_view_t idv = wp_account_id(w->handle);
     const char *pname = wp_provider_type_name(wp_account_provider(w->handle));
+    napi_value obj, v;
+    NAPI_CHECK(env, napi_create_object(env, &obj));
+    napi_create_string_utf8(env, idv.data ? idv.data : "", idv.len, &v);
+    napi_set_named_property(env, obj, "id", v);
+    napi_create_string_utf8(env, pname, NAPI_AUTO_LENGTH, &v);
+    napi_set_named_property(env, obj, "provider", v);
+    return obj;
+}
+
+static napi_value js_account_fingerprint(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value arg, result;
+    wp_js_account_t *w = NULL;
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, &arg, NULL, NULL));
+    NAPI_CHECK(env, napi_get_value_external(env, arg, (void **)&w));
     wp_owned_str_t fp;
     memset(&fp, 0, sizeof(fp));
     wp_error_t err;
@@ -639,16 +646,10 @@ static napi_value js_account_info(napi_env env, napi_callback_info info) {
     }
     wp_error_reset(&err);
 
-    napi_value obj, v;
-    NAPI_CHECK(env, napi_create_object(env, &obj));
-    napi_create_string_utf8(env, idv.data ? idv.data : "", idv.len, &v);
-    napi_set_named_property(env, obj, "id", v);
-    napi_create_string_utf8(env, pname, NAPI_AUTO_LENGTH, &v);
-    napi_set_named_property(env, obj, "provider", v);
-    napi_create_string_utf8(env, fp.data ? fp.data : "", fp.len, &v);
-    napi_set_named_property(env, obj, "fingerprint", v);
+    napi_status status = napi_create_string_utf8(env, fp.data, fp.len, &result);
     wp_owned_str_free(&fp);
-    return obj;
+    NAPI_CHECK(env, status);
+    return result;
 }
 
 /* --- SseDecoder & JspbDecoder --- */
@@ -875,8 +876,8 @@ static void finalize_client(napi_env env, void *data, void *hint) {
 }
 
 static napi_value js_client_create(napi_env env, napi_callback_info info) {
-    size_t argc = 7;
-    napi_value argv[7];
+    size_t argc = 8;
+    napi_value argv[8];
     NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
     wp_js_runtime_t *rt = NULL;
     wp_js_account_t *acc = NULL;
@@ -914,6 +915,12 @@ static napi_value js_client_create(napi_env env, napi_callback_info info) {
         napi_valuetype t;
         napi_typeof(env, argv[6], &t);
         if (t == napi_number) napi_get_value_uint32(env, argv[6], &read_ms);
+    }
+
+    if (argc >= 8 && copy_utf8_arg(env, argv[7], &proxy) != 0) {
+        free(origin.data);
+        napi_throw_type_error(env, NULL, "proxyUrl must be a string");
+        return NULL;
     }
 
     wp_client_options_t opts;
@@ -1139,12 +1146,10 @@ typedef struct {
     wp_stream_event_kind_t kind;
     wp_operation_state_t operation_state;
     wp_research_status_t research_status;
-    char *part_id;
     size_t part_id_len;
-    char *text;
     size_t text_len;
-    char *meta;
     size_t meta_len;
+    char data[];
 } stream_msg_t;
 
 typedef struct {
@@ -1164,7 +1169,7 @@ typedef struct {
     napi_deferred deferred;
     napi_async_work work;
     napi_threadsafe_function tsfn;
-    volatile int stop_requested;
+    bool stopped;
     int pending_callbacks;
 } stream_req_t;
 
@@ -1172,6 +1177,7 @@ static void maybe_finish_stream(napi_env env, stream_req_t *sr) {
     sr->pending_callbacks -= 1;
     if (sr->pending_callbacks > 0) return;
 
+    if (sr->stopped && sr->status == WP_OK) sr->status = WP_ERR_CANCELLED;
     if (sr->status != WP_OK) {
         napi_reject_deferred(env, sr->deferred, make_wp_error_obj(env, sr->status, &sr->err));
     } else {
@@ -1220,7 +1226,7 @@ static void tsfn_call_js(napi_env env, napi_value js_cb, void *context, void *da
     stream_msg_t *msg = (stream_msg_t *)data;
     if (!msg) return;
 
-    if (env != NULL && js_cb != NULL) {
+    if (env != NULL && js_cb != NULL && !sr->stopped) {
         napi_value global, obj, v, ret;
         napi_get_global(env, &global);
         napi_create_object(env, &obj);
@@ -1230,37 +1236,42 @@ static void tsfn_call_js(napi_env env, napi_value js_cb, void *context, void *da
         napi_set_named_property(env, obj, "operationState", v);
         napi_create_int32(env, (int32_t)msg->research_status, &v);
         napi_set_named_property(env, obj, "researchStatus", v);
-        napi_create_string_utf8(env, msg->part_id ? msg->part_id : "", msg->part_id_len, &v);
+        napi_create_string_utf8(env, msg->data, msg->part_id_len, &v);
         napi_set_named_property(env, obj, "partId", v);
-        napi_create_string_utf8(env, msg->text ? msg->text : "", msg->text_len, &v);
+        napi_create_string_utf8(env, msg->data + msg->part_id_len, msg->text_len, &v);
         napi_set_named_property(env, obj, "text", v);
-        napi_create_string_utf8(env, msg->meta ? msg->meta : "", msg->meta_len, &v);
+        napi_create_string_utf8(env, msg->data + msg->part_id_len + msg->text_len, msg->meta_len, &v);
         napi_set_named_property(env, obj, "metadataJson", v);
 
         if (napi_call_function(env, global, js_cb, 1, &obj, &ret) != napi_ok) {
-            sr->stop_requested = 1;
+            sr->stopped = true;
         } else {
             napi_valuetype rt = napi_undefined;
             napi_typeof(env, ret, &rt);
             if (rt == napi_boolean) {
                 bool b = true;
                 napi_get_value_bool(env, ret, &b);
-                if (!b) sr->stop_requested = 1;
+                if (!b) sr->stopped = true;
             }
         }
+        if (sr->stopped) wp_cancel_token_cancel(sr->cancel);
     }
 
-    free(msg->part_id);
-    free(msg->text);
-    free(msg->meta);
     free(msg);
 }
 
 static int on_worker_stream_event(const wp_stream_event_t *ev, void *userdata) {
     stream_req_t *sr = (stream_req_t *)userdata;
-    if (sr->stop_requested) return 1;
+    if (wp_cancel_token_is_cancelled(sr->cancel)) return 1;
 
-    stream_msg_t *msg = (stream_msg_t *)calloc(1, sizeof(stream_msg_t));
+    size_t size = sizeof(stream_msg_t);
+    if (ev->part_id.len > SIZE_MAX - size) return 1;
+    size += ev->part_id.len;
+    if (ev->text.len > SIZE_MAX - size) return 1;
+    size += ev->text.len;
+    if (ev->metadata_json.len > SIZE_MAX - size) return 1;
+    size += ev->metadata_json.len;
+    stream_msg_t *msg = (stream_msg_t *)malloc(size);
     if (!msg) return 1;
     msg->kind = ev->kind;
     msg->operation_state = ev->operation_state;
@@ -1268,18 +1279,17 @@ static int on_worker_stream_event(const wp_stream_event_t *ev, void *userdata) {
     msg->part_id_len = ev->part_id.len;
     msg->text_len = ev->text.len;
     msg->meta_len = ev->metadata_json.len;
-    msg->part_id = dup_slice(ev->part_id.data, ev->part_id.len);
-    msg->text = dup_slice(ev->text.data, ev->text.len);
-    msg->meta = dup_slice(ev->metadata_json.data, ev->metadata_json.len);
+    char *dst = msg->data;
+    if (msg->part_id_len) memcpy(dst, ev->part_id.data, msg->part_id_len);
+    dst += msg->part_id_len;
+    if (msg->text_len) memcpy(dst, ev->text.data, msg->text_len);
+    if (msg->meta_len) memcpy(dst + msg->text_len, ev->metadata_json.data, msg->meta_len);
 
     if (napi_call_threadsafe_function(sr->tsfn, msg, napi_tsfn_blocking) != napi_ok) {
-        free(msg->part_id);
-        free(msg->text);
-        free(msg->meta);
         free(msg);
         return 1;
     }
-    return sr->stop_requested ? 1 : 0;
+    return 0;
 }
 
 static void exec_stream_async(napi_env env, void *data) {
@@ -1381,7 +1391,7 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
     NAPI_CHECK(
         env,
         napi_create_threadsafe_function(
-            env, argv[2], NULL, res_name, 0, 1, sr, tsfn_finalize, sr, tsfn_call_js, &sr->tsfn
+            env, argv[2], NULL, res_name, 64, 1, sr, tsfn_finalize, sr, tsfn_call_js, &sr->tsfn
         )
     );
     napi_create_async_work(env, NULL, res_name, exec_stream_async, done_stream_async, sr, &sr->work);
@@ -1408,6 +1418,7 @@ static napi_value init_module(napi_env env, napi_value exports) {
         {"cancelTrigger", NULL, js_cancel_cancel, NULL, NULL, NULL, napi_default, NULL},
         {"cancelIsCancelled", NULL, js_cancel_is_cancelled, NULL, NULL, NULL, napi_default, NULL},
         {"accountCreate", NULL, js_account_create, NULL, NULL, NULL, napi_default, NULL},
+        {"accountFingerprint", NULL, js_account_fingerprint, NULL, NULL, NULL, napi_default, NULL},
         {"accountInfo", NULL, js_account_info, NULL, NULL, NULL, napi_default, NULL},
         {"sseCreate", NULL, js_sse_create, NULL, NULL, NULL, napi_default, NULL},
         {"sseFeed", NULL, js_sse_feed, NULL, NULL, NULL, napi_default, NULL},

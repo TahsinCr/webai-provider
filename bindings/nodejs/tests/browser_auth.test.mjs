@@ -6,10 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
-const browserAuth = require("../browser-auth/index.js");
+import * as browserAuth from "../browser-auth/index.js";
 
 function makeWsFrame(text) {
   const payload = Buffer.from(text, "utf8");
