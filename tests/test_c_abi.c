@@ -123,10 +123,13 @@ static void test_abi_and_allocator(void) {
     assert(wp_cancel_token_create_child(parent, &alloc, &child, &err) == WP_OK);
     assert(wp_cancel_token_is_cancelled(parent) == 0);
     assert(wp_cancel_token_is_cancelled(child) == 0);
+    wp_cancel_token_t *leaf = NULL;
+    assert(wp_cancel_token_create_child(child, &alloc, &leaf, &err) == WP_OK);
+    wp_cancel_token_destroy(child);
     wp_cancel_token_cancel(parent);
     assert(wp_cancel_token_is_cancelled(parent) == 1);
-    assert(wp_cancel_token_is_cancelled(child) == 1);
-    wp_cancel_token_destroy(child);
+    assert(wp_cancel_token_is_cancelled(leaf) == 1);
+    wp_cancel_token_destroy(leaf);
     wp_cancel_token_destroy(parent);
 
     wp_runtime_destroy(rt);

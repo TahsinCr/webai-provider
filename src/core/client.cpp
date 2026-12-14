@@ -180,11 +180,6 @@ wp_status_t wp_client_create(
         client->allocator = alloc;
         client->provider = account->provider;
         client->capabilities = caps;
-        client->transport = effective.transport;
-        if (effective.custom_transport != nullptr) {
-            client->has_custom_transport = true;
-            client->custom_transport = *effective.custom_transport;
-        }
         client->engine = wp::core::providers::create_provider_engine(
             account->provider,
             std::move(origin_override),

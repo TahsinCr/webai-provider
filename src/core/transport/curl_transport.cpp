@@ -1,7 +1,6 @@
 #include "core/transport/curl_transport.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -46,11 +45,7 @@ struct HeaderSlistGuard {
 
 struct EasyGuard {
     CURL *easy = nullptr;
-    CURLM *attached_multi = nullptr;
     ~EasyGuard() {
-        if (attached_multi != nullptr && easy != nullptr) {
-            curl_multi_remove_handle(attached_multi, easy);
-        }
         if (easy != nullptr) {
             curl_easy_cleanup(easy);
         }
@@ -396,39 +391,50 @@ wp_status_t execute_curl_transfer(
         struct MultiReleaser {
             CurlMultiPool &pool;
             CURLM *m = nullptr;
+            CURL *attached = nullptr;
             bool healthy = true;
             ~MultiReleaser() {
+                if (attached) curl_multi_remove_handle(m, attached);
                 if (m != nullptr) pool.release(m, healthy);
             }
-        } multi_guard{transport->multi_pool, multi, true};
+        } multi_guard{transport->multi_pool, multi};
 
         if (curl_multi_add_handle(multi, easy) != CURLM_OK) {
             multi_guard.healthy = false;
             return set_error(err, WP_ERR_PROVIDER, "Failed to schedule curl transfer");
         }
-        easy_guard.attached_multi = multi;
+        multi_guard.attached = easy;
 
-        // Subscribe cancellation listener BEFORE polling; unsubscribe BEFORE detaching multi.
-        std::atomic<bool> cancel_triggered{cancel_state && cancel_state->is_cancelled()};
-        uint64_t cancel_sub_id = 0;
+        // Cancellation can already have taken a callback out of the token's
+        // list. Disarm its target before the multi handle returns to the pool.
+        struct WakeTarget {
+            std::mutex mu;
+            CURLM *handle;
+            explicit WakeTarget(CURLM *m) : handle(m) {}
+        };
+        struct Subscription {
+            std::shared_ptr<concurrency::CancelTokenState> token;
+            std::shared_ptr<WakeTarget> target;
+            uint64_t id = 0;
+            ~Subscription() {
+                if (!id) return;
+                token->unsubscribe(id);
+                std::lock_guard lock(target->mu);
+                target->handle = nullptr;
+            }
+        } subscription{cancel_state, nullptr};
         if (cancel_state) {
-            cancel_sub_id = cancel_state->subscribe([&cancel_triggered, multi]() {
-                cancel_triggered.store(true, std::memory_order_release);
-                curl_multi_wakeup(multi);
+            subscription.target = std::make_shared<WakeTarget>(multi);
+            subscription.id = cancel_state->subscribe([target = subscription.target]() {
+                std::lock_guard lock(target->mu);
+                if (target->handle) curl_multi_wakeup(target->handle);
             });
         }
-        struct CancelUnsub {
-            std::shared_ptr<concurrency::CancelTokenState> tok;
-            uint64_t id;
-            ~CancelUnsub() {
-                if (tok && id != 0) tok->unsubscribe(id);
-            }
-        } cancel_unsub{cancel_state, cancel_sub_id};
 
         CURLcode easy_rc = CURLE_OK;
         int still_running = 1;
         while (still_running > 0) {
-            if (cancel_triggered.load(std::memory_order_acquire)) {
+            if (cancel_state && cancel_state->is_cancelled()) {
                 break;
             }
             CURLMcode mc = curl_multi_perform(multi, &still_running);
@@ -444,23 +450,17 @@ wp_status_t execute_curl_transfer(
                 }
             }
             if (still_running > 0) {
-                if (cancel_triggered.load(std::memory_order_acquire)) {
+                if (cancel_state && cancel_state->is_cancelled()) {
                     break;
                 }
                 curl_multi_poll(multi, nullptr, 0, 50, nullptr);
             }
         }
 
-        // Unsubscribe before detaching easy/returning multi to pool.
-        if (cancel_state && cancel_sub_id != 0) {
-            cancel_state->unsubscribe(cancel_sub_id);
-            cancel_unsub.id = 0;
-        }
         curl_multi_remove_handle(multi, easy);
-        easy_guard.attached_multi = nullptr;
+        multi_guard.attached = nullptr;
 
-        if (cancel_triggered.load(std::memory_order_acquire) ||
-            (cancel_state && cancel_state->is_cancelled())) {
+        if (cancel_state && cancel_state->is_cancelled()) {
             multi_guard.healthy = false;
             return set_error(
                 err,

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Fixed
 
 - Process batched JSPB frames without copying the remaining input per frame. Reduce SSE allocations, match Python UTF-8 replacement behavior and reset completed Python events before yielding.
+- Keep cancellation linked across dropped intermediate tokens and prevent late wakeups from accessing a released curl handle.
 
 ## [3.0.0] - 2026-12-14
 

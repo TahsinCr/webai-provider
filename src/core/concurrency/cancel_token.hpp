@@ -35,11 +35,11 @@ public:
 private:
     mutable std::mutex mu_;
     std::atomic<bool> cancelled_{false};
-    uint64_t next_id_ = 1;
-    std::vector<std::pair<uint64_t, std::function<void()>>> callbacks_;
+    mutable uint64_t next_id_ = 1;
+    mutable std::vector<std::pair<uint64_t, std::function<void()>>> callbacks_;
 
     // Track parent subscription so destroying a child token cleans up cleanly.
-    std::weak_ptr<const CancelTokenState> parent_weak_;
+    std::shared_ptr<const CancelTokenState> parent_;
     uint64_t parent_sub_id_ = 0;
 
     uint64_t subscribe_impl(std::function<void()> cb) const;

@@ -6,11 +6,7 @@
 namespace wp::core::concurrency {
 
 CancelTokenState::~CancelTokenState() {
-    if (parent_sub_id_ != 0) {
-        if (auto parent = parent_weak_.lock()) {
-            parent->unsubscribe_impl(parent_sub_id_);
-        }
-    }
+    if (parent_) parent_->unsubscribe_impl(parent_sub_id_);
 }
 
 std::shared_ptr<CancelTokenState> CancelTokenState::create() {
@@ -26,7 +22,7 @@ std::shared_ptr<CancelTokenState> CancelTokenState::create_child() const {
         }
     });
     if (sub_id != 0) {
-        child->parent_weak_ = weak_from_this();
+        child->parent_ = shared_from_this();
         child->parent_sub_id_ = sub_id;
     }
     return child;
@@ -67,10 +63,8 @@ uint64_t CancelTokenState::subscribe_impl(std::function<void()> cb) const {
         if (cancelled_.load(std::memory_order_acquire)) {
             already_cancelled = true;
         } else {
-            // mu_ is mutable on const because child creation registers a listener.
-            auto *self = const_cast<CancelTokenState *>(this);
-            assigned_id = self->next_id_++;
-            self->callbacks_.emplace_back(assigned_id, cb);
+            assigned_id = next_id_++;
+            callbacks_.emplace_back(assigned_id, std::move(cb));
         }
     }
     if (already_cancelled && cb) {
@@ -86,8 +80,7 @@ uint64_t CancelTokenState::subscribe_impl(std::function<void()> cb) const {
 void CancelTokenState::unsubscribe_impl(uint64_t id) const noexcept {
     if (id == 0) return;
     std::lock_guard<std::mutex> lock(mu_);
-    auto *self = const_cast<CancelTokenState *>(this);
-    auto &vec = self->callbacks_;
+    auto &vec = callbacks_;
     for (size_t i = 0; i < vec.size(); ++i) {
         if (vec[i].first == id) {
             vec[i] = std::move(vec.back());
