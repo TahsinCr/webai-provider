@@ -23,7 +23,7 @@
   ],
   "scripts": {
     "build": "node-gyp configure build",
-    "test": "node --test bindings/nodejs/webaiprovider/test.mjs"
+    "test": "node --test bindings/nodejs/tests/webaiprovider.test.mjs"
   },
   "engines": {
     "node": ">=18"

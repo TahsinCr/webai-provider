@@ -9,7 +9,7 @@ import test from "node:test";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const browserAuth = require("./index.js");
+const browserAuth = require("../browser-auth/index.js");
 
 function makeWsFrame(text) {
   const payload = Buffer.from(text, "utf8");

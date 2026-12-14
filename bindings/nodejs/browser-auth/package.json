@@ -13,7 +13,7 @@
   },
   "scripts": {
     "build": "node-gyp configure build",
-    "test": "node --test test.mjs"
+    "test": "node --test ../tests/browser_auth.test.mjs"
   },
   "engines": {
     "node": ">=18"
