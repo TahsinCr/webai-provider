@@ -4,5 +4,12 @@ include LICENSE
 include README.md
 include README-TR.md
 include README-RU.md
+include CMakeLists.txt
+include CMakePresets.json
+recursive-include cmake *.cmake
 recursive-include docs *.md
-recursive-include webaiprovider/providers/chatgpt/sentinel *.h *.c
+recursive-include include *.h *.hpp
+recursive-include src/core *.h *.hpp *.c *.cpp
+recursive-include src/addons *.h *.hpp *.c *.cpp
+include bindings/python/webaiprovider/_core.c
+recursive-include bindings/python/webaiprovider/providers/chatgpt/sentinel *.c

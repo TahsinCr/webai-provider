@@ -4,6 +4,8 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 
+from .._native_bridge import _core
+
 
 def parse_retry_after(value: Any, *, now: float | None = None) -> float | None:
     if value is None:
@@ -15,6 +17,21 @@ def parse_retry_after(value: Any, *, now: float | None = None) -> float | None:
             return None
         return seconds if math.isfinite(seconds) and seconds >= 0 else None
     if not isinstance(value, str):
+        return None
+    if _core is not None and (
+        now is None
+        or (
+            isinstance(now, (int, float))
+            and not isinstance(now, bool)
+            and math.isfinite(now)
+            and float(now).is_integer()
+            and now >= 0
+        )
+    ):
+        now_sec = -1 if now is None else int(now)
+        delay_ms = _core.parse_retry_after_ms(value, now_sec)
+        if delay_ms is not None:
+            return delay_ms / 1000.0
         return None
     stripped = value.strip()
     if not stripped:

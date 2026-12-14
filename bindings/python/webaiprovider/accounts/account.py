@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .._native_bridge import native_session_fingerprint
 from ..base import Capability, WebAIProviderType
 from .credentials import CredentialStore, FileCredentialStore, MemoryCredentialStore
 
@@ -66,6 +67,8 @@ def session_fingerprint(provider: WebAIProviderType | str, data: Any) -> str | N
     cookie_map = extract_cookie_map(data)
     if not cookie_map:
         return None
+    if (native_fp := native_session_fingerprint(provider_name, cookie_map)) is not None:
+        return native_fp
     auth_keys = _AUTH_COOKIE_KEYS.get(provider_name, ())
     selected = {k: cookie_map[k] for k in auth_keys if k in cookie_map and cookie_map[k]}
     if not selected:

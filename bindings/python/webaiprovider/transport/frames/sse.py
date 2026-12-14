@@ -4,6 +4,7 @@ import re
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
 from typing import NamedTuple, overload
 
+from ..._native_bridge import _core
 from ...core.timing import _STREAM_PAUSED, _StreamPause
 from ...errors import FrameDecodeError
 
@@ -30,6 +31,15 @@ class SSEFrameDecoder:
         self.max_event_bytes = max_event_bytes
         self.max_data_lines = max_data_lines
         self.utf8_errors = utf8_errors
+        self._native = (
+            _core.SseDecoder(
+                max_event_bytes=max_event_bytes,
+                max_data_lines=max_data_lines,
+                strict_utf8=(utf8_errors == "strict"),
+            )
+            if _core is not None and utf8_errors in ("replace", "strict")
+            else None
+        )
         self._line = bytearray()
         self._data = []
         self._size = 0
@@ -58,6 +68,9 @@ class SSEFrameDecoder:
     def feed_line(self, line: bytes | str) -> Iterator[SSEFrame]:
         """Consume one line without its CR/LF terminator."""
         raw = line.encode("utf-8") if isinstance(line, str) else line
+        if self._native is not None:
+            yield from self.feed(raw + b"\n", final=False)
+            return
         if self._first_line:
             raw = raw.removeprefix(b"\xef\xbb\xbf")
             self._first_line = False
@@ -95,6 +108,14 @@ class SSEFrameDecoder:
             self._retry = int(value)
 
     def feed(self, chunk: bytes, *, final: bool = False) -> Iterator[SSEFrame]:
+        if self._native is not None:
+            try:
+                frames = self._native.feed(bytes(chunk), final=final)
+            except _core.CoreError as error:
+                raise FrameDecodeError(str(getattr(error, "message", None) or error)) from None
+            for data, event, frame_id, retry in frames:
+                yield SSEFrame(data, event, frame_id, retry)
+            return
         offset = 0
         if self._skip_lf and chunk:
             self._skip_lf = False

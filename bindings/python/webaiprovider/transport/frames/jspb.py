@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+from ..._native_bridge import _core
 from ...core.json import json_loads
 from ...errors import FrameDecodeError
 
@@ -27,6 +28,15 @@ class JSPBFrameDecoder:
         self.prefix = prefix
         self.max_frame_units = max_frame_units
         self.length_includes_separator = length_includes_separator
+        self._native = (
+            _core.JspbDecoder(
+                prefix=prefix,
+                max_frame_units=max_frame_units,
+                length_includes_separator=length_includes_separator,
+            )
+            if _core is not None
+            else None
+        )
         self.decoder = codecs.getincrementaldecoder("utf-8")()
         self.pending = ""
         self.expected_units = None
@@ -36,6 +46,18 @@ class JSPBFrameDecoder:
         self.prefix_checked = False
 
     def feed(self, data: bytes, final: bool = False) -> Iterator[Any]:
+        if self._native is not None:
+            try:
+                raw_frames = self._native.feed(bytes(data), final=final)
+            except _core.CoreError as error:
+                raise FrameDecodeError(str(getattr(error, "message", None) or error)) from None
+            for payload in raw_frames:
+                try:
+                    rows = json_loads(payload)
+                except ValueError as error:
+                    raise FrameDecodeError("JSPB stream format has changed") from error
+                yield rows
+            return
         try:
             self.pending += self.decoder.decode(data, final=final)
         except UnicodeDecodeError as error:
