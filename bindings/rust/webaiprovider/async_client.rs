@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::future::Future;
+use std::future::{poll_fn, Future};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -298,56 +298,6 @@ pub struct ChatStream {
     finished: bool,
 }
 
-struct NextEventFuture<'a> {
-    stream: &'a mut ChatStream,
-}
-
-impl Future for NextEventFuture<'_> {
-    type Output = Option<Result<StreamEvent>>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.stream.finished {
-            return Poll::Ready(None);
-        }
-        enum PollAction {
-            Event(StreamEvent),
-            Terminal(Result<TimingSnapshot>),
-            Pending,
-        }
-
-        let action = {
-            let mut st = self
-                .stream
-                .shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(ev) = st.events.pop_front() {
-                PollAction::Event(ev)
-            } else if let Some(term) = st.terminal.take() {
-                PollAction::Terminal(term)
-            } else {
-                st.waker = Some(cx.waker().clone());
-                PollAction::Pending
-            }
-        };
-
-        match action {
-            PollAction::Event(ev) => Poll::Ready(Some(Ok(ev))),
-            PollAction::Terminal(term) => {
-                self.stream.finished = true;
-                match term {
-                    Ok(t) => {
-                        self.stream.timing = Some(t);
-                        Poll::Ready(None)
-                    }
-                    Err(err) => Poll::Ready(Some(Err(err))),
-                }
-            }
-            PollAction::Pending => Poll::Pending,
-        }
-    }
-}
-
 impl ChatStream {
     fn start(client: Arc<Client>, prompt: String, options: AsyncChatSendOptions) -> Self {
         let worker_cancel = options.stream_token();
@@ -419,7 +369,7 @@ impl ChatStream {
 
     /// Wait for the next stream event (`None` once the transfer completes).
     pub async fn next(&mut self) -> Option<Result<StreamEvent>> {
-        NextEventFuture { stream: self }.await
+        poll_fn(|cx| self.poll_next(Some(cx.waker()))).await
     }
 
     /// Drain remaining events until completion and return final timing metrics (if completed).
@@ -446,28 +396,34 @@ impl ChatStream {
 
     /// Non-blocking poll for synchronous UI loops.
     pub fn try_next(&mut self) -> Option<Result<StreamEvent>> {
+        match self.poll_next(None) {
+            Poll::Ready(item) => item,
+            Poll::Pending => None,
+        }
+    }
+
+    fn poll_next(&mut self, waker: Option<&Waker>) -> Poll<Option<Result<StreamEvent>>> {
         if self.finished {
-            return None;
+            return Poll::Ready(None);
         }
-        let mut st = self
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(ev) = st.events.pop_front() {
-            return Some(Ok(ev));
+        let mut st = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(event) = st.events.pop_front() {
+            return Poll::Ready(Some(Ok(event)));
         }
-        if let Some(term) = st.terminal.take() {
-            drop(st);
-            self.finished = true;
-            return match term {
-                Ok(t) => {
-                    self.timing = Some(t);
-                    None
-                }
-                Err(err) => Some(Err(err)),
-            };
+        let Some(result) = st.terminal.take() else {
+            st.waker = waker.cloned();
+            return Poll::Pending;
+        };
+        drop(st);
+        self.finished = true;
+        self.cancel_token = None;
+        match result {
+            Ok(timing) => {
+                self.timing = Some(timing);
+                Poll::Ready(None)
+            }
+            Err(error) => Poll::Ready(Some(Err(error))),
         }
-        None
     }
 
     /// Cooperatively cancel this stream (`curl_multi_wakeup()`).

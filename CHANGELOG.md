@@ -15,6 +15,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Return cancellation when a stream callback stops during the final events on any provider. Keep incomplete continuations out of the cache, preserve Claude errors at end of input and skip redundant Grok text scans.
 - Preserve the CMake release libraries during npm installation in a source checkout and document the native build prerequisites.
 - Describe the actual audio support in all four SDKs and report the transcription capability when the reserved C audio stream operation is requested.
+- Share Rust stream polling between `next()` and `try_next()` and release the stream cancellation handle when the terminal result is consumed.
 
 ## [3.0.0] - 2026-12-14
 

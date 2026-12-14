@@ -461,7 +461,15 @@ fn async_client_streaming_cancellation_and_browser_auth() {
             .stream("Hello async", &AsyncChatSendOptions::default());
         let mut output = String::new();
         let mut completed = false;
-        while let Some(item) = stream.next().await {
+        loop {
+            let item = match stream.try_next() {
+                Some(item) => item,
+                None if stream.timing().is_some() => break,
+                None => match stream.next().await {
+                    Some(item) => item,
+                    None => break,
+                },
+            };
             let ev = item.unwrap();
             if ev.kind == StreamEventKind::OutputDelta {
                 output.push_str(&ev.text);
@@ -474,6 +482,8 @@ fn async_client_streaming_cancellation_and_browser_auth() {
         assert_eq!(output, "Hello native world!");
         assert!(completed);
         assert!(stream.timing().is_some());
+        assert!(stream.try_next().is_none());
+        assert!(stream.next().await.is_none());
 
         let err = client
             .chats()
