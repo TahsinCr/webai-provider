@@ -11,6 +11,8 @@ __pycache__/
 *.lib
 *.egg-info/
 build/
+target/
+bindings/rust/target/
 dist/
 .venv/
 /session*.json
