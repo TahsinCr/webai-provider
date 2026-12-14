@@ -1,86 +1,291 @@
 [← Previous: 04 · Provider Guides](provider-guides.md) · [Documentation Map](README.md) · [Next: 06 · Tools and Deep Research →](tools-and-deep-research.md)
 
-# 05 · Events, Low-Level Transport, Frame Decoders, and Error Recovery
+# 05 · Errors, Transport, Frame Decoders, Events, and Performance
 
-This guide is for developers subscribing directly to `EventBus` records, issuing custom origin-scoped HTTP requests via `provider.transport`, decoding SSE/JSPB frames, or building resilient error-recovery flows.
+This chapter covers unified error classification and safe retry rules, low-level origin-scoped HTTP/WebSocket transport, incremental SSE/JSPB frame decoding, bounded LZ4 & `Retry-After` helpers, C custom allocators (`wp_allocator_t`), Python's `EventBus`, and offline native benchmarking.
 
 ---
 
 ## Contents
 
-- [Quick Example](#quick-example)
-- [Event Bus (`EventBus` / `AsyncEventBus`)](#event-bus-eventbus--asynceventbus)
-  - [Subscribing and `EventFilter`](#subscribing-and-eventfilter)
-  - [Published Events](#published-events)
-- [Low-Level HTTP Transport (`provider.transport`)](#low-level-http-transport-providertransport)
-  - [`TransportConfig` and Transport Classes](#transportconfig-and-transport-classes)
-  - [`send()`, `request()`, `stream()`, and Security Rules](#send-request-stream-and-security-rules)
-- [Frame Decoders (`SSEFrameDecoder` and `JSPBFrameDecoder`)](#frame-decoders-sseframedecoder-and-jspbframedecoder)
-- [Error Hierarchy and Safe Recovery](#error-hierarchy-and-safe-recovery)
-- [Diagnostics and Performance](#diagnostics-and-performance)
+- [Error Taxonomy and Safe Recovery (`C` → `Python` → `Rust` → `Node.js`)](#error-taxonomy-and-safe-recovery-c--python--rust--nodejs)
+  - [Cross-Language Error Table](#cross-language-error-table)
+  - [Safe Mutation & Rate-Limit Recovery Rule](#safe-mutation--rate-limit-recovery-rule)
+- [Origin-Scoped HTTP & WebSocket Transport](#origin-scoped-http--websocket-transport)
+  - [C99 Native Transport, `wp_transport_vtable_t` & WebSockets (`wp_ws_*`)](#c99-native-transport-wp_transport_vtable_t--websockets-wp_ws_)
+  - [Python `provider.transport` (`TransportConfig`, `HTTPTransport`, `HttpSession`)](#python-providertransport-transportconfig-httptransport-httpsession)
+  - [Rust & Node.js Client Transport Configuration](#rust--nodejs-client-transport-configuration)
+- [Incremental Frame Decoders (`C` → `Python` → `Rust` → `Node.js`)](#incremental-frame-decoders-c--python--rust--nodejs)
+  - [`SseDecoder` (`SSEFrameDecoder`)](#ssedecoder-sseframedecoder)
+  - [`JspbDecoder` (`JSPBFrameDecoder`)](#jspbdecoder-jspbframedecoder)
+- [Shared Utilities: LZ4, `Retry-After`, Sentinel & C Allocators](#shared-utilities-lz4-retry-after-sentinel--c-allocators)
+- [Python Event Bus (`provider.events` — `EventBus` / `AsyncEventBus`)](#python-event-bus-providerevents--eventbus--asynceventbus)
+- [Diagnostics & Native Benchmarks](#diagnostics--native-benchmarks)
 
 ---
 
-## Quick Example
+## Error Taxonomy and Safe Recovery (`C` → `Python` → `Rust` → `Node.js`)
+
+Every binding maps failures into the same canonical domain taxonomy carrying diagnostic metadata (`http_status`, `retry_after`, `message_submitted` tristate, missing `capability`, `provider`, and error `code`):
+
+### Cross-Language Error Table
+
+| Group | C99 (`wp_status_t`) | Python / Node.js Class | Rust (`ErrorKind`) | Meaning & Key Fields |
+| --- | --- | --- | --- | --- |
+| **Core** | `WP_ERR_INVALID_ARG`, `INVALID_STATE`, `CONFIGURATION`, `CANCELLED`, `UNSUPPORTED_OPERATION`, `AMBIGUOUS_MATCH` | `OperationCancelledError`, `ConfigurationError`, `UnsupportedOperationError`, `AmbiguousMatchError` | `InvalidArg`, `InvalidState`, `Configuration`, `Cancelled`, `UnsupportedOperation`, `AmbiguousMatch` | Local contract violations, invalid state transitions, or cooperative cancellation. |
+| **Network / Stream** | `WP_ERR_PROVIDER`, `REQUEST_NOT_SENT`, `STREAM`, `FRAME_DECODE`, `REMOTE_NOT_FOUND`, `COMPATIBILITY` | `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `RemoteNotFound`, `CompatibilityError` | `Provider`, `RequestNotSent`, `Stream`, `FrameDecode`, `RemoteNotFound`, `Compatibility` | `RequestNotSent` confirms the payload never reached the server (`message_submitted == false`). |
+| **Auth / Quotas** | `WP_ERR_AUTH`, `ACCOUNT_PAUSED`, `FEATURE_UNAVAILABLE`, `RATE_LIMITED`, `CHAT_RATE_LIMIT`, `PROMPT_TOO_LONG` | `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `Authentication`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `RateLimited` carries `retry_after`; `FeatureUnavailable` carries `capability`. |
+| **Content / Audio** | `WP_ERR_CONTENT`, `AUDIO_VALIDATION`, `TRANSCRIPTION` | `ContentError`, `AudioValidationError`, `TranscriptionError` | `Content`, `AudioValidation`, `Transcription` | Local media validation failures or remote STT/dictation error frames (`fatal`). |
+| **Browser Add-on** | `WP_ERR_PROFILE` .. `WP_ERR_PROFILE_INVALID_RESULT` | `ProfileError` *(+ `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`)* | `Profile`, `ProfileNotFound`, `ProfileSessionNotFound`, `ProfileDependency`, `ProfilePermission`, `ProfileDatabase`, `ProfileKeyring`, `ProfileDecryption`, `ProfileTimeout`, `ProfileInvalidResult` | OS keyring, cookie DB lock, decryption, or CDP timeout failures. |
+
+### Safe Mutation & Rate-Limit Recovery Rule
+
+> **No blind mutation retries:** Neither `libwebaiprovider` nor `webai-provider` ever auto-retries HTTP `429` (`RateLimited`) or `POST` chat/project mutations. Only idempotent `GET` reads retry transient connection hiccups. Before re-sending a prompt after a failure, inspect `message_submitted` (`WP_TRISTATE_FALSE` / `False` / `Some(false)` / `false`) or catch `RequestNotSentError`.
+
+#### 1. C (`C99 ABI`)
+
+```c
+wp_error_t err;
+wp_error_init(&err);
+wp_status_t rc = wp_chats_send_stream(client, &opts, on_event, NULL, &timing, &err);
+if (rc == WP_ERR_RATE_LIMITED && err.retry_after_ms >= 0 && err.message_submitted == WP_TRISTATE_FALSE) {
+    printf("Safe to retry after %" PRId64 " ms\n", err.retry_after_ms);
+} else if (rc == WP_ERR_REQUEST_NOT_SENT) {
+    printf("Request never reached server; safe to retry.\n");
+} else if (rc == WP_ERR_FEATURE_UNAVAILABLE) {
+    printf("Unsupported capability: %s\n", wp_capability_name((wp_capability_t)err.capability));
+}
+wp_error_reset(&err);
+```
+
+#### 2. Python (`webai-provider`)
 
 ```python
-from webaiprovider import (
-    WebAIAccount,
-    AccountPaused,
-    ClaudeWebAIProvider,
-    EventEnvelope,
-    EventFilter,
-    WebAIProviderError,
-    WebAIProviderType,
-    RateLimited,
-)
-from webaiprovider.core.timing import SendTiming, use_send_timing
-from webaiprovider.transport import HttpSession, TransportConfig
-
-account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
-transport = HttpSession(
-    origin="https://claude.ai",
-    credential_file=account.store(),
-    required_cookie="sessionKey",
-    config=TransportConfig(timeout=(10.0, 30.0), max_stream_bytes=64 * 1024 * 1024),
-)
+from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError
 
 try:
-    with ClaudeWebAIProvider(account, transport=transport) as provider:
-        provider.events.subscribe(
-            lambda env: print("Event:", env.event, env.metadata.get("payload")),
-            event_filter=EventFilter(
-                event_type=EventEnvelope,
-                predicate=lambda env: env.event in ("collection.changed", "chat.send.completed"),
-            ),
-        )
-
-        timing = SendTiming(provider.id)
-        with use_send_timing(timing):
-            response = provider.ask("Write a short summary.")
-        durations_ms, counters = timing.snapshot()
-        print("Timings (ms):", durations_ms)
+    response = chat.ask("Hello")
 except RateLimited as err:
-    print(f"Rate limited (retry_after={err.retry_after}s, submitted={err.message_submitted})")
+    if err.retry_after is not None and err.message_submitted is False:
+        print(f"Safe to retry in {err.retry_after}s")
+except RequestNotSentError:
+    print("Request did not reach server; safe to retry.")
 except AccountPaused:
-    print("Session expired; sign in again.")
-except WebAIProviderError as err:
-    print(f"Error [{err.code}]: {err}")
+    print("Session expired or paused; re-authenticate.")
+except FeatureUnavailable as err:
+    print(f"Unsupported capability: {err.capability.value}")
+```
+
+#### 3. Rust (`webaiprovider`)
+
+```rust
+use webaiprovider::ErrorKind;
+
+if let Err(err) = client.chats().send_stream("Hello", &opts, |_| true) {
+    match err.kind {
+        ErrorKind::RateLimited if err.message_submitted == Some(false) => {
+            println!("Rate limited; retry_after={:?}", err.retry_after);
+        }
+        ErrorKind::RequestNotSent => println!("Never reached server; safe to retry"),
+        ErrorKind::AccountPaused => println!("Re-authentication needed"),
+        ErrorKind::FeatureUnavailable => println!("Missing capability: {:?}", err.capability),
+        _ => eprintln!("Error [{}]: {}", err.code, err.message),
+    }
+}
+```
+
+#### 4. Node.js (`webaiprovider`)
+
+```js
+import { AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError } from "webaiprovider";
+
+try {
+  for await (const ev of client.chats.stream("Hello")) { /* ... */ }
+} catch (err) {
+  if (err instanceof RateLimited && err.retryAfter !== null && err.messageSubmitted === false) {
+    console.log(`Safe to retry after ${err.retryAfter}s`);
+  } else if (err instanceof RequestNotSentError) {
+    console.log("Request never reached server; safe to retry.");
+  } else if (err instanceof AccountPaused) {
+    console.log("Session needs re-authentication.");
+  } else if (err instanceof FeatureUnavailable) {
+    console.log("Missing capability:", err.capability);
+  }
+}
 ```
 
 [Back to top](#contents)
 
 ---
 
-## Event Bus (`EventBus` / `AsyncEventBus`)
+## Origin-Scoped HTTP & WebSocket Transport
 
-### Subscribing and `EventFilter`
+Across C and Python, direct transport operations are strictly bound to the client's configured origin: paths must start with `/`, while absolute URLs, `//` protocol-relative URLs, path traversal (`..`, `\`, `#fragment`), forged `Host` headers, private/loopback DNS targets (unless explicitly allowed for local testing), and redirects are rejected before sending packets. DNS resolution is pinned per transfer to block DNS-rebinding SSRF.
 
-Every provider exposes a `provider.events` bus configured with `ErrorPolicy.ISOLATE` so one failing subscriber never breaks others. Provider lifecycle transitions can be checked on `provider.lifecycle_state` (`LifecycleState`: `CREATED`, `OPENING`, `OPEN`, `OPEN_FAILED`, `CLOSING`, `CLOSED`, `CLOSE_FAILED`).
+### C99 Native Transport, `wp_transport_vtable_t` & WebSockets (`wp_ws_*`)
 
-On `provider.events.subscribe(callback, *, event_filter=None, event_type=None, predicate=None, ...)`, filtering options are keyword-only. Subscribers receive `EventEnvelope` instances with `event`, `correlation_id`, `source`, and `metadata` (`account_id`, `resource_id`, `sequence`, `payload`).
+The C99 header `include/webaiprovider/transport.h` exposes direct access to the native `libcurl` HTTP and WebSocket engines, plus a `wp_transport_vtable_t` extension interface if you inject a custom platform HTTP stack (such as `NSURLSession` on iOS or Cronet/OkHttp on Android):
 
-By design, the event bus never emits prompt/response text, file contents, or cookies/tokens—only IDs, titles, action names, and timestamps.
+- **Direct HTTP (`wp_transport_t`):**
+  - `wp_transport_create` / `wp_transport_destroy`
+  - `wp_transport_origin(transport)`
+  - `wp_transport_send` / `wp_transport_stream` (`wp_http_request_t`, `wp_http_response_t`, `wp_http_head_t`)
+  - `wp_transport_record_rate_limit` *(cooldowns are isolated per transport/account so one throttled account never blocks sibling accounts on the same provider)*
+- **Native WebSockets (`wp_ws_t`):**
+  - `wp_ws_connect`, `wp_ws_send` (`wp_ws_frame_flags_t`), `wp_ws_recv`, `wp_ws_close`, `wp_ws_destroy`
+
+### Python `provider.transport` (`TransportConfig`, `HTTPTransport`, `HttpSession`)
+
+Every Python provider exposes `provider.transport` for origin-scoped `send()`, JSON `request()`, and incremental `stream()` calls sharing the provider's connection pool and cookies:
+
+```python
+from webaiprovider import AsyncClaudeWebAIProvider, WebAIAccount, WebAIProviderType
+from webaiprovider.transport import AsyncHttpSession, TransportConfig
+
+account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
+transport = AsyncHttpSession(
+    "https://claude.ai",
+    account.store(),
+    "sessionKey",
+    config=TransportConfig(timeout=(10.0, 30.0), max_stream_bytes=64 * 1024 * 1024),
+)
+
+async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
+    resp = await provider.transport.send("GET", "/api/bootstrap", check_status=False)
+    data = await provider.transport.request("GET", "/api/organizations", params={"limit": 10})
+    async with provider.transport.stream("POST", "/api/path", json={}) as stream:
+        async for chunk in stream.aiter_bytes():
+            ...
+```
+
+| Python Class | Mode & Role |
+| --- | --- |
+| `AsyncTransport` / `Transport` | Abstract extension interfaces (`send`, `stream`, `close`) |
+| `AsyncHTTPTransport` / `HTTPTransport` | Origin-pinned `curl_cffi` HTTP transport (used by ChatGPT & Gemini) |
+| `AsyncHttpSession` / `HttpSession` | Origin-pinned HTTP + automatic account cookie persistence (used by Claude & Grok) |
+
+- Default `TransportConfig`: `timeout=(10.0, 50.0)`, `max_response_bytes=64 MiB`, `max_stream_bytes=None` *(unbounded unless explicitly set)*.
+- Always exit `stream()` contexts promptly when stopping early so underlying responses and workers are released. Use `inherit_headers=False` when calling auth-refresh endpoints without inheriting session headers. `client_factory` clients are closed with the transport; `client_getter` borrowed clients stay owned by their caller.
+
+### Rust & Node.js Client Transport Configuration
+
+In Rust (`ClientOptions`) and Node.js (`Client` options), configure transport policies directly when creating a `Client`:
+
+- **Rust (`ClientOptions`):** `origin_override`, `allow_private_ips` (`false`), `verify_tls` (`true`), `connect_timeout_ms`, `read_timeout_ms`, `proxy_url`.
+- **Node.js (`new Client(runtime, account, options)`):** `originOverride`, `allowPrivateIps` (`false`), `verifyTls` (`true`), `connectTimeoutMs`, `readTimeoutMs`.
+
+[Back to top](#contents)
+
+---
+
+## Incremental Frame Decoders (`C` → `Python` → `Rust` → `Node.js`)
+
+Frame decoders are completely decoupled from HTTP so you can feed arbitrary byte slices (`CR`, `LF`, `CRLF`, split multi-byte UTF-8 sequences, multiline `data:` fields, UTF-16 surrogate-pair JSPB lengths) deterministically. In Python, `SSEFrameDecoder` and `JSPBFrameDecoder` automatically delegate to `webaiprovider._core` when compiled.
+
+### `SseDecoder` (`SSEFrameDecoder`)
+
+Preserves `event`, `data`, optional `id`, and numeric `retry` hints with bounded memory (`max_event_bytes = 2_000_000`, `max_data_lines = 65_536` by default):
+
+#### 1. C (`C99 ABI`)
+
+```c
+static int on_sse_frame(const wp_sse_frame_t *frame, void *userdata) {
+    (void)userdata;
+    printf("event=%.*s data=%.*s\n",
+           (int)frame->event.len, frame->event.data,
+           (int)frame->data.len, frame->data.data);
+    return 0;
+}
+
+wp_sse_config_t cfg = {
+    .struct_size = sizeof(cfg),
+    .max_event_bytes = 2000000,
+    .max_data_lines = 65536,
+    .strict_utf8 = 0,
+};
+wp_sse_decoder_t *sse = NULL;
+wp_sse_decoder_create(&cfg, NULL, &sse, &err);
+wp_sse_decoder_feed(sse, (wp_bytes_view_t){(const uint8_t *)chunk, chunk_len}, 1, on_sse_frame, NULL, &err);
+wp_sse_decoder_destroy(sse);
+```
+
+#### 2. Python (`webaiprovider.transport.frames`)
+
+```python
+from webaiprovider.transport.frames import SSEFrameDecoder
+
+decoder = SSEFrameDecoder(max_event_bytes=4 * 1024 * 1024)
+with provider.transport.stream("POST", "/backend-api/conversation", json=body) as s:
+    for frame in decoder.decode(s.iter_bytes()):  # or decoder.decode_async(s.aiter_bytes())
+        if frame.data == "[DONE]":
+            break
+        print(frame.event, len(frame.data))
+```
+
+#### 3. Rust (`webaiprovider::SseDecoder`)
+
+```rust
+use webaiprovider::SseDecoder;
+
+let mut sse = SseDecoder::new()?; // or SseDecoder::with_limits(max_bytes, max_lines, strict_utf8)
+let _ = sse.feed(b"\xEF\xBB\xBFevent: delta\r", false)?;
+for frame in sse.feed(b"\ndata: hello\n\n", true)? {
+    println!("{} -> {}", frame.event, frame.data);
+}
+```
+
+#### 4. Node.js (`webaiprovider.SseDecoder`)
+
+```js
+import { SseDecoder } from "webaiprovider";
+
+const sse = new SseDecoder({ maxEventBytes: 2_000_000, maxDataLines: 65_536, strictUtf8: false });
+sse.feed(Buffer.from("\ufeffevent: delta\r"), false);
+for (const frame of sse.feed(Buffer.from("\ndata: hello\n\n"), true)) {
+  console.log(frame.event, frame.data);
+}
+```
+
+### `JspbDecoder` (`JSPBFrameDecoder`)
+
+Decodes length-prefixed JSON/JSPB frames counted in UTF-16 code units (passing `final_chunk = true` detects truncated trailing packets as `WP_ERR_FRAME_DECODE` / `FrameDecodeError`):
+
+- **C:** `wp_jspb_decoder_create(&cfg, alloc, &dec, &err)` + `wp_jspb_decoder_feed(dec, bytes, final_chunk, cb, ctx, &err)` + `wp_jspb_decoder_destroy(dec)`
+- **Python:** `JSPBFrameDecoder(prefix=")]}'\n\n", max_frame_units=8 * 1024 * 1024, length_includes_separator=True)` + `.feed(chunk, final=...)`
+- **Rust:** `JspbDecoder::new(")]}'\n\n", 8 * 1024 * 1024, true)?` + `.feed(chunk, final_chunk)?`
+- **Node.js:** `new JspbDecoder({ prefix: ")]}'\n\n", maxFrameUnits: 8 * 1024 * 1024, lengthIncludesSeparator: true })` + `.feed(chunk, finalChunk)`
+
+[Back to top](#contents)
+
+---
+
+## Shared Utilities: LZ4, `Retry-After`, Sentinel & C Allocators
+
+- **Bounded LZ4 Compression / Decompression** *(also backs Firefox `.jsonlz4` session cookie decompression in Python)*:
+  - **C:** `wp_lz4_compress` / `wp_lz4_decompress` *(rejects output exceeding caller `max_output_len` with `WP_ERR_BUFFER_TOO_SMALL`)*
+  - **Rust:** `lz4_compress(bytes)` / `lz4_decompress(bytes, max_output_len)`
+  - **Node.js:** `lz4Compress(buf)` / `lz4Decompress(buf, maxOutputLen)`
+- **HTTP `Retry-After` Header Parser** *(handles delta-seconds and IMF-fixdate HTTP timestamps)*:
+  - **C:** `wp_retry_after_parse`
+  - **Python:** `parse_retry_after(value)` *(via `webaiprovider.transport`)*
+  - **Rust:** `parse_retry_after_ms(value, now_epoch_ms)`
+  - **Node.js:** `parseRetryAfterMs(value, nowMs)`
+- **ChatGPT Sentinel Primitives:**
+  - **C:** `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free`
+  - **Rust:** `sentinel_fnv1a_utf8(input)`
+  - **Node.js:** `sentinelFnv1aUtf8(input)`
+- **Custom Memory Allocators (`C99 ABI`):**
+  Pass a `wp_allocator_t` *(with custom `alloc`, `realloc`, `free`, `userdata`)* when creating `wp_runtime_t`, `wp_cancel_token_t`, `wp_sse_decoder_t`, or `wp_jspb_decoder_t` to route all native heap allocations through an arena, jemalloc/mimalloc, or deterministic leak tracker (`benchmarks/bench_common.c` demonstrates exact byte/block tracking). Passing `NULL` defaults to system `malloc`/`realloc`/`free`.
+
+[Back to top](#contents)
+
+---
+
+## Python Event Bus (`provider.events` — `EventBus` / `AsyncEventBus`)
+
+In Python, `WebAIProvider` (`EventBus`) and `AsyncWebAIProvider` (`AsyncEventBus`) built on `flowevent` emit structured `EventEnvelope` notifications with `ErrorPolicy.ISOLATE` so a failing listener never breaks other subscribers or core requests.
+
+- **Privacy guarantee:** `EventEnvelope` NEVER carries message text, file contents, or secrets — only account IDs, resource IDs, sequence numbers, action names, and item IDs in `metadata["payload"]`.
 
 ```python
 from webaiprovider import EventEnvelope, EventFilter
@@ -95,152 +300,38 @@ sub = provider.events.subscribe(
 sub.unsubscribe()
 ```
 
-### Published Events
-
-| Event Name | When Emitted | `metadata["payload"]` |
+| Event Name | Emitted When | `metadata["payload"]` |
 | --- | --- | --- |
-| `provider.opening` / `opened` / `open_failed` | Provider session startup stages | `open_failed`: `{"error_type"}` |
-| `provider.closing` / `closed` / `close_failed` | Provider session shutdown stages | `close_failed`: `{"error_type"}` |
-| `collection.read.completed` | Once per successful remote collection read | `{"collection", "operation", "items", "complete", "include_projects", "started_ns"}` |
-| `collection.changed` | After confirmed create / update / delete | `{"collection", "action", "items", "confirmed_ns"}` |
-| `chat.prepared` / `created` / `branched` / `moved` | Chat lifecycle events | Related title or target ID details |
-| `chat.send.started` / `completed` / `cancelled` / `failed` | Message send lifecycle | `completed`: `{"message_id"}`; `failed`: `{"error_type"}` |
+| `provider.opening` / `opened` / `open_failed` | Session open transitions | `open_failed`: `{"error_type"}` |
+| `provider.closing` / `closed` / `close_failed` | Session close transitions | `close_failed`: `{"error_type"}` |
+| `collection.read.completed` | Once per successful remote page read | `{"collection", "operation", "items", "complete", "include_projects", "started_ns"}` |
+| `collection.changed` | Confirmed create / update / delete | `{"collection", "action", "items", "confirmed_ns"}` |
+| `chat.prepared` / `created` / `branched` / `moved` | Conversation lifecycle mutations | Title or target IDs |
+| `chat.send.started` / `completed` / `cancelled` / `failed` | Turn execution states | `completed`: `{"message_id"}`; `failed`: `{"error_type"}` |
 | `project.created` / `updated` / `deleted` | Project mutations | `{"title"}` *(created/updated)* |
-| `project.attachment.added` / `removed` | Project resource mutations | `{"attachment_id", "kind"}` / `{"attachment_id"}` |
+| `project.attachment.added` / `removed` | Project file/text mutations | `{"attachment_id", "kind"}` / `{"attachment_id"}` |
 
 [Back to top](#contents)
 
 ---
 
-## Low-Level HTTP Transport (`provider.transport`)
+## Diagnostics & Native Benchmarks
 
-Use `provider.transport` on an open provider when you need to call an endpoint not wrapped by the high-level collections, or inject a custom transport for timeouts and HTTP client control.
+- **Python Opt-in `SendTiming`:**
+  Records step durations and counters around operations without logging prompt text or credentials:
+  ```python
+  from webaiprovider.core.timing import SendTiming, use_send_timing
 
-### `TransportConfig` and Transport Classes
-
-In `TransportConfig(timeout=(10.0, 50.0), max_response_bytes=64 * 1024 * 1024, max_stream_bytes=None)`, `timeout` accepts a positive number or a `(connect, read)` tuple. Buffered responses default to a 64 MiB limit; set `max_stream_bytes` to cap long streams.
-
-| Class | Execution Mode | Parameters |
-| --- | --- | --- |
-| `HTTPTransport` | Blocking `curl_cffi.Session` | `(origin, *, client_factory=None, client_getter=None, config=None, headers=None)` |
-| `AsyncHTTPTransport` | Async `curl_cffi.AsyncSession` | `(origin, *, client_factory=None, client_getter=None, after_response=None, config=None, headers=None)` |
-| `HttpSession` | Blocking + persistent cookie store | `(origin, credential_file, required_cookie, *, client_factory=None, config=None)` |
-| `AsyncHttpSession` | Async + persistent cookie store | `(origin, credential_file, required_cookie, *, client_factory=None, config=None)` |
-
-Clients produced by `client_factory(timeout=...)` are closed when the transport closes; borrowed clients returned by `client_getter()` remain the caller's responsibility.
-
-### `send()`, `request()`, `stream()`, and Security Rules
-
-```python
-# Raw response (status_code, headers, content, text, json())
-resp = provider.transport.send("GET", "/api/bootstrap", timeout=15.0, check_status=False)
-
-# Direct JSON decoding (returns None on empty body)
-data = provider.transport.request("GET", "/api/organizations", params={"limit": 10})
-
-# Streaming (always use inside `with` / `async with`)
-with provider.transport.stream("POST", "/api/conversation", json=payload) as s:
-    for chunk in s.iter_bytes():
-        process(chunk)
-```
-
-Calls accept `params`, `json`, `data`, `headers`, `timeout`, `check_status=False` (to inspect 4xx/5xx responses directly), and `inherit_headers=False` (to omit default session headers).
-
-For security, every `path` must start with `/`: full URLs, `//` prefixes, `..`, `\`, `#fragment`, mismatched `Host` headers, and `allow_redirects=True` are rejected with `ValueError`. DNS resolution is pinned per origin. Custom transports passed to a provider must match its exact origin and are closed when `provider.close()` runs.
+  timing = SendTiming(provider.id)
+  with use_send_timing(timing):
+      resp = await provider.ask("Hello")
+  durations_ms, counters = timing.snapshot()
+  ```
+- **Pure C99 Offline Benchmark & Invariant Suite (`wp_benchmarks`):**
+  Replaced legacy Python/`pyperf` benchmarks in `v3.0.0`. Exercises frames, LZ4 compression, Sentinel, auth policies, loopback transport + SSRF guards, all 4 native provider engines, 4-thread concurrent streaming + `CancelToken` leak assertions, and `browser_auth` SQLite extraction. See [benchmarks/README.md](../../benchmarks/README.md).
 
 [Back to top](#contents)
 
 ---
 
-## Frame Decoders (`SSEFrameDecoder` and `JSPBFrameDecoder`)
-
-`webaiprovider.transport.frames` provides two incremental, HTTP-agnostic stream decoders:
-
-- **`SSEFrameDecoder(*, max_event_bytes=2_000_000, max_data_lines=65_536, utf8_errors="replace")`:**
-  Reassembles split UTF-8 byte sequences, `CR`/`LF`/`CRLF` line endings, and multi-line `data:` blocks into `SSEFrame(data, event, id, retry)` objects. Includes both sync `decode(chunks)` and async `decode_async(chunks)` helpers.
-
-```python
-from webaiprovider.transport.frames import SSEFrameDecoder
-
-decoder = SSEFrameDecoder(max_event_bytes=4 * 1024 * 1024)
-with provider.transport.stream("POST", "/backend-api/conversation", json=body) as s:
-    for frame in decoder.decode(s.iter_bytes()):
-        if frame.data == "[DONE]":
-            break
-        print(frame.event, len(frame.data))
-```
-
-- **`JSPBFrameDecoder(*, prefix="", max_frame_units=8 * 1024 * 1024, length_includes_separator=False)`:**
-  Decodes length-prefixed (UTF-16 code-unit counted) JSON/JSPB streams via `feed(data, final=False)` and raises `FrameDecodeError` if an incomplete frame remains when `final=True`.
-
-[Back to top](#contents)
-
----
-
-## Error Hierarchy and Safe Recovery
-
-Library exceptions inherit from `WebAIProviderError` and carry a machine-readable `err.code` field for programmatic handling:
-
-```text
-WebAIProviderError ("provider_error")
-├── RequestNotSentError ("request_not_sent", message_submitted=False)
-├── StreamError ("stream_error") -> FrameDecodeError ("frame_decode_error")
-├── AuthenticationError ("authentication_error") -> AccountPaused ("account_paused")
-├── FeatureUnavailable ("feature_unavailable")      [.capability, .reason]
-├── RateLimited ("rate_limited")                    [.retry_after, .message_submitted, .provider]
-├── ChatRateLimit ("chat_rate_limit")               [.message_submitted, .provider]
-├── PromptTooLong ("prompt_too_long")               [.message_submitted, .provider]
-├── CompatibilityError / RemoteNotFound / AmbiguousMatchError
-├── UnsupportedOperationError / OperationCancelledError / ConfigurationError / ContentError
-└── ProfileError ("profile_error")
-    └── ProfileNotFoundError, ProfileSessionNotFoundError, ProfileDependencyError,
-        ProfilePermissionError, ProfileDatabaseError, ProfileKeyringError,
-        ProfileDecryptionError, ProfileTimeoutError, ProfileInvalidResultError
-```
-
-> **No Automatic Retry Policy:** The library **never** automatically retries `HTTP 429` (`RateLimited`) responses or `POST` message sends / mutations. Transport-level retries are restricted strictly to idempotent `GET` reads on transient network failures.
-
-Rather than blindly retrying failed mutations, inspect `RequestNotSentError` or `RateLimited.message_submitted is False` so you only retry requests guaranteed not to have reached the server:
-
-```python
-from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited
-from webaiprovider.errors import RequestNotSentError
-
-try:
-    response = chat.ask("Hello")
-except RateLimited as err:
-    if err.retry_after is not None and err.message_submitted is False:
-        print(f"Safe to retry after {err.retry_after}s.")
-except RequestNotSentError:
-    print("Request never left the client; safe to retry.")
-except AccountPaused:
-    print("Session needs re-authentication.")
-except FeatureUnavailable as err:
-    print(f"Unsupported capability: {err.capability.value}")
-```
-
-[Back to top](#contents)
-
----
-
-## Diagnostics and Performance
-
-- **Timing metrics (`SendTiming` / `use_send_timing`):** `SendTiming` in `webaiprovider.core.timing` captures per-stage durations (in milliseconds) and counters without recording prompts or credentials:
-
-```python
-from webaiprovider.core.timing import SendTiming, use_send_timing
-
-timing = SendTiming(provider.id)
-with use_send_timing(timing):
-    resp = provider.ask("Hello")
-durations_ms, counters = timing.snapshot()
-```
-
-- **Session reuse:** Keeping the same `WebAIAccount` instance in memory across short-lived `WebAIProvider(account)` opens reuses the verified session and model catalog for 300 seconds, automatically invalidating if credentials change or `AccountPaused` / `forget_session()` / `authenticate()` runs.
-- **Practical performance tips:** Use `chats.get_with_responses()` when loading both a chat and its history; pass an explicit `limit` instead of `limit=None` on large accounts; release completed `MessageOperation` objects in long-running processes so event histories are freed. For the offline benchmark suite, see [benchmarks/README.md](../../benchmarks/README.md).
-
-[Back to top](#contents)
-
----
-
-[← Previous: 04 · Provider Guides](provider-guides.md) · [Documentation Map](README.md) · **Next:** [06 · Tools and Deep Research →](tools-and-deep-research.md)
+[← Previous: 04 · Provider Guides](provider-guides.md) · **Next:** [06 · Tools and Deep Research →](tools-and-deep-research.md)

@@ -1,116 +1,62 @@
-[← Önceki: 06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Hızlı API Başvuru Kartı →](api-reference.md)
+[← Önceki: 06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md) · [Sonraki: 08 · Çok Dilli API Başvuru Kartı →](api-reference.md)
 
-# 07 · Ses ve Konuşmayı Metne Çevirme (`provider.audio`)
+# 07 · Ses ve Konuşmayı Metne Çevirme (`audio.limits`, `wp_audio_*`, `provider.audio`)
 
-> **v2.3.0 ile eklendi:** ChatGPT, Claude, Gemini ve Grok için ek bağımlılıksız konuşmayı metne çevirme (`Capability.TRANSCRIBE` ve `provider.audio`) API'leri `v2.3.0` sürümünde eklendi.
+Kayıtlı ses dosyalarını (`bytes`, `Path`, ikili akışlar) ve canlı mikrofon parçalarını **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumların üzerinden — sıfır ek PortAudio bağımlılığıyla — yazıya dök.
 
-Mevcut web oturumlarınızı kullanarak **ChatGPT**, **Claude**, **Gemini** ve **Grok** üzerinde kayıtlı sesleri (`bytes`, `Path` veya ikili dosya akışları) ve canlı ses parçacıklarını ek bağımlılık gerektirmeden metne dönüştürün.
-
-> **Kapsam notu:** Konuşmayı metne çevirme (`provider.audio`), her sağlayıcının web istemcisindeki dikte/STT uç noktalarını kullanır. Kullanım kotası, eşzamanlı oturum sınırı ve erişilebilirlik web hesabınıza ve abonelik düzeyinize bağlıdır. Mikrofon yakalama kasıtlı olarak kütüphane dışındadır (PortAudio gibi yerel C bağımlılıkları eklenmez); uygulamanızdaki mikrofon veya ses kaynağından gelen PCM16/WAV parçalarını doğrudan aktarabilirsiniz.
+> **Diller Arası Kapsam (`v3.0.0`):** **C (`C99 ABI`)**, **Rust** ve **Node.js** çalışma zamanında sağlayıcının ses limitlerini ve desteklenen biçimlerini (`audio.limits` JSON) sorgular; C ayrıca yerel WebSocket/ses akışı uçlarını (`wp_audio_open_stream` + `wp_ws_*`) sunar. **Python (`webai-provider`) SDK’sı** ise ek olarak tam konuşmayı metne çevirme yığınını (`transcribe()`, `transcribe_stream()`, etkileşimli `session()`, `inspect()`, `validate()`) sağlar.
 
 ---
 
 ## Konu Dizini
 
-- [Hızlı Başlangıç (Dosya veya Bayt)](#hızlı-başlangıç-dosya-veya-bayt)
-- [Canlı Parça Akışı ve Etkileşimli Oturumlar](#canlı-parça-akışı-ve-etkileşimli-oturumlar)
-- [Yerel İnceleme, Doğrulama ve Sınırlar](#yerel-inceleme-doğrulama-ve-sınırlar)
+- [Sağlayıcı Ses Limitlerini Sorgulama (`C` → `Python` → `Rust` → `Node.js`)](#sağlayıcı-ses-limitlerini-sorgulama-c--python--rust--nodejs)
 - [Sağlayıcı Karşılaştırması ve Limitler](#sağlayıcı-karşılaştırması-ve-limitler)
-- [Sağlayıcıya Özel Seçenekler](#sağlayıcıya-özel-seçenekler)
-- [Hata Yönetimi ve İptal](#hata-yönetimi-ve-iptal)
+- [Python Konuşmayı Metne Çevirme Rehberi (`provider.audio`)](#python-konuşmayı-metne-çevirme-rehberi-provideraudio)
+  - [Hızlı Başlangıç (`transcribe()` — Asenkron ve Senkron)](#hızlı-başlangıç-transcribe--asenkron-ve-senkron)
+  - [Canlı Parça Akışı ve Etkileşimli Oturumlar (`transcribe_stream` ve `session`)](#canlı-parça-akışı-ve-etkileşimli-oturumlar-transcribe_stream-ve-session)
+  - [Yerel İnceleme ve Doğrulama (`inspect`, `validate`)](#yerel-inceleme-ve-doğrulama-inspect-validate)
+  - [Sağlayıcıya Özel Seçenekler](#sağlayıcıya-özel-seçenekler)
+  - [Ses Hataları ve İptal](#ses-hataları-ve-iptal)
 
 ---
 
-## Hızlı Başlangıç (Dosya veya Bayt)
+## Sağlayıcı Ses Limitlerini Sorgulama (`C` → `Python` → `Rust` → `Node.js`)
 
-### Asenkron (`AsyncWebAIProvider`)
+### 1. C (`C99 ABI`)
 
-```python
-import asyncio
-from pathlib import Path
-
-from webaiprovider import AsyncClaudeWebAIProvider, WebAIAccount, WebAIProviderType
-
-
-async def main() -> None:
-    account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
-    async with AsyncClaudeWebAIProvider(account) as provider:
-        result = await provider.audio.transcribe(
-            Path("ses-kaydi.wav"),
-            language="tr",
-        )
-        print(result.text)
-
-
-asyncio.run(main())
+```c
+wp_owned_str_t limits_json = {0};
+if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
+    printf("Ses limitleri: %.*s\n", (int)limits_json.len, limits_json.data);
+    wp_owned_str_free(&limits_json);
+}
 ```
 
-### Senkron (`WebAIProvider`)
+Yerel ses oturumu açma ve kapatma `wp_audio_open_stream` ve `wp_audio_stream_destroy` (`include/webaiprovider/webaiprovider.h`) ile tanımlıdır ve `wp_ws_*` (`include/webaiprovider/transport.h`) üzerine oturur.
+
+### 2. Python (`webai-provider`)
 
 ```python
-from pathlib import Path
-
-from webaiprovider import ChatGPTWebAIProvider, WebAIAccount, WebAIProviderType
-
-account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
-with ChatGPTWebAIProvider(account) as provider:
-    result = provider.audio.transcribe(Path("ses-kaydi.wav"), language="tr")
-    print(result.text)
+limits = provider.audio.limits  # AudioLimits veri sınıfı
+print(limits.formats, limits.default_sample_rate, limits.max_duration_seconds, limits.max_bytes)
 ```
 
-WAV dosyalarında örnekleme hızı (`sample_rate`), kanal sayısı ve süre RIFF başlığından otomatik okunur. Çok kanallı PCM/WAV sesler otomatik olarak monoya indirilir; Gemini ek olarak PCM16/WAV girdilerini göndermeden önce otomatik olarak 16 kHz mono WAV formatına örnekler.
+### 3. Rust (`webaiprovider`)
 
-[Yukarı dön](#konu-dizini)
-
----
-
-## Canlı Parça Akışı ve Etkileşimli Oturumlar
-
-### `transcribe_stream(chunks, ...)`
-
-Sağlayıcıdan geçici (`partial`) veya kesinleşmiş (`final`) metin geldikçe artımlı `TranscriptionEvent` olayları üretir (`session_started`, `speech_started`, `partial`, `final`, `speech_stopped`, `done`, `warning`):
-
-```python
-async for event in provider.audio.transcribe_stream(
-    mikrofon_pcm16_parcalari(),
-    format="pcm16",
-    sample_rate=16000,
-    language="tr",
-):
-    if event.type in ("partial", "final"):
-        print(event.text)
+```rust
+let limits_json = client.audio().limits()?;
+// Veya asenkron (`AsyncClient`):
+// let limits_json = async_client.audio().limits().await?;
+println!("Ses limitleri JSON: {limits_json}");
 ```
 
-### `session(...)`
+### 4. Node.js (`webaiprovider`)
 
-Arayüzünüz mikrofon başlatma, parça gönderme (`send`), bitirip sonucu alma (`finish`) veya anında iptal (`cancel`) akışını yönettiğinde `provider.audio.session(...)` kullanın:
-
-```python
-async with provider.audio.session(format="pcm16", sample_rate=16000, language="tr") as sess:
-    await sess.send(pcm_parca_1)
-    await sess.send(pcm_parca_2)
-    result = await sess.finish()
-    print(result.text)
+```js
+const limitsJson = await client.audio.limits();
+console.log("Ses limitleri:", JSON.parse(limitsJson));
 ```
-
-`finish()` çağrılmadan `with` / `async with` bloğundan çıkıldığında otomatik olarak `cancel()` çalıştırılır ve bağlantı beklemeden kapatılır.
-
-[Yukarı dön](#konu-dizini)
-
----
-
-## Yerel İnceleme, Doğrulama ve Sınırlar
-
-Ağ bağlantısı açmadan önce yerel ses dosyasını inceleyebilir ve sağlayıcı limitlerine göre doğrulayabilirsiniz:
-
-```python
-limits = provider.audio.limits
-info = provider.audio.inspect(Path("kayit.wav"))
-validated = provider.audio.validate(Path("kayit.wav"))
-```
-
-- `inspect(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`: sihirli baytları (`WAV`, `WEBM_OPUS`, `OGG_VORBIS`, `OPUS`, `MP4_AAC`, `PCM16`) tanır, WAV başlığını okur ve `duration_seconds` hesaplar.
-- `validate(...) -> AudioInfo`: `provider.audio.limits` (desteklenen biçimler, `max_bytes`, `max_duration_seconds`) kurallarını denetler; uygunsuz, boş veya sınırı aşan seslerde `AudioValidationError` yükseltir.
 
 [Yukarı dön](#konu-dizini)
 
@@ -118,65 +64,95 @@ validated = provider.audio.validate(Path("kayit.wav"))
 
 ## Sağlayıcı Karşılaştırması ve Limitler
 
-Dört sağlayıcı da `Capability.TRANSCRIBE` yeteneğini ve ortak `provider.audio` arayüzünü sunar:
-
-| Sağlayıcı | Taşıma | Desteklenen Biçimler | Varsayılan Hız ve İstemci Limitleri | Dil ve Bağlam |
+| Sağlayıcı | Aktarım | Desteklenen Biçimler | Varsayılan Hız ve İstemci Limitleri | Dil ve Bağlam |
 | --- | --- | --- | --- | --- |
-| **ChatGPT** | WebSocket | `pcm16`, `wav` | `16000 Hz` · `300 sn` / `4 MiB` *(ifade başı 30 sn)* | Dil ipucu: Evet · Bağlam: Evet |
-| **Claude** | WebSocket | `pcm16`, `wav`, `opus` | `16000 Hz` · `600 sn` | Dil ipucu: Evet · Bağlam: Evet |
-| **Gemini** | WebChannel + S3 | `pcm16`, `wav`, `webm_opus`, `ogg_vorbis`, `mp4_aac` | `16000 Hz` *(otomatik yeniden örnekleme)* · `210 sn` / `30 sn` sessizlik | Dil ipucu: Evet *(ZH eşlenir)* · Bağlam: Hayır |
-| **Grok** | WebSocket | `pcm16`, `wav` | `16000 Hz` · İstemci süre/boyut sınırı yok | Otomatik algılama *(ipucu yok sayılır)* · Bağlam: Hayır |
+| **ChatGPT** | WebSocket | `pcm16`, `wav` | `16000 Hz` · `300 sn` / `4 MiB` *(ifade başı 30 sn)* | İpucu: Evet · Bağlam: Evet |
+| **Claude** | WebSocket | `pcm16`, `wav`, `opus` | `16000 Hz` · `600 sn` | İpucu: Evet · Bağlam: Evet |
+| **Gemini** | WebChannel + S3 | `pcm16`, `wav`, `webm_opus`, `ogg_vorbis`, `mp4_aac` | `16000 Hz` *(oto yeniden örnekleme)* · `210 sn` / `30 sn` sessizlik | İpucu: Evet *(ZH uyarlamalı)* · Bağlam: Hayır |
+| **Grok** | WebSocket | `pcm16`, `wav` | `16000 Hz` · İstemci süre/boyut sınırı yok | Oto algılama · Bağlam: Hayır |
 
 ### Uç Noktalar ve Hesap Notları
 
-- **Uç noktalar:** ChatGPT (`wss://chatgpt.com/backend-api/dictation/stream`), Claude (`wss://claude.ai/api/ws/speech_to_text/voice_stream`), Gemini (`speechs3proto2-pa.clients6.google.com/s3web/prod/streaming/channel`), Grok (`wss://grok.com/ws/v1/stt`).
-
-- **ChatGPT, Claude, Gemini, Grok:** Dakika başına kullanım sıklığı, eşzamanlı akış ve genel konuşma kotası sunucu tarafında web aboneliğinize göre belirlenir; sınır aşıldığında `RateLimited` hatası fırlatılır.
-- **Claude `4421` Yedek Bağlantısı:** Claude ilk `speech_backend=claudeai-speech` bağlantısını `4421` koduyla reddederse, `ClaudeAudio` / `AsyncClaudeAudio` `speech_backend` olmadan bir kez otomatik yeniden bağlanır ve önbelleğe alınan ilk ses parçalarını (640 KB'a kadar) tekrar gönderir.
-- **Gemini Kimlik Doğrulama ve Canlı Akış:** Gemini önyükleme HTML'inden alınan `VVlN6d` (`X-Goog-Api-Key`), `QrtxK` (`X-Goog-AuthUser`) alanları ve `SAPISID` çerezlerinden (`SAPISIDHASH`) yararlanır. `v2.3.1` itibarıyla canlı akış, kelime kelime anlık `partial` olayları için `intelligent-dictation` S3 servisini, `field 41 = 1` bayrağını ve arka plan parça birleştirmeyi (`~240 ms` / `8 KiB`) kullanır.
-
-[Yukarı dön](#konu-dizini)
-
----
-
-## Sağlayıcıya Özel Seçenekler
-
-Somut sağlayıcı sınıflarındaki (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider` ve `Async*` karşılıkları) `provider.audio` üzerinden sağlayıcıya özgü seçenekler tipli olarak kullanılabilir:
-
-- **ChatGPT (`ChatGPTAudio` / `AsyncChatGPTAudio`):**
-  - `conversation_id: str | None`, `parent_message_id: str | None`
-  - `vad_threshold: float = 0.5`, `prefix_padding_ms: int = 300`, `silence_duration_ms: int = 500`
-  - `transcript_delivery_mode: Literal["segment", "final_only"] = "segment"`
-  - `use_v2_stream: bool = False` *(`/backend-api/dictation/v2/stream` uç noktası)*
-- **Claude (`ClaudeAudio` / `AsyncClaudeAudio`):**
-  - `endpointing_ms: int = 300`, `utterance_end_ms: int = 1000`
-  - `stt_provider: str = "deepgram-nova3"`
-  - `conversation_id: str | None`, `organization_uuid: str | None`
-  - `use_conversation_engine: bool = True`
-- **Gemini (`GeminiAudio` / `AsyncGeminiAudio`):**
-  - `locale: str | None = None`
-  - `silence_timeout_seconds: float = 30.0`
-  - `auth_user: str | None = None` *(varsayılan olarak `WIZ_global_data` içindeki `QrtxK` kullanılır)*
-- **Grok (`GrokAudio` / `AsyncGrokAudio`):**
-  - `model: str = "grok-voice-transcribe-2.0"` *(`"grok-stt-2-fast"` desteklenir)*
-  - `endpointing_ms: int = 400`, `vad_threshold: float = 0.5`, `interim_results: bool = True`
+- **Uç Noktalar:** ChatGPT (`wss://chatgpt.com/backend-api/dictation/stream` veya `v2/stream`), Claude (`wss://claude.ai/api/ws/speech_to_text/voice_stream`), Gemini (`speechs3proto2-pa.clients6.google.com/s3web/prod/streaming/channel`), Grok (`wss://grok.com/ws/v1/stt`).
+- **Kota ve Sınırlar:** Sunucu hız sınırları, eşzamanlı akış limiti ve günlük dikte kotaları web hesabının düzeyine göre sunucu tarafından belirlenir (kısıtlamada `RateLimited` yükselir).
+- **Claude `4421` Yedeği:** Claude ilk `speech_backend=claudeai-speech` bağlantısını `4421` koduyla kapatırsa `ClaudeAudio` / `AsyncClaudeAudio` `speech_backend` olmadan bir kez daha bağlanır ve önbelleğe aldığı sesi (640 KB’a kadar) yeniden gönderir.
+- **Gemini Canlı Kelime Parçaları:** `SAPISIDHASH` (`SAPISID`) + `VVlN6d` (`X-Goog-Api-Key`) + `QrtxK` (`X-Goog-AuthUser`) bilgilerini otomatik çeker; `intelligent-dictation` S3 servisi ve arka plan parça birleştirme (`~240 ms` / `8 KiB`) ile kelime kelime anlık `partial` akışı üretir.
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-## Hata Yönetimi ve İptal
+## Python Konuşmayı Metne Çevirme Rehberi (`provider.audio`)
 
-| İstisna | Ne Zaman Yükseltilir |
+### Hızlı Başlangıç (`transcribe()` — Asenkron ve Senkron)
+
+```python
+import asyncio
+from pathlib import Path
+from webaiprovider import AsyncClaudeWebAIProvider, WebAIAccount, WebAIProviderType
+
+
+async def main() -> None:
+    account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
+    async with AsyncClaudeWebAIProvider(account) as provider:
+        result = await provider.audio.transcribe(Path("ses-notu.wav"), language="en")
+        print(result.text)
+
+
+asyncio.run(main())
+```
+
+Senkron kullanımda:
+
+```python
+from pathlib import Path
+from webaiprovider import ChatGPTWebAIProvider, WebAIAccount, WebAIProviderType
+
+account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
+with ChatGPTWebAIProvider(account) as provider:
+    result = provider.audio.transcribe(Path("ses-notu.wav"), language="tr")
+    print(result.text)
+```
+
+WAV girdilerinde örnekleme hızı, kanal sayısı ve süre RIFF başlığından okunur; çok kanallı PCM/WAV otomatik monoya indirgenir ve Gemini yüklemeden önce 16 kHz mono WAV biçimine dönüştürür.
+
+### Canlı Parça Akışı ve Etkileşimli Oturumlar (`transcribe_stream` ve `session`)
+
+- `transcribe_stream(chunks, ...)` kısmi ve kesin metinleri `TranscriptionEvent` olarak anında akıtır (`session_started`, `speech_started`, `partial`, `final`, `speech_stopped`, `done`, `warning`).
+- `session(...)` bas-konuş (push-to-talk) arayüzleri için `send(chunk)`, `finish()` ve `cancel()` kontrolü verir (`finish()` çağrılmadan bloktan çıkılırsa `cancel()` otomatik tetiklenir):
+
+```python
+async with provider.audio.session(format="pcm16", sample_rate=16000, language="en") as sess:
+    await sess.send(pcm_chunk_1)
+    await sess.send(pcm_chunk_2)
+    result = await sess.finish()
+    print(result.text)
+```
+
+### Yerel İnceleme ve Doğrulama (`inspect`, `validate`)
+
+- `provider.audio.inspect(Path("recording.wav")) -> AudioInfo`: Sihirli baytları (`WAV`, `WEBM_OPUS`, `OGG_VORBIS`, `OPUS`, `MP4_AAC`, `PCM16`), WAV başlığını ve süreyi ağ bağlantısı açmadan çözümler.
+- `provider.audio.validate(...) -> AudioInfo`: `provider.audio.limits` kurallarını denetler; uygunsuz durumda `AudioValidationError` yükseltir.
+
+### Sağlayıcıya Özel Seçenekler
+
+- **ChatGPT (`ChatGPTAudio` / `AsyncChatGPTAudio`):** `conversation_id`, `parent_message_id`, `vad_threshold=0.5`, `prefix_padding_ms=300`, `silence_duration_ms=500`, `transcript_delivery_mode="segment"`, `use_v2_stream=False`.
+- **Claude (`ClaudeAudio` / `AsyncClaudeAudio`):** `endpointing_ms=300`, `utterance_end_ms=1000`, `stt_provider="deepgram-nova3"`, `conversation_id`, `organization_uuid`, `use_conversation_engine=True`.
+- **Gemini (`GeminiAudio` / `AsyncGeminiAudio`):** `locale=None`, `silence_timeout_seconds=30.0`, `auth_user=None` *(varsayılan `QrtxK`)*.
+- **Grok (`GrokAudio` / `AsyncGrokAudio`):** `model="grok-voice-transcribe-2.0"` *(veya `"grok-stt-2-fast"`)*, `endpointing_ms=400`, `vad_threshold=0.5`, `interim_results=True`.
+
+### Ses Hataları ve İptal
+
+| İstisna | Ne Zaman Yükseltilir? |
 | --- | --- |
-| `AudioValidationError` *(`ContentError` alt sınıfı)* | Boş girdi, bozuk WAV, hizasız PCM16 baytı, desteklenmeyen biçim, geçersiz parametre veya `max_bytes` / `max_duration_seconds` aşımı. |
-| `TranscriptionError` *(`WebAIProviderError` alt sınıfı)* | Sunucu STT/dikte hata karesi (`session.error`, `transcript.failed`, `TranscriptError`, Gemini S3 durum `2`) veya beklenmeyen protokol/transport hatası. `.provider`, `.code` ve `.fatal` alanlarını taşır. |
-| `AccountPaused` | Eksik/süresi dolmuş oturum çerezi, eksik ChatGPT `accessToken` veya HTTP `401`/`403` reddi. |
-| `RateLimited` | Sunucu kotası, hız sınırı veya eşzamanlılık kısıtı (`429` / hız sınırı kodları). |
+| `AudioValidationError` *(`ContentError` alt sınıfı)* | Boş girdi, bozuk WAV, hizasız PCM16 baytları, desteklenmeyen biçim veya aşılan `max_bytes` / `max_duration_seconds`. |
+| `TranscriptionError` *(`WebAIProviderError` alt sınıfı)* | Uzak STT hata çerçevesi (`session.error`, `transcript.failed`, `TranscriptError`, Gemini S3 status `2`) veya protokol hatası (`.provider`, `.code`, `.fatal`). |
+| `AccountPaused` | Eksik/geçersiz çerez, eksik ChatGPT `accessToken` veya HTTP `401`/`403`. |
+| `RateLimited` | Dikte kotası veya eşzamanlılık sınırı (`429`). |
 | `FeatureUnavailable` | Sağlayıcı `Capability.TRANSCRIBE` desteklemiyorsa. |
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-[← Önceki: 06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · [Belge Haritası](README.md) · **Sonraki:** [08 · Hızlı API Başvuru Kartı →](api-reference.md)
+[← Önceki: 06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) · **Sonraki:** [08 · Çok Dilli API Başvuru Kartı →](api-reference.md)

@@ -1,233 +1,323 @@
 [← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md)
 
-# 08 · Quick API Reference
+# 08 · Multi-Language API Reference (v3.0.0)
 
-Everyday constructors, collection operations, stream events, and exceptions. For walkthroughs and examples, see the [Documentation Map](README.md); for the full list of root exports, see the [package entrypoint](../../webaiprovider/__init__.py).
+Complete API reference organized by functional domain. Within every domain, interfaces appear in unified order: **C (`C99 ABI` & `C++20`) → Python (`webai-provider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, followed by the optional **`browser-auth`** add-ons.
 
 ---
 
 ## Contents
 
-- [Accounts and Credential Stores](#accounts-and-credential-stores)
-- [Providers and Lifecycle](#providers-and-lifecycle)
-- [Chats and Collection Queries](#chats-and-collection-queries)
-- [Messages, Attachments, and Responses](#messages-attachments-and-responses)
-- [Tools and Deep Research](#tools-and-deep-research)
-- [Stream Operations, Events, and Hooks](#stream-operations-events-and-hooks)
-- [Models and Effort Selection](#models-and-effort-selection)
-- [Projects and Project Attachments](#projects-and-project-attachments)
-- [Audio and Speech-to-Text](#audio-and-speech-to-text)
-- [Transport, Frame Decoders, and Timing](#transport-frame-decoders-and-timing)
-- [Exceptions](#exceptions)
+- [Version & Core Runtime (`Runtime` / `CancelToken` / `Allocator`)](#version--core-runtime-runtime--canceltoken--allocator)
+- [Accounts, Cookies & Policies](#accounts-cookies--policies)
+- [Browser Auth Add-ons (`browser-auth`)](#browser-auth-add-ons-browser-auth)
+- [Client & Provider Sessions](#client--provider-sessions)
+- [Chats, Streaming & Branching](#chats-streaming--branching)
+- [Python Collection & Rich Message Models](#python-collection--rich-message-models)
+- [Models & Projects](#models--projects)
+- [Tools & Deep Research](#tools--deep-research)
+- [Audio & Speech-to-Text](#audio--speech-to-text)
+- [Transport, WebSockets, Frame Decoders, LZ4 & Sentinel](#transport-websockets-frame-decoders-lz4--sentinel)
+- [Errors & Status Codes](#errors--status-codes)
 
 ---
 
-## Accounts and Credential Stores
+## Version & Core Runtime (`Runtime` / `CancelToken` / `Allocator`)
 
-```python
-from webaiprovider import (
-    WebAIAccount,
-    CredentialStore,
-    FileCredentialStore,
-    MemoryCredentialStore,
-    WebAIProviderType,
-)
-```
+### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`).
-- `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`
-  - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None) -> WebAIAccount`
-  - `WebAIAccount.from_login(provider, *, browser=None, timeout=300.0, id=None, name=None) -> WebAIAccount`
-  - `WebAIAccount.from_cookies(provider, cookies, *, id=None, name=None) -> WebAIAccount`
-  - `WebAIAccount.default_browser() -> str | None`
-  - `WebAIAccount.fingerprint_for(provider, data) -> str | None`
-  - `account.session_fingerprint() -> str | None`
-  - `account.same_session(other) -> bool`
-  - `account.store() -> CredentialStore`
-- `CredentialStore` *(Protocol)*: `load() -> dict`, `save(value: dict) -> None`, `exists() -> bool`, `delete() -> None`
-- `FileCredentialStore(path)`: `save(value, *, ensure_ascii=False, newline=False)` *(1 MiB max, atomic, `0o600`)*
-- `MemoryCredentialStore(initial=None)`
+- **Versioning:** `WP_VERSION_STRING` (`"3.0.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Views & Owned Buffers:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
+- **Allocator:** `wp_allocator_t` *(custom `alloc`, `realloc`, `free`, `userdata`)*
+- **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`
+- **Cancellation:** `wp_cancel_token_create(alloc, &tok, &err)`, `wp_cancel_token_create_child(parent, alloc, &child, &err)`, `wp_cancel_token_cancel(tok)`, `wp_cancel_token_is_cancelled(tok)`, `wp_cancel_token_destroy(tok)`
+- **C++20 RAII (`include/webaiprovider/webaiprovider.hpp`):** `wp::Runtime`, `wp::CancelToken`, `wp::Account`, `wp::Client`, `wp::SseDecoder`, `wp::JspbDecoder`, `wp::Result<T>`, `wp::Error`
+
+### 2. Python (`webaiprovider`)
+
+- **Core C99 Accelerator:** Managed lazily by `webaiprovider._native_bridge` (`has_native_core()`, `default_runtime()` via `webaiprovider._core`)
+- **Timing & Diagnostics (`webaiprovider.core.timing`):** `SendTiming(provider_id="unknown")`, `use_send_timing(timing)`, `current_send_timing()`
+- **Operations:** Cooperative cancellation handled on `MessageOperation.cancel()` / `AsyncMessageOperation.cancel()`
+
+### 3. Rust (`webaiprovider`)
+
+- **Versioning:** `abi_version() -> u32`, `version_string() -> &'static str`
+- **Runtime:** `Runtime::new() -> Result<Self>`, `Runtime::with_worker_threads(worker_threads: u32) -> Result<Self>` *(`Clone + Send + Sync`)*
+- **Cancellation:** `CancelToken::new()`, `child() -> Result<CancelToken>`, `cancel()`, `is_cancelled() -> bool`, `raw() -> *mut sys::wp_cancel_token_t` *(`Clone + Send + Sync`)*
+- **Runtime-Agnostic Helper:** `spawn_c_task(cancel_on_drop: Option<CancelToken>, work) -> impl Future<Output = Result<T>> + Send + 'static`
+- **Raw ABI module:** `webaiprovider::sys` *(all `wp_*` types and functions)*
+
+### 4. Node.js (`webaiprovider`)
+
+- **Versioning:** `abiVersion(): number`, `versionString(): string`
+- **Runtime:** `new Runtime(workerThreads?: number)`
+- **Cancellation:** `new CancelToken()`, `.child(): CancelToken`, `.cancel(): void`, `.isCancelled(): boolean`
 
 [Back to top](#contents)
 
 ---
 
-## Providers and Lifecycle
+## Accounts, Cookies & Policies
+
+### 1. C (`C99 ABI`)
+
+- `wp_provider_type_t`: `WP_PROVIDER_UNKNOWN (0)`, `WP_PROVIDER_CHATGPT (1)`, `WP_PROVIDER_CLAUDE (2)`, `WP_PROVIDER_GEMINI (3)`, `WP_PROVIDER_GROK (4)`
+- `wp_provider_type_parse(str, &out)` · `wp_provider_type_name(provider) -> wp_str_view_t`
+- `wp_cookie_policy_get(provider, &wp_cookie_policy_info_t, &err)` · `wp_cookie_policy_validate(provider, &wp_kv_list_t, &err)`
+- `wp_account_options_t` · `wp_account_options_init(&opts)` · `wp_account_create(rt, &opts, &acc, &err)` · `wp_account_destroy(acc)`
+- Inspection: `wp_account_provider(acc)`, `wp_account_id(acc)`, `wp_account_name(acc)`, `wp_account_session_fingerprint(acc, &wp_owned_str_t, &err)`
+
+### 2. Python (`webaiprovider`)
+
+- `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`)
+- `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`:
+  - `WebAIAccount.from_cookies(provider, cookies, *, id=None, name=None) -> WebAIAccount`
+  - `WebAIAccount.fingerprint_for(provider, data) -> str | None`
+  - `account.session_fingerprint() -> str | None` · `account.same_session(other) -> bool` · `account.store() -> CredentialStore`
+- `CredentialStore` *(Protocol)*: `load() -> dict`, `save(value) -> None`, `exists() -> bool`, `delete() -> None`
+- `FileCredentialStore(path)` *(max 1 MiB, atomic `0o600`)* · `MemoryCredentialStore(initial=None)`
+
+### 3. Rust (`webaiprovider`)
+
+- `ProviderType`: `ChatGPT`, `Claude`, `Gemini`, `Grok` *(implements `FromStr` and `as_str()`)*
+- `cookie_policy_info(provider) -> Result<CookiePolicyInfo>` · `cookie_policy_validate(provider, cookies: &[(&str, &str)]) -> Result<()>`
+- `AccountOptions<'a> { id, name, is_active }`
+- `Account::from_cookies(runtime, provider, cookies)` · `Account::with_options(runtime, provider, cookies, options)`
+- `.provider() -> Option<ProviderType>` · `.id() -> String` · `.name() -> String` · `.session_fingerprint() -> Result<String>`
+
+### 4. Node.js (`webaiprovider`)
+
+- `ProviderType`: `Unknown`, `ChatGPT`, `Claude`, `Gemini`, `Grok`
+- `cookiePolicyInfo(provider)` · `cookiePolicyValidate(provider, cookies)`
+- `new Account(runtime, provider, cookies, options?: { id?: string; name?: string; isActive?: boolean })`
+- `.id: string` · `.provider: number` · `.sessionFingerprint(): string`
+
+[Back to top](#contents)
+
+---
+
+## Browser Auth Add-ons (`browser-auth`)
+
+All desktop browser extraction functions are cleanly isolated outside core for mobile/server stripping (`WP_BUILD_ADDONS=OFF`):
+
+### 1. C (`include/webaiprovider/browser_auth.h`)
+
+- `WP_BROWSER_AUTH_ABI_VERSION` (`1u`) · `wp_browser_auth_abi_version()`
+- Structs: `wp_browser_profile_t`, `wp_browser_profile_list_t`, `wp_browser_cookie_entry_t`, `wp_browser_cookie_list_t`
+- `wp_browser_list_profiles(browser, &out_profiles, &err)` · `wp_browser_profile_list_free(&list)`
+- `wp_browser_extract_cookies(provider, browser, &out_cookies, &err)` · `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &out_cookies, &err)`
+- `wp_browser_cdp_extract_cookies(rt, provider, cdp_http_url, timeout_ms, cancel_token, alloc, &out_cookies, &err)`
+- `wp_browser_cookie_list_free(&list)`
+
+### 2. Python (`webaiprovider` & `webaiprovider-browser-auth`)
+
+- High-level `WebAIAccount` helpers:
+  - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None)`
+  - `WebAIAccount.from_login(provider, *, browser=None, timeout=300.0, id=None, name=None)`
+  - `WebAIAccount.default_browser() -> str | None`
+- Optional add-on package `webaiprovider_browser_auth`:
+  - `has_native_addon() -> bool`, `abi_version() -> int`
+  - `BrowserProfile`, `BrowserCookie`
+  - `list_profiles(browser=None)`, `extract_cookies(provider, browser=None)`, `extract_cookies_from_profile(provider, browser, profile_dir)`, `cdp_extract_cookies(provider, cdp_http_url, timeout_ms=10000)`
+
+### 3. Rust (`webaiprovider-browser-auth`)
+
+- `abi_version() -> u32`
+- Structs: `BrowserProfile { family, browser, id, name, cookies_path, key_file_path }`, `BrowserCookie { name, value, domain, path, expires_unix, secure }`
+- **Sync:** `list_profiles(Option<&str>)`, `extract_cookies(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`
+- **Async (runtime-agnostic):** `list_profiles_async(Option<&str>)`, `extract_cookies_async(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile_async(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies_async(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`
+
+### 4. Node.js (`@webaiprovider/browser-auth`)
+
+- `abiVersion(): number`
+- Types: `BrowserProfile`, `BrowserCookie`
+- `listProfiles(browserSelector?: string): Promise<BrowserProfile[]>`
+- `extractCookies(provider: number | string, browserSelector?: string, profileId?: string): Promise<BrowserCookie[]>`
+- `extractCookiesFromProfile(provider: number | string, family: string, cookiesPath: string, keyFilePath?: string): Promise<BrowserCookie[]>`
+- `cdpExtractCookies(provider: number | string, cdpHttpUrl: string, timeoutMs?: number): Promise<BrowserCookie[]>`
+
+[Back to top](#contents)
+
+---
+
+## Client & Provider Sessions
+
+### 1. C (`C99 ABI`)
+
+- `wp_client_options_t` *(contains `wp_transport_config_t transport`, `origin_override`)* · `wp_client_options_init(&opts)`
+- `wp_client_create(rt, account, &opts, &client, &err)` · `wp_client_open(client, &err)` · `wp_client_close(client, &err)` · `wp_client_destroy(client)`
+- `wp_client_lifecycle_state(client)` · `wp_client_provider(client)` · `wp_client_capabilities(client) -> uint64_t` · `wp_client_has_capability(client, wp_capability_t) -> int`
+- `wp_lifecycle_state_name(state)` · `wp_capability_name(cap)`
+
+### 2. Python (`webaiprovider`)
 
 | Class | Constructor Signature |
 | --- | --- |
 | `WebAIProvider` / `AsyncWebAIProvider` | `(account, *, type=None, transport=None)` |
 | `ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider` | `(account, *, type=None, session: BrowserSession \| None = None, client_factory=None, transport=None)` |
 | `ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider` | `(account, *, type=None, transport=None)` |
-| `GeminiWebAIProvider` | `(account, *, type=None, client_factory=None, notebooks: GeminiNotebooks \| None = None, transport=None)` |
-| `AsyncGeminiWebAIProvider` | `(account, *, type=None, client_factory=None, notebooks: AsyncGeminiNotebooks \| None = None, transport=None)` |
+| `GeminiWebAIProvider` / `AsyncGeminiWebAIProvider` | `(account, *, type=None, client_factory=None, notebooks: GeminiNotebooks \| AsyncGeminiNotebooks \| None = None, transport=None)` |
 | `GrokWebAIProvider` / `AsyncGrokWebAIProvider` | `(account, *, type=None, client_factory=None, transport=None)` |
 
-`WebAIProvider(account)` and `AsyncWebAIProvider(account)` select the concrete implementation based on the account type. Import the concrete class directly when you want IDE completion for provider-specific options—such as `memory_share` on ChatGPT projects. See [04 · Provider Guides](provider-guides.md) for details.
-
-**Shared properties and methods (async variants `await` I/O calls):**
 - Properties: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`
-- `open() -> Self`, `close() -> None` (`with` / `async with`)
-- `ask(prompt, *, model=None, attachments=None) -> Response`
-- `authenticate() -> SessionStatus`, `session_status() -> SessionStatus`, `forget_session() -> SessionStatus` (`from webaiprovider.accounts.status import SessionState, SessionStatus`)
-- `attachment_policy() -> dict | None`
-- `upload_file(path) -> dict[str, Any]`, `conversation_attachment_count(conversation_id) -> int | None`
-- `project_options(project_id=None) -> ProjectOptions`, `update_project(project: ProjectData) -> ProjectData`
-- `LifecycleState`: `CREATED`, `OPENING`, `OPEN`, `OPEN_FAILED`, `CLOSING`, `CLOSED`, `CLOSE_FAILED`
-- `Capability`: `CHAT`, `TEMPORARY`, `HISTORY`, `RENAME`, `DELETE`, `AUTH`, `ATTACHMENTS`, `RESOURCES`, `PROJECTS`, `PROJECT_CREATE`, `PROJECT_UPDATE`, `PROJECT_DELETE`, `PROJECT_MEMBERSHIP`, `MODELS`, `EFFORT`, `MESSAGE_EDIT`, `MESSAGE_RETRY`, `CHAT_BRANCH`, `WEB_SEARCH`, `IMAGE_GENERATION`, `DEEP_RESEARCH`, `TRANSCRIBE` *(Note: `EFFORT` is supported by ChatGPT, Claude, and Gemini; not Grok.)*
+- Lifecycle & Actions: `open()`, `close()`, `ask(prompt, *, model=None, attachments=None) -> Response`, `authenticate() -> SessionStatus`, `session_status() -> SessionStatus`, `forget_session() -> SessionStatus`, `attachment_policy()`, `upload_file(path)`, `conversation_attachment_count(conversation_id)`, `project_options()`, `update_project(project)`
+
+### 3. Rust (`webaiprovider`)
+
+- **Sync (`Client` — `Send + Sync`):** `ClientOptions`, `Client::create(&rt, &account)`, `Client::create_with_options`, `open(&mut self)`, `close(&mut self)`, `into_async(self)`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, sub-views `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
+- **Async (`AsyncClient` — `Clone + Send + Sync + 'static`, runtime-agnostic):** `AsyncClient::create(&rt, &account)`, `AsyncClient::create_with_options`, `AsyncClient::from_client`, `open(&self).await`, `close(&self).await`, `sync_client()`, `into_sync(self)`, sub-views returning `'static` futures / `ChatStream`: `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
+
+### 4. Node.js (`webaiprovider`)
+
+- `new Client(runtime, account, options?: { originOverride?, allowPrivateIps?, verifyTls?, connectTimeoutMs?, readTimeoutMs? })`
+- `await client.open()` · `await client.close()`
+- `lifecycleState()` · `provider()` · `hasCapability(cap)`
+- Sub-views: `.chats`, `.models`, `.projects`, `.audio`, `.research`
+
+### Shared Enums (`Capability` & `LifecycleState`)
+
+- **`LifecycleState`:** `Created (0)`, `Opening (1)`, `Open (2)`, `OpenFailed (3)`, `Closing (4)`, `Closed (5)`, `CloseFailed (6)`
+- **`Capability`:** `Chat (1)`, `Temporary (2)`, `History (3)`, `Rename (4)`, `Delete (5)`, `Auth (6)`, `Attachments (7)`, `Resources (8)`, `Projects (9)`, `ProjectCreate (10)`, `ProjectUpdate (11)`, `ProjectDelete (12)`, `ProjectMembership (13)`, `Models (14)`, `Effort (15)`, `MessageEdit (16)`, `MessageRetry (17)`, `ChatBranch (18)`, `WebSearch (19)`, `ImageGeneration (20)`, `DeepResearch (21)`, `Transcribe (22)`
 
 [Back to top](#contents)
 
 ---
 
-## Chats and Collection Queries
+## Chats, Streaming & Branching
 
-Remote collections fetch records from the provider. A response's `parts`, `sources`, and `artifacts` collections read the in-memory response snapshot—listing a source or artifact does not download its linked remote file.
+### 1. C (`C99 ABI`)
 
-**Shared collection queries:**
-- `list(predicate=None, *, limit=50, **options) -> list[T]` *(local `Collection` and `ModelsCollection` default to `limit=None`)*
-- `get(item_id, /) -> T`
-- `first(predicate=None, /, **options) -> T | None` · `last(...)` · `single(...)`
-- `find(query, /, *, exact=False, startswith=False, endswith=False, single=False, last=False, **options) -> T | None`
-- `search(query, /, *, exact=False, startswith=False, endswith=False, limit=None, **options) -> list[T]`
+- `wp_chat_send_options_t` (`prompt`, `chat_id`, `model`, `effort`, `tool`, `temporary`, `cancel_token`) · `wp_chat_send_options_init(&opts)`
+- `wp_chats_send_stream(client, &opts, cb, userdata, &timing_out, &err)`
+- `wp_chats_list_page(client, cursor, limit, &out_json, &err)`
+- `wp_chats_get(client, chat_id, &out_json, &err)`
+- `wp_chats_rename(client, chat_id, title, &err)`
+- `wp_chats_delete(client, chat_id, &err)`
+- `wp_chats_branch(client, chat_id, message_id, &out_json, &err)`
+- `wp_stream_event_t` (`kind`, `operation_state`, `part_id`, `text`, `metadata_json`, `research_status`) · `wp_timing_snapshot_t`
 
-**`ChatsCollection` / `AsyncChatsCollection`:**
-- `create(title="New Chat", *, project=None, temporary=False)`
-- `get(item_id, /, *, include_projects=False, metadata_only=False)`
-- `get_with_responses(item_id, /, *, limit=50, include_projects=False) -> tuple[Chat, list[Response]]`
-- `list(predicate=None, *, limit=50, include_projects=False)`
-- `update(chat, *, title=None)` · `delete(chat) -> None`
+### 2. Python (`webaiprovider`)
 
-**`Chat` / `AsyncChat`:**
-- `ask(prompt, *, model=None, attachments=None, tool=None, tool_timeout=None, **metadata)` *(Sync: `Response`, Async: `AsyncMessageOperation`)*
-- `stream(prompt, *, model=None, attachments=None, tool=None, tool_timeout=None, **metadata)`
-- `prepare() -> None` · `get(item_id) -> Response` · `rename(title)` · `delete()` · `download(target) -> bytes`
-- `branch(message_id, *, title=None)` *(`ChatGPTChat`, `GeminiChat`)*
-- `move_to(project)` *(`ChatGPTChat`: `Project | str | None`; `ClaudeChat`, `GrokChat`: `Project | str`)*
-
-[Back to top](#contents)
-
----
-
-## Messages, Attachments, and Responses
-
-- **`Attachment`:** `Attachment(id, name, media_type=None, remote_url=None, *, path=None, content=None, mime_type=None, size=None, metadata=None)`, `from_path(path, *, name=None, mime_type=None)`, `from_bytes(data, name, *, mime_type=None)`, `from_text(text, name, *, mime_type="text/plain", id=None, metadata=None)`, `read_bytes() -> bytes`
-- **`AttachmentPolicy`** (`webaiprovider.resources.message.attachment`): Describes upload constraints. The public `provider.attachment_policy()` method returns a dictionary or `None`.
-- **`Attachments`:** `create(item, *, name=None, mime_type=None)`, `update(target, *, name=None, mime_type=None)`, `delete(target) -> bool`, `total_size -> int`
-- **`Message` / `AsyncMessage`:** `(content="", *, role="user", id=None, remote_id=None, attachments=None, model=None, metadata=None, chat=None, response=None)` · `text`, `response`, `sources`, `artifacts`, `edit(new_content, *, model=None)`
-- **`Response`:** `id`, `remote_id`, `text`, `parts -> ResponseParts` (`ThinkingPart`, `ToolPart`, `TextPart`), `message`, `model`, `sources`, `artifacts`, `research -> ResearchState | None`, `timing`, `metadata`, `chat`, `retry(*, model=None, **options)`, `branch(*, title=None)`, `start_research(*, timeout=None)`, `pause_research()`, `cancel_research()`, `wait_research(*, timeout=None)`
-- **`Source`:** `(id, url, title="", snippet="", kind="web", cited=None, metadata={})`
-- **`Artifact`:** `(id, kind, name, mime_type="application/octet-stream", size=None, download_url=None, content=None, metadata={})`, `read_bytes() -> bytes`, `read_text(encoding="utf-8") -> str`, `save(path) -> Path`, `files_from`
-- **`TimingMetrics`:** `(started_at=0.0, first_token_at=None, completed_at=None, first_token_ms=None, duration_ms=0.0, metrics={})`
-- **`ResponsesCollection` / `AsyncResponsesCollection`:** `create(message, *, model=None, attachments=None, tool=None, tool_timeout=None, **metadata)`, `edit(target, new_content, *, model=None, **options)`, `update(target, *, content=None, model=None, **options)`, `retry(target, *, model=None, **options)`, `list(predicate=None, *, limit=50, fresh=False)`, `delete(target)` *(local drafts only)*
-
-[Back to top](#contents)
-
----
-
-## Tools and Deep Research
-
-See [06 · Tools and Deep Research](tools-and-deep-research.md) for capability matrices and usage examples.
-
-- **Tools (`from webaiprovider import ...`):** `Tool`, `WebSearchTool()`, `ImageGenerationTool()`, `DeepResearchTool(auto_start=False)`
-- **Gemini Tool (`from webaiprovider.providers.gemini import ...`):** `GeminiDeepResearchTool(auto_start=False, sources=DeepResearchSources.WEB)`, `DeepResearchSources` (`WEB`, `CHAT`, `WEB_AND_CHAT`)
-- **Research Models (`from webaiprovider import ...`):** `ResearchStatus` (`PLANNING`, `WAITING_FOR_APPROVAL`, `RUNNING`, `PAUSED`, `COMPLETED`, `CANCELLED`, `FAILED`), `ResearchPlan(plan_id=None, title="", steps=(), countdown_seconds=None)`, `ResearchState(status, session_id=None, plan=None, conversation_id=None, message_id=None, metadata={})`
-
-[Back to top](#contents)
-
----
-
-## Stream Operations, Events, and Hooks
-
+- **`ChatsCollection` / `AsyncChatsCollection`:** `create(title="New Chat", *, project=None, temporary=False)`, `get(item_id, /, *, include_projects=False, metadata_only=False)`, `get_with_responses(item_id, /, *, limit=50, include_projects=False)`, `list(predicate=None, *, limit=50, include_projects=False)`, `update(chat, *, title=None)`, `delete(chat)`, plus `first()`, `last()`, `single()`, `find()`, `search()`
+- **`Chat` / `AsyncChat`:** `ask(...)`, `stream(...)`, `prepare()`, `get(item_id)`, `rename(title)`, `delete()`, `download(target)`, `branch(message_id, *, title=None)` *(ChatGPT/Gemini)*, `move_to(project)` *(ChatGPT/Claude/Grok)*
 - **`MessageOperation` / `AsyncMessageOperation`:** `stream()`, `wait()`, `start()`, `wait_for(event_kind, *, timeout=None, after=None)`, `cancel()`, `state`, `response`, `hook_results`
-- **`OperationState`:** `PENDING`, `PREPARING`, `SENDING`, `STREAMING`, `COMPLETED`, `FAILED`, `CANCELLED`
-- **`OperationEvent` → `StreamEvent`:**
-  - `THINKING_BEGIN` → `ThinkingBegin(part_id=None)`
-  - `THINKING_DELTA` → `ThinkingDelta(delta="", part_id=None)`
-  - `THINKING_REPLACE` → `ThinkingReplace(text="", part_id=None)`
-  - `THINKING_END` → `ThinkingEnd(text="", part_id=None)`
-  - `OUTPUT_BEGIN` → `OutputBegin(part_id=None)`
-  - `OUTPUT_DELTA` → `OutputDelta(delta="", part_id=None)`
-  - `OUTPUT_REPLACE` → `OutputReplace(text="", part_id=None)`
-  - `OUTPUT_END` → `OutputEnd(text="", part_id=None)`
-  - `TOOL_EVENT` → `ToolEvent(part_id=None, tool="", role="tool", text="", delta="", content_type=None, recipient=None, metadata={})`
-  - `GENERATION_END` → `GenerationEnd()`
-  - `VERIFICATION_BEGIN` → `VerificationBegin()`
-  - `RESPONSE_PARTS_RESOLVED` → `ResponsePartsResolved(parts=())`
-  - `SOURCE_DISCOVERED` → `SourceDiscovered(source=...)`
-  - `ARTIFACT_DISCOVERED` → `ArtifactDiscovered(artifact=...)`
-  - `RESEARCH_PLAN_READY` → `ResearchPlanReady(plan=..., state=...)`
-  - `RESEARCH_PROGRESS` → `ResearchProgressEvent(status=..., message="", state=None)`
-  - `STATUS_TERMINAL` → `TerminalStatus(status="completed", error=None)`
-- **`OperationHooks` / `AsyncOperationHooks`:** `on(event_name, handler=None)`, `add(...)`, `before(...)`, `on_success(...)`, `on_error(...)`, `on_cancelled(...)`, `on_finally(...)`
-- **`EventBus` / `AsyncEventBus`:** `subscribe(callback, *, event_filter=None, event_type=None, predicate=None, routing_key=None, once=False, times=None, replay=0)` · `EventFilter(event_type=None, predicate=None)` · `EventEnvelope`
+- **`OperationHooks` / `AsyncOperationHooks`:** `on()`, `add()`, `before()`, `on_success()`, `on_error()`, `on_cancelled()`, `on_finally()`
+- **`EventBus` / `AsyncEventBus`:** `subscribe(callback, *, event_filter=None, event_type=None, predicate=None, routing_key=None, once=False, times=None, replay=0)` · `EventFilter` · `EventEnvelope`
+
+### 3. Rust (`webaiprovider`)
+
+- **Sync:** `ChatSendOptions<'a>`, `client.chats()` (`send_stream`, `list_page`, `get`, `rename`, `delete`, `branch`), `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+- **Async (runtime-agnostic):** `AsyncChatSendOptions` *(implements `From<&ChatSendOptions<'_>>` preserving `cancel_token`)*, `async_client.chats()`:
+  - `stream(prompt, &AsyncChatSendOptions) -> ChatStream` (`next().await`, `collect_text().await`, `finish().await`, `try_next()`, `cancel()`, `timing()`, auto-cancels on `Drop`)
+  - `send_stream(prompt, &AsyncChatSendOptions, on_event).await` · `list_page(cursor, limit).await` · `get(chat_id).await` · `rename(chat_id, title).await` · `delete(chat_id).await` · `branch(chat_id, message_id).await`
+
+### 4. Node.js (`webaiprovider`)
+
+- `client.chats`:
+  - `stream(prompt, options?): AsyncGenerator<StreamEvent>`
+  - `sendStream(prompt, onEvent, options?): Promise<TimingSnapshot>`
+  - `listPage(cursor?, limit?): Promise<string>`
+  - `get(chatId): Promise<string>`
+  - `rename(chatId, title): Promise<void>`
+  - `delete(chatId): Promise<void>`
+  - `branch(chatId, messageId): Promise<string>`
 
 [Back to top](#contents)
 
 ---
 
-## Models and Effort Selection
+## Python Collection & Rich Message Models
 
-- `Models`: `AUTO`, `LOW`, `MEDIUM`, `HIGH`
-- `ModelsCollection` / `AsyncModelsCollection` *(default `ttl = 300.0` s)*: `list`, `get`, `find`, `search`, `resolve(target) -> ModelSelection`, `refresh()`
-- `ModelRef(provider, id, name="", *, efforts=EffortSet, rank=None, metadata={})`: `default_effort_id`, `select(effort=None) -> ModelSelection`
-- `EffortRef(provider, model_id, id, name="", rank=None, metadata={})`
-- `ModelSelection(model, effort=None)`
-- Static catalogs: `ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`
-
-[Back to top](#contents)
-
----
-
-## Projects and Project Attachments
-
-- **`ProjectsCollection` / `AsyncProjectsCollection`:** `create(title, *, instruction=None)` *(`ChatGPTProjectsCollection.create` adds `memory_share=True`)*, `update(project, *, title=None, instruction=None)`, `delete(project)` + standard collection queries
-- **`Project` / `AsyncProject`:** `id`, `remote_id`, `title`, `instruction` (`get()`, `edit(text)`, `clear()`), `chats`, `attachments`, `rename(title)`, `delete()`
-- **`ProjectAttachments` / `AsyncProjectAttachments`:** `create(file_or_data, resource_type=None, *, name=None, mime_type=None, **options)`, `create_many(*items)`, `delete(attachment)`, `delete_many(*attachments)`, `download(attachment)`, `update(attachment, **options)` + standard queries
+- **Common Python Query Surface:** `list(predicate=None, *, limit=50, **options)` *(local `Collection` / `ModelsCollection` default `limit=None`)*, `get(item_id)`, `first(...)`, `last(...)`, `single(...)`, `find(query, *, exact=False, startswith=False, endswith=False, single=False, last=False, **options)`, `search(...)`
+- **`Attachment` & `Attachments`:** `Attachment.from_path(...)`, `from_bytes(...)`, `from_text(...)`, `read_bytes()` · `Attachments`: `create`, `update`, `delete`, `total_size`
+- **`Message` / `AsyncMessage`:** `text`, `response`, `sources`, `artifacts`, `edit(new_content, *, model=None)`
+- **`Response`:** `id`, `remote_id`, `text`, `parts -> ResponseParts` (`ThinkingPart`, `ToolPart`, `TextPart`), `message`, `model`, `sources` (`Source`), `artifacts` (`Artifact`: `read_bytes()`, `read_text()`, `save()`), `research`, `timing` (`TimingMetrics`), `metadata`, `chat`, `retry()`, `branch()`, `start_research()`, `pause_research()`, `cancel_research()`, `wait_research()`
+- **`ResponsesCollection` / `AsyncResponsesCollection`:** `create`, `edit`, `update`, `retry`, `list(predicate=None, *, limit=50, fresh=False)`, `delete` *(local drafts only)*
 
 [Back to top](#contents)
 
 ---
 
-## Audio and Speech-to-Text
+## Models & Projects
 
-See [07 · Audio and Speech-to-Text](audio-and-transcription.md) for provider limits and examples.
-
-- **`AudioCollection` / `AsyncAudioCollection`** (`provider.audio`; specialized as `ChatGPTAudio`/`AsyncChatGPTAudio`, `ClaudeAudio`/`AsyncClaudeAudio`, `GeminiAudio`/`AsyncGeminiAudio`, `GrokAudio`/`AsyncGrokAudio`):
-  - `limits -> AudioLimits`
-  - `inspect(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`
-  - `validate(audio, *, format=None, sample_rate=None, channels=None) -> AudioInfo`
-  - `transcribe(audio, *, language=None, format=None, sample_rate=None, channels=None, timeout=None, **options) -> TranscriptionResult`
-  - `transcribe_stream(chunks, *, language=None, format=AudioFormat.PCM16, sample_rate=None, channels=1, timeout=None, **options) -> Iterator[TranscriptionEvent]` / `AsyncIterator[TranscriptionEvent]`
-  - `session(*, language=None, format=AudioFormat.PCM16, sample_rate=None, channels=1, timeout=None, **options) -> TranscriptionSession` / `AsyncTranscriptionSession`
-- **Audio Types & Sessions:** `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
-
-[Back to top](#contents)
-
----
-
-## Transport, Frame Decoders, and Timing
-
-- **`webaiprovider.transport`:** `TransportConfig(timeout=(10.0, 50.0), max_response_bytes=67_108_864, max_stream_bytes=None)` *(stream total size is unbounded by default)*, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `parse_retry_after`
-- **`DownloadSource`** (`webaiprovider.transport.downloader`): Internal source descriptor used by the downloader. In application code, download via `chat.download(artifact)` or `project.attachments.download(attachment)`.
-- **`webaiprovider.transport.frames`:** `SSEFrameDecoder(*, max_event_bytes=2_000_000, max_data_lines=65_536, utf8_errors="replace")`, `SSEFrame`, `JSPBFrameDecoder(*, prefix="", max_frame_units=8_388_608, length_includes_separator=False)`
-- **`webaiprovider.core.timing`:** `SendTiming(provider_id="unknown")`, `use_send_timing(timing)`, `current_send_timing()`
+- **C (`C99 ABI`):** `wp_models_list(client, force_refresh, &out_json, &err)` · `wp_projects_list_page(client, cursor, limit, &out_json, &err)`
+- **Python (`webaiprovider`):**
+  - `Models` (`AUTO`, `LOW`, `MEDIUM`, `HIGH`), `ModelsCollection` (`ttl = 300.0`, `list`, `get`, `find`, `search`, `resolve`, `refresh`), `ModelRef` (`default_effort_id`, `select()`), `EffortRef`, `ModelSelection`
+  - Static catalogs: `ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`
+  - `ProjectsCollection`: `create(title, *, instruction=None)` *(ChatGPT: `memory_share=True`)*, `update`, `delete` · `Project` (`instruction`: `get`, `edit`, `clear`; `chats`; `attachments`: `create`, `create_many`, `delete`, `delete_many`, `download`, `update`)
+- **Rust (`webaiprovider`):**
+  - Sync: `client.models().list(force_refresh: bool) -> Result<String>` · `client.projects().list_page(cursor: Option<&str>, limit: u32) -> Result<String>`
+  - Async: `async_client.models().list(force_refresh).await` · `async_client.projects().list_page(cursor, limit).await`
+- **Node.js (`webaiprovider`):** `client.models.list(forceRefresh?: boolean): Promise<string>` · `client.projects.listPage(cursor?: string, limit?: number): Promise<string>`
 
 [Back to top](#contents)
 
 ---
 
-## Exceptions
+## Tools & Deep Research
 
-- **`from webaiprovider import ...`:**
-  `WebAIProviderError`, `AccountPaused`, `AmbiguousMatchError`, `AudioValidationError`, `ChatRateLimit`, `ConfigurationError`, `ContentError`, `FeatureUnavailable`, `OperationCancelledError`, `ProfileError`, `PromptTooLong`, `RateLimited`, `RemoteNotFound`, `TranscriptionError`, `UnsupportedOperationError`
-- **`from webaiprovider.errors import ...`:**
-  In addition to the above: `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `CompatibilityError`, and all `Profile*` subclasses (`ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`).
-- **Provider modules:**
-  - `webaiprovider` / `providers.chatgpt.errors`: `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError`
-  - `providers.claude.errors`: `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError`
-  - `providers.gemini.errors`: `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected`, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError`
-  - **Grok:** Defines no provider-specific exception subclasses; raises shared `WebAIProviderError`, `RateLimited`, and `AccountPaused`.
+- **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t` (`WP_RESEARCH_PLANNING`..`WP_RESEARCH_FAILED`), `wp_research_cancel(client, session_id, &err)`
+- **Python (`webaiprovider`):**
+  - Tools: `Tool`, `WebSearchTool()`, `ImageGenerationTool()`, `DeepResearchTool(auto_start=False)`, `GeminiDeepResearchTool(auto_start=False, sources=DeepResearchSources.WEB)` (`webaiprovider.providers.gemini`: `DeepResearchSources.WEB | CHAT | WEB_AND_CHAT`)
+  - Research state: `ResearchStatus`, `ResearchPlan`, `ResearchState`, plus `ResearchPlanReady` / `ResearchProgressEvent` stream events & `Response.{start,pause,cancel,wait}_research()`
+- **Rust (`webaiprovider`):** `ToolKind` (`None`, `WebSearch`, `ImageGeneration`, `DeepResearch`), `ResearchStatus`, `client.research().cancel(session_id: &str) -> Result<()>` · `async_client.research().cancel(session_id).await`
+- **Node.js (`webaiprovider`):** `ToolKind`, `client.research.cancel(sessionId: string): Promise<void>`
+
+[Back to top](#contents)
+
+---
+
+## Audio & Speech-to-Text
+
+- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits(client, &out_json, &err)`, `wp_audio_open_stream(...)`, `wp_audio_stream_destroy(...)`
+- **Python (`webaiprovider`):**
+  - `provider.audio` (`AudioCollection` / `AsyncAudioCollection`, provider subclasses `ChatGPTAudio`, `ClaudeAudio`, `GeminiAudio`, `GrokAudio`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
+  - Types: `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
+- **Rust (`webaiprovider`):** `client.audio().limits() -> Result<String>` · `async_client.audio().limits().await`
+- **Node.js (`webaiprovider`):** `client.audio.limits(): Promise<string>`
+
+[Back to top](#contents)
+
+---
+
+## Transport, WebSockets, Frame Decoders, LZ4 & Sentinel
+
+### 1. C (`include/webaiprovider/transport.h` & `webaiprovider.h`)
+
+- **Transport & VTable:** `wp_transport_config_t`, `wp_http_request_t`, `wp_http_response_t`, `wp_http_head_t`, `wp_transport_vtable_t`, `wp_transport_create`, `wp_transport_origin`, `wp_transport_send`, `wp_transport_stream`, `wp_transport_record_rate_limit`, `wp_transport_destroy`
+- **WebSockets:** `wp_ws_frame_flags_t`, `wp_ws_connect`, `wp_ws_send`, `wp_ws_recv`, `wp_ws_close`, `wp_ws_destroy`
+- **Frame Decoders:** `wp_sse_config_t`, `wp_sse_frame_t`, `wp_sse_decoder_create`, `wp_sse_decoder_feed`, `wp_sse_decoder_destroy`, `wp_jspb_config_t`, `wp_jspb_decoder_create`, `wp_jspb_decoder_feed`, `wp_jspb_decoder_destroy`
+- **Compression, Timing & Sentinel:** `wp_lz4_compress`, `wp_lz4_decompress`, `wp_retry_after_parse`, `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free`
+
+### 2. Python (`webaiprovider.transport` & `_core`)
+
+- **HTTP:** `TransportConfig`, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `DownloadSource`, `parse_retry_after`
+- **Frames:** `SSEFrameDecoder`, `SSEFrame`, `JSPBFrameDecoder`
+
+### 3. Rust (`webaiprovider`)
+
+- `SseDecoder` (`new`, `with_limits`, `feed`; implements `Send`), `SseFrame`
+- `JspbDecoder` (`new`, `feed`; implements `Send`)
+- `lz4_compress`, `lz4_decompress`, `parse_retry_after_ms`, `sentinel_fnv1a_utf8`
+
+### 4. Node.js (`webaiprovider`)
+
+- `SseDecoder`, `JspbDecoder`
+- `lz4Compress`, `lz4Decompress`, `parseRetryAfterMs`, `sentinelFnv1aUtf8`
+
+[Back to top](#contents)
+
+---
+
+## Errors & Status Codes
+
+- **C (`include/webaiprovider/errors.h`):** `wp_status_t` (`WP_OK = 0`; core `1..9`; network/stream `100..105`; auth/quota `200..205`; content/audio `300..302`; browser profile `400..409`), `wp_tristate_t`, `wp_error_t`, `wp_error_init()`, `wp_error_reset()`, `wp_status_code_name()`
+- **Python (`webaiprovider.errors` & provider error modules):**
+  - Core & shared: `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong`, `CompatibilityError`, `RemoteNotFound`, `AmbiguousMatchError`, `UnsupportedOperationError`, `OperationCancelledError`, `ConfigurationError`, `ContentError`, `AudioValidationError`, `TranscriptionError`
+  - Profile: `ProfileError` + `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`
+  - Provider extensions: `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError` · `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError` · `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected`, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError`
+- **Rust (`webaiprovider::error`):** `WebAIError { status, kind: ErrorKind, code, provider, http_status, retry_after_ms, message_submitted, capability, fatal, message }` *(plus `.retry_after() -> Option<Duration>`)* with `ErrorKind` matching all 35 status variants + `Unknown(i32)`
+- **Node.js (`webaiprovider`):** `WebAIProviderError` and all 29 typed JS subclasses re-exported directly from `"webaiprovider"` (including `RateLimited` with `.retryAfter`, `FeatureUnavailable` with `.capability`, and all `Profile*Error` classes)
 
 [Back to top](#contents)
 

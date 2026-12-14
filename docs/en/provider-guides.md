@@ -2,113 +2,91 @@
 
 # 04 · Provider-Specific Guides
 
-`WebAIProvider` and `AsyncWebAIProvider` unify all four platforms under a single interface, but each site's web protocol introduces specific differences in project memory, chat moving, cookie rules, attachment limits, and typed errors.
+All four bindings (**C**, **Python**, **Rust**, **Node.js**) share native C++20 protocol engines in `src/core/providers/` that normalize ChatGPT, Claude, Gemini, and Grok behind one contract, while each site's web protocol still imposes distinct cookie policies, file/size rules, branching/move capabilities, and provider-specific quirks.
 
 ---
 
 ## Contents
 
 - [Summary Comparison](#summary-comparison)
-- [ChatGPT (`ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider`)](#chatgpt-chatgptwebaiprovider--asyncchatgptwebaiprovider)
-- [Claude (`ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider`)](#claude-claudewebaiprovider--asyncclaudewebaiprovider)
-- [Gemini (`GeminiWebAIProvider` / `AsyncGeminiWebAIProvider`)](#gemini-geminiwebaiprovider--asyncgeminiwebaiprovider)
-- [Grok (`GrokWebAIProvider` / `AsyncGrokWebAIProvider`)](#grok-grokwebaiprovider--asyncgrokwebaiprovider)
+- [ChatGPT](#chatgpt)
+- [Claude](#claude)
+- [Gemini](#gemini)
+- [Grok](#grok)
 
 ---
 
 ## Summary Comparison
 
-| Provider | Origin | Special Capabilities | Key Caveats |
+| Provider | Fixed Origin | Special Capabilities | Key Protocol Caveats |
 | --- | --- | --- | --- |
-| **ChatGPT** | `https://chatgpt.com` | `branch()`, `move_to(project \| None)`, `memory_share=False` | Uses bundled C Sentinel extension or Python fallback; `BrowserSession` supports CDP capture. |
-| **Claude** | `https://claude.ai` | `move_to(project)` *(no unassign)* | No `branch()`; max 20 files per chat, max 30 MiB, strict extension allowlist. |
-| **Gemini** | `https://gemini.google.com` | `branch()`, `GeminiNotebooks` | No `move_to()`; requires `OSID` + `__Secure-OSID` + `__Secure-1PSID`; never follows login redirects (`GeminiSignInRequired`). |
-| **Grok** | `https://grok.com` | `move_to(project)` *(no unassign)*, `assets.grok.com` | No `branch()`; strict chat limits (3 MiB per file, 10 MiB total); raises `RateLimited` on quota exhaustion. |
+| **ChatGPT** | `https://chatgpt.com` | `branch()`, Python `move_to(project \| None)` & `memory_share=False` | Native C99 Sentinel PoW/FNV-1a/XOR (`wp_sentinel_*`); CDP capture supported across `browser-auth`. |
+| **Claude** | `https://claude.ai` | Python `move_to(project)` *(no unassign)* | No `branch()`; max 20 files per chat, 30 MiB max, strict extension allowlist; `4421` STT fallback. |
+| **Gemini** | `https://gemini.google.com` | `branch()`, Notebook-backed `projects` | No `move_to()`; requires `OSID` + `__Secure-OSID` + `__Secure-1PSID`; refuses login redirects; JSPB anti-XSSI prefix `)]}'\n\n`. |
+| **Grok** | `https://grok.com` | Python `move_to(project)` *(no unassign)*, `assets.grok.com` | No `branch()`; strict chat limits (3 MiB/file, 10 MiB total); no `CAP_EFFORT`; quota raises `RateLimited`. |
 
-If your application connects to multiple providers, `WebAIProvider(account)` is all you need. Import a concrete class directly when you want IDE type checking for platform-specific options such as ChatGPT's `memory_share=False` or Gemini's `GeminiDeepResearchTool`. For tool capability matrices (`WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`), see [06 · Tools and Deep Research](tools-and-deep-research.md).
-
-[Back to top](#contents)
-
----
-
-## ChatGPT (`ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider`)
-
-**Additional constructor parameters:**
-In addition to `(account, *, type=None, transport=None)`:
-- `session` (`BrowserSession | None = None`): Pass `webaiprovider.providers.chatgpt.auth.BrowserSession(session_file, cdp_url="http://127.0.0.1:9222")` to capture headers/sessions over Chromium DevTools Protocol (CDP). Defaults to the account's own credential store.
-- `client_factory` (`Callable[..., Any] | None = None`): Custom client hook for testing or instrumentation.
-
-**Highlights and rules:**
-- **Project Memory Isolation (`memory_share`):** Pass `projects.create(..., memory_share=False)` to create a project workspace isolated from account-wide memory. The default `True` shares general memory.
-- **Moving and Unassigning Chats (`move_to`):** ChatGPT supports adding a chat to a project, reassigning it to another project, and calling `chat.move_to(None)` to return it to the main chat list.
-- **Branching and Attachments:** `chat.branch(message_id, *, title=None)` is supported. `project.attachments.create_many()` runs at most 2 concurrent uploads and rolls back partial uploads if any item fails.
-- **File Limits:** Up to 10 files per prompt; 512 MiB general limit, 20 MiB images, 50 MiB spreadsheets.
-- **Typed Exceptions:** `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError`.
-
-```python
-with ChatGPTWebAIProvider(account) as provider:
-    proj_a = provider.projects.create("Client A", memory_share=False)
-    proj_b = provider.projects.create("Client B", memory_share=False)
-
-    chat = provider.chats.create("Proposal")
-    chat.ask("Draft an outline.")
-
-    chat.move_to(proj_a)  # Assign to Project A
-    chat.move_to(proj_b)  # Reassign to Project B
-    chat.move_to(None)  # Return to top-level chats
-```
+In **C (`WP_PROVIDER_*`)**, **Rust (`ProviderType::*`)**, and **Node.js (`ProviderType.*`)**, `Client` switches engines automatically from the `Account`'s provider type. In **Python**, `WebAIProvider(account)` / `AsyncWebAIProvider(account)` likewise auto-dispatch, or you can import concrete classes (`ChatGPTWebAIProvider`, `AsyncGeminiWebAIProvider`, etc.) when you need IDE typing on provider-specific options such as `memory_share=False` or `GeminiDeepResearchTool`. For tool support matrices, see [06 · Tools and Deep Research](tools-and-deep-research.md).
 
 [Back to top](#contents)
 
 ---
 
-## Claude (`ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider`)
+## ChatGPT
 
-**Constructor parameters:** Standard `(account, *, type=None, transport=None)`.
-
-**Highlights and rules:**
-- **Organization Discovery:** Automatically picks an organization with `"chat"` capability during `/api/bootstrap` (honoring the `lastActiveOrg` cookie) and caches `(organization, catalog)` in the verified session snapshot.
-- **Draft Title Persistence:** Titles passed to `chats.create("Custom Title")` are sent on the first turn so the remote conversation keeps the title even if the first stream is interrupted.
-- **Web Search Sources:** Resolves both legacy (`web_search_tool_result`, `citations_delta`) and current (`tool_result` with `name="web_search"`, `citation_start_delta`) citation formats into `response.sources`.
-- **Moving Chats:** `chat.move_to(project)` moves an unassigned chat into a project; reassigning between projects or `move_to(None)` is not supported. `chat.branch()` is unavailable.
-- **File Limits:** Up to 20 files per chat, max 30 MiB each. Only supported extensions are accepted: `.pdf`, `.docx`, `.csv`, `.txt`, `.html`, `.htm`, `.odt`, `.rtf`, `.epub`, `.json`, `.xlsx`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`.
-- **Typed Exceptions:** `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError` (`webaiprovider.providers.claude.errors`).
-
-[Back to top](#contents)
-
----
-
-## Gemini (`GeminiWebAIProvider` / `AsyncGeminiWebAIProvider`)
-
-**Additional constructor parameters:**
-In addition to `(account, *, type=None, transport=None)`:
-- `client_factory` (`Any = None`): Custom client hook for testing or instrumentation.
-- `notebooks`: Blocking `GeminiWebAIProvider` takes `webaiprovider.providers.gemini.GeminiNotebooks`, while `AsyncGeminiWebAIProvider` takes `webaiprovider.providers.gemini.async_client.AsyncGeminiNotebooks`. Automatically initialized from the account credentials by default.
-
-**Highlights and rules:**
-- **Required Cookies and Rotation:** Along with `__Secure-1PSID`, Gemini requires `OSID` and `__Secure-OSID` for `gemini.google.com`. If expired cookies trigger a Google sign-in redirect, the client refuses redirects and raises `GeminiSignInRequired` (`AccountPaused` subclass). Cookies refreshed via `RotateCookies` during an open session are persisted back to `CredentialStore`.
-- **Notebook-Backed Projects:** `provider.projects` maps to Gemini Notebooks, supporting text and file resources. `chat.move_to(...)` is not supported on Gemini (`GeminiChat` omits it).
-- **Branching:** `chat.branch(message_id, *, title=None)` and `response.branch()` are supported.
-- **Isolated File Uploads:** The upload pool sends no account cookies and discards response cookies. Limits per prompt: up to 10 files, 100 MiB general limit, 2 GiB video.
-- **Typed Exceptions:** `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected` *(carries the server numeric rejection `code=...`)*, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError` (`webaiprovider.providers.gemini.errors`).
+- **Origin & Auth (`C` / `Rust` / `Node` / `Python`):** Uses `https://chatgpt.com`, validating `__Secure-next-auth.session-token` (or `__Secure-authjs.session-token`), with optional `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm`, and `cf_clearance`. On `open()`, `/api/auth/session` resolves the bearer `accessToken`.
+- **Native Sentinel (`C` → `Python` → `Rust` → `Node.js`):** Proof-of-work and FNV-1a token hashing (`wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`) run directly in compiled C99 across every binding (replacing Python loops).
+- **Streaming Wire Format:** SSE (`text/event-stream`). Both C++20 and Python handle incremental token deltas, reasoning/thinking blocks, tool calls, and citation discovery (`SourceDiscovered`).
+- **Branching & Temporary Chats:** `chats.branch` (`wp_chats_branch`, `chat.branch()`, `client.chats().branch()`, `client.chats.branch()`) is supported. AI image generation is blocked inside `temporary=True` chats; use a regular chat and delete it after generation.
+- **File Limits:** Up to **10 files per prompt**; **512 MiB** general limit, **20 MiB** images, **50 MiB** spreadsheets.
+- **Python Concrete Class Highlights (`ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider`):**
+  - Extra constructor params: `session: BrowserSession | None = None` (`webaiprovider.providers.chatgpt.auth.BrowserSession(file, cdp_url=...)`), `client_factory=None`.
+  - **Memory Isolation:** `projects.create(..., memory_share=False)` keeps memory scoped inside the project rather than global account memory (`True` default).
+  - **Moving & Detaching Chats:** `chat.move_to(proj_a)`, `chat.move_to(proj_b)`, and `chat.move_to(None)` (detach to top-level list) are all supported.
+  - **Typed Errors:** `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError`.
 
 [Back to top](#contents)
 
 ---
 
-## Grok (`GrokWebAIProvider` / `AsyncGrokWebAIProvider`)
+## Claude
 
-**Additional constructor parameters:** Standard `(account, *, type=None, transport=None)` + `client_factory: Any = None`.
-
-**Highlights and rules:**
-- **Workspaces and Moving Chats:** `provider.projects` manages Grok Workspaces; `chat.move_to(project)` is supported, while `chat.branch()` is unavailable.
-- **Images and Artifacts:** Links on `assets.grok.com`, `generatedImageUrls`, attachment metadata, and inline Markdown asset links are extracted into `response.artifacts` and downloadable via `chat.download(artifact)`.
-- **File Limits:** Up to 10 chat attachments, **3 MiB max per file** and **10 MiB total** (Workspace attachments allow up to 20 MiB). Only document and data extensions are allowed: `.pdf`, `.txt`, `.md`, `.csv`, `.json`, `.doc`, `.docx`, `.ppt`, `.pptx`, `.xls`, `.xlsx`, `.xlsm`, `.odt`, `.ods`, `.odp`, `.rtf`.
-- **Models and Effort:** Model discovery via `GrokModels` is supported, but reasoning effort selection (`Capability.EFFORT`) is not offered (`efforts` is empty).
-- **Quotas and Errors:** Grok defines no provider-specific exception subclasses; it raises shared `WebAIProviderError`, `RateLimited` (`err.retry_after` and `err.message_submitted`), and `AccountPaused` exceptions.
+- **Origin & Auth:** Uses `https://claude.ai` and requires `sessionKey` (plus `lastActiveOrg`, `anthropic-device-id`, `__cf_bm`, `cf_clearance`). Both native C++20 and Python engines inspect `/api/bootstrap` during `open()` to pick the active organization carrying `"chat"` capability and cache `(organization, catalog)`.
+- **Streaming Wire Format:** SSE (`text/event-stream`), emitting both legacy (`web_search_tool_result`, `citations_delta`) and current (`tool_result` with `name="web_search"`, `citation_start_delta`) citation structures.
+- **Branching & Moving Chats:** `branch()` is unsupported (`WP_ERR_FEATURE_UNAVAILABLE` / `FeatureUnavailable`). In Python, `chat.move_to(project)` moves an unassigned chat into a project; reassigning across projects or `move_to(None)` is unsupported.
+- **Draft Title Persistence:** Titles passed at creation time are sent on the first completion turn so the conversation keeps its name even if the initial stream is interrupted.
+- **File Limits:** Up to **20 files per chat**, **30 MiB max each**, restricted to allowlisted extensions: `.pdf`, `.docx`, `.csv`, `.txt`, `.html`, `.htm`, `.odt`, `.rtf`, `.epub`, `.json`, `.xlsx`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`.
+- **Typed Python Errors:** `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError` (`webaiprovider.providers.claude.errors`).
 
 [Back to top](#contents)
 
 ---
 
-[← Previous: 03 · Models and Projects](models-and-projects.md) · [Documentation Map](README.md) · **Next:** [05 · Events, Transport, and Errors →](events-transport-and-errors.md)
+## Gemini
+
+- **Origin & Auth:** Uses `https://gemini.google.com`. Alongside `__Secure-1PSID`, active web sessions require `OSID` and `__Secure-OSID` (and commonly `SID`, `SIDCC`, `__Secure-1PSIDTS`, `__Secure-1PSIDCC`, `SAPISID` for audio STT). Both native C++20 and Python transports refuse Google sign-in redirects (`WP_ERR_ACCOUNT_PAUSED` / `GeminiSignInRequired`). In Python, `RotateCookies` refreshes are written atomically back to `FileCredentialStore`.
+- **Wire Format:** Gemini WebChannel / batchexecute JSPB streams prefixed with the anti-XSSI header **`")]}'\n\n"`** and UTF-16 code-unit length prefixes (`length_includes_separator = true`).
+  - Across **C** (`wp_jspb_decoder_create`), **Rust** (`JspbDecoder::new`), **Node.js** (`new JspbDecoder(...)`), and **Python** (`JSPBFrameDecoder` backed by `_core`), frame decoding counts UTF-16 code units accurately including split surrogate pairs (`🚀`, CJK/emoji chunks).
+- **Notebook-Backed Projects & Branching:** `projects` maps to Gemini Notebooks (`notebooks` constructor parameter in Python `GeminiWebAIProvider` / `AsyncGeminiWebAIProvider`). `chats.branch` (`branch()`) is supported; `chat.move_to(...)` is not supported.
+- **Isolated Uploads:** Upload pools omit account cookies and discard server response cookies. Per-prompt limits: up to **10 files**, **100 MiB** general limit, **2 GiB** video.
+- **Artifacts:** Native/Python parsers expose generated images, inline Canvas documents (`immersive_entry_chip`), and code-execution artifacts (`contribution.usercontent.google.com`).
+- **Typed Python Errors:** `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected` *(carries numeric rejection `.code`)*, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError` (`webaiprovider.providers.gemini.errors`).
+
+[Back to top](#contents)
+
+---
+
+## Grok
+
+- **Origin & Auth:** Uses `https://grok.com` and validates `sso` (or `sso-rw`), alongside `__cf_bm` / `cf_clearance`.
+- **Wire Format:** Newline-delimited JSON (**NDJSON**) streaming.
+- **Models & Effort:** Model discovery is supported (`grok-3`, `fast`, etc.), while reasoning effort selection (`CAP_EFFORT` / `Capability.EFFORT`) is unavailable (`efforts` is empty).
+- **Workspaces, Moving Chats & Branching:** `projects` maps to Grok Workspaces. In Python, `chat.move_to(project)` is supported (unassign/reassign unsupported). `chats.branch` is unavailable across all bindings.
+- **Images & Artifacts:** URLs on `assets.grok.com`, `generatedImageUrls`, attachment metadata, and inline Markdown asset links surface in artifact events and `response.artifacts`.
+- **File Limits:** Up to **10 chat attachments**, **3 MiB max per file**, and **10 MiB total** (Workspaces allow up to **20 MiB**). Strict extension allowlist: `.pdf`, `.txt`, `.md`, `.csv`, `.json`, `.doc`, `.docx`, `.ppt`, `.pptx`, `.xls`, `.xlsx`, `.xlsm`, `.odt`, `.ods`, `.odp`, `.rtf`.
+- **Quotas & Errors:** Grok defines no provider-specific Python subclasses; rate/quota exhaustion maps cleanly to `WP_ERR_RATE_LIMITED` / `RateLimited` (carrying `retry_after` and `message_submitted`) and `AccountPaused`.
+
+[Back to top](#contents)
+
+---
+
+[← Previous: 03 · Models and Projects](models-and-projects.md) · **Next:** [05 · Events, Transport, and Errors →](events-transport-and-errors.md)

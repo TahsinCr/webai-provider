@@ -1,114 +1,90 @@
-[← Önceki: 03 · Modeller ve Projeler](models-and-projects.md) · [Belge Haritası](README.md) · [Sonraki: 05 · Olaylar, Transport ve Hatalar →](events-transport-and-errors.md)
+[← Önceki: 03 · Modeller ve Projeler](models-and-projects.md) · [Belge Haritası](README.md) · [Sonraki: 05 · Hatalar, Transport ve Olaylar →](events-transport-and-errors.md)
 
-# 04 · Sağlayıcıya Özel Rehberler
+# 04 · Sağlayıcı Rehberleri
 
-Ortak `WebAIProvider` / `AsyncWebAIProvider` sınıfı dört platformu tek arayüzde birleştirir. Ancak platformların kendi web protokollerinden gelen önemli farkları (proje belleği, sohbet taşıma, çerez kuralları, dosya limitleri ve özel hatalar) bu bölümde ayrıntılı olarak bulabilirsin.
+Dört bağlamanın tamamı (**C**, **Python**, **Rust**, **Node.js**) `src/core/providers/` altındaki yerel C++20 motorlarını paylaşarak ChatGPT, Claude, Gemini ve Grok’u tek sözleşmede birleştirir; ancak her platformun web protokolü çerez kuralları, dosya sınırları, dallandırma/taşıma desteği ve hata biçimleri açısından kendine özgü kısıtlar taşır.
 
 ---
 
 ## Konu Dizini
 
 - [Özet Karşılaştırma](#özet-karşılaştırma)
-- [ChatGPT (`ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider`)](#chatgpt-chatgptwebaiprovider--asyncchatgptwebaiprovider)
-- [Claude (`ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider`)](#claude-claudewebaiprovider--asyncclaudewebaiprovider)
-- [Gemini (`GeminiWebAIProvider` / `AsyncGeminiWebAIProvider`)](#gemini-geminiwebaiprovider--asyncgeminiwebaiprovider)
-- [Grok (`GrokWebAIProvider` / `AsyncGrokWebAIProvider`)](#grok-grokwebaiprovider--asyncgrokwebaiprovider)
+- [ChatGPT](#chatgpt)
+- [Claude](#claude)
+- [Gemini](#gemini)
+- [Grok](#grok)
 
 ---
 
 ## Özet Karşılaştırma
 
-| Sağlayıcı | Origin | Desteklediği Özel Akışlar | Dikkat Edilecek Noktalar |
+| Sağlayıcı | Sabit Origin | Öne Çıkan Yetenekler | Temel Protokol Notları |
 | --- | --- | --- | --- |
-| **ChatGPT** | `https://chatgpt.com` | `branch()`, `move_to(project \| None)`, `memory_share=False` | Yerleşik C Sentinel uzantısı veya fallback gerekir; `BrowserSession` CDP yakalama destekler. |
-| **Claude** | `https://claude.ai` | `move_to(project)` *(çıkarma yok)* | `branch()` yok; sohbet başına maks. 20 dosya, maks. 30 MiB ve yalnız izinli uzantılar. |
-| **Gemini** | `https://gemini.google.com` | `branch()`, `GeminiNotebooks` | `move_to()` yok; `OSID` + `__Secure-OSID` + `__Secure-1PSID` gerekir; login yönlendirmesini takip etmez (`GeminiSignInRequired`). |
-| **Grok** | `https://grok.com` | `move_to(project)` *(çıkarma yok)*, `assets.grok.com` | `branch()` yok; sohbet dosyası sınırı katı (3 MiB, toplam 10 MiB); kota aşımında `RateLimited`. |
+| **ChatGPT** | `https://chatgpt.com` | `branch()`, Python `move_to(project \| None)` ve `memory_share=False` | Yerel C99 Sentinel PoW/FNV-1a/XOR (`wp_sentinel_*`); `browser-auth` CDP yakalama destekli. |
+| **Claude** | `https://claude.ai` | Python `move_to(project)` *(çıkarma yok)* | `branch()` yok; sohbet başı maks. 20 dosya, 30 MiB, sıkı uzantı listesi; STT `4421` yedeği. |
+| **Gemini** | `https://gemini.google.com` | `branch()`, Notebook tabanlı `projects` | `move_to()` yok; `OSID` + `__Secure-OSID` + `__Secure-1PSID` zorunlu; yönlendirmeyi reddeder; JSPB `)]}'\n\n` öneki. |
+| **Grok** | `https://grok.com` | Python `move_to(project)` *(çıkarma yok)*, `assets.grok.com` | `branch()` yok; katı dosya sınırı (3 MiB/dosya, 10 MiB toplam); `CAP_EFFORT` yok; kota `RateLimited` verir. |
 
-Uygulaman birden fazla sağlayıcıya bağlanıyorsa `WebAIProvider(account)` kullanman yeterlidir. Yalnızca tek bir platformun özel parametrelerini (ör. ChatGPT'de `memory_share=False` veya Gemini'de `GeminiDeepResearchTool`) IDE tip denetimiyle kullanmak istediğinde somut sınıfı doğrudan içe aktarabilirsin. Araç yetenek matrisi (`WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`) için [06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) rehberine bak.
-
-[Yukarı dön](#konu-dizini)
-
----
-
-## ChatGPT (`ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider`)
-
-**Ek kurucu parametreleri:**
-Ortak `(account, *, type=None, transport=None)` parametrelerine ek olarak:
-- `session` (`BrowserSession | None = None`): Chromium DevTools Protocol (CDP) üzerinden tarayıcı başlığı/oturumu yakalamak için `webaiprovider.providers.chatgpt.auth.BrowserSession(session_file, cdp_url="http://127.0.0.1:9222")` örneği verebilirsin. Varsayılanı hesabın kendi kimlik deposunu kullanır.
-- `client_factory` (`Callable[..., Any] | None = None`): Test veya özel istemci enjeksiyonu için.
-
-**Öne çıkan özellikler:**
-- **Proje Bellek Kapsamı (`memory_share`):** `projects.create(..., memory_share=False)` ile hesabın genel belleğinden izole, yalnızca o projeye özel bir çalışma alanı açabilirsin. Varsayılan `True` genel belleği paylaşır.
-- **Sohbet Taşıma ve Çıkarma (`move_to`):** ChatGPT hem projeye eklemeyi, hem bir projeden diğerine aktarmayı, hem de `chat.move_to(None)` ile sohbeti projeden tamamen çıkarıp ana sohbet listesine döndürmeyi destekler.
-- **Dallandırma ve Ekler:** `chat.branch(message_id, *, title=None)` desteklenir. `project.attachments.create_many()` aynı anda en fazla 2 paralel yükleme ile çalışır; batch içinde hata olursa yarım kalan dosyalar temizlenir.
-- **Dosya Limitleri:** İstem başına en fazla 10 dosya; genel dosya 512 MiB, görseller 20 MiB, elektronik tablolar 50 MiB.
-- **Özel Hatalar:** `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError`.
-
-```python
-with ChatGPTWebAIProvider(account) as provider:
-    proje_a = provider.projects.create("Müşteri A", memory_share=False)
-    proje_b = provider.projects.create("Müşteri B", memory_share=False)
-
-    chat = provider.chats.create("Teklif")
-    chat.ask("Taslak hazırla.")
-
-    chat.move_to(proje_a)  # Proje A'ya ata
-    chat.move_to(proje_b)  # Proje B'ye aktar
-    chat.move_to(None)  # Projeden çıkar
-```
+**C (`WP_PROVIDER_*`)**, **Rust (`ProviderType::*`)** ve **Node.js (`ProviderType.*`)** tarafında `Client`, `Account` üzerinden doğru motoru otomatik seçer. **Python** tarafında `WebAIProvider(account)` / `AsyncWebAIProvider(account)` da otomatik yönlendirme yapar; `memory_share=False` veya `GeminiDeepResearchTool` gibi platforma özel parametreler için doğrudan somut sınıfları (`ChatGPTWebAIProvider`, `AsyncGeminiWebAIProvider` vb.) içe aktarabilirsin. Araç matrisi için [06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) sayfasına bak.
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-## Claude (`ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider`)
+## ChatGPT
 
-**Kurucu parametreleri:** Ortak `(account, *, type=None, transport=None)`.
-
-**Öne çıkan özellikler:**
-- **Organizasyon Keşfi:** Açılışta `/api/bootstrap` üzerinden `"chat"` yeteneğine sahip organizasyonu otomatik seçer (`lastActiveOrg` çerezini dikkate alır) ve `(organization, catalog)` bilgisini hesabın doğrulanmış oturum önbelleğinde tutar.
-- **Taslak Başlık Koruma:** `chats.create("Özel Başlık")` ile verdiğin başlık ilk mesajla birlikte sunucuya yazılır; ilk gönderim yarıda kesilse bile sohbet o başlıkla kalır.
-- **Web Araması Kaynakları:** Hem eski (`web_search_tool_result`, `citations_delta`) hem güncel (`tool_result` + `name="web_search"`, `citation_start_delta`) Claude kaynak/alıntı biçimlerini `response.sources` içine çözümler.
-- **Sohbet Taşıma:** `chat.move_to(project)` ile sohbeti projeye ekleyebilirsin; mevcut projeden başka projeye taşıma veya `None` ile çıkarma desteklenmez. `chat.branch()` bulunmaz.
-- **Dosya Limitleri:** Sohbet başına en fazla 20 dosya, dosya başına maks. 30 MiB. Yalnızca desteklenen uzantılar kabul edilir: `.pdf`, `.docx`, `.csv`, `.txt`, `.html`, `.htm`, `.odt`, `.rtf`, `.epub`, `.json`, `.xlsx`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`.
-- **Özel Hatalar:** `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError` (`webaiprovider.providers.claude.errors`).
-
-[Yukarı dön](#konu-dizini)
-
----
-
-## Gemini (`GeminiWebAIProvider` / `AsyncGeminiWebAIProvider`)
-
-**Ek kurucu parametreleri:**
-Ortak `(account, *, type=None, transport=None)` parametrelerine ek olarak:
-- `client_factory` (`Any = None`): Test veya özel protokol istemcisi için.
-- `notebooks`: Senkron sağlayıcı `webaiprovider.providers.gemini.GeminiNotebooks`, asenkron sağlayıcı `webaiprovider.providers.gemini.async_client.AsyncGeminiNotebooks` kullanır. Varsayılan okuyucu hesap kimliğinden otomatik oluşturulur.
-
-**Öne çıkan özellikler:**
-- **Çerez Gereksinimi ve Yenileme:** Tam oturum için `__Secure-1PSID` yanında `gemini.google.com` alan adına ait `OSID` ve `__Secure-OSID` çerezleri gerekir. Eksik veya süresi dolmuş oturum Google giriş sayfasına yönlendirirse kütüphane yönlendirmeyi takip etmez, doğrudan `GeminiSignInRequired` (`AccountPaused` alt sınıfı) yükseltir. Açık oturum sırasında `RotateCookies` ile yenilenen çerezler `CredentialStore` deposuna kaydedilir.
-- **Notebook Tabanlı Projeler:** `provider.projects`, Gemini Notebook kaynakları üzerinden çalışır; metin ve dosya ekleyip silebilirsin. Ancak Gemini'de `chat.move_to(...)` desteklenmez (`GeminiChat` sınıfında bulunmaz).
-- **Dallandırma:** `chat.branch(message_id, *, title=None)` ve `response.branch()` desteklenir.
-- **İzole Dosya Yükleme:** Dosya yükleme havuzu hesap çerezleri gönderilmeden ve yükleme yanıtından çerez kaydedilmeden ayrı çalışır. İstem başına maks. 10 dosya, genel 100 MiB, video 2 GiB sınırı uygulanır.
-- **Özel Hatalar:** `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected` *(sunucunun sayısal red kodunu `code=...` olarak taşır)*, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError` (`webaiprovider.providers.gemini.errors`).
+- **Origin ve Kimlik Doğrulama:** `https://chatgpt.com` üzerinde `__Secure-next-auth.session-token` (veya `__Secure-authjs.session-token`) doğrular; `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm` ve `cf_clearance` çerezlerini destekler. `open()` sırasında `/api/auth/session` üzerinden `accessToken` alınır.
+- **Yerel C99 Sentinel:** Proof-of-Work ve FNV-1a karma hesaplamaları (`wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`) dört dilin tamamında doğrudan derlenmiş C99 üzerinde çalışır.
+- **Akış Biçimi:** SSE (`text/event-stream`). Token deltaları, düşünme blokları, araç çağrıları ve alıntı keşfi gerçek zamanlı aktarılır.
+- **Dallandırma ve Geçici Sohbet:** `chats.branch` desteklenir. Yapay zekâ görsel üretimi `temporary=True` sohbetlerde desteklenmez.
+- **Dosya Limitleri:** İstem başına en fazla **10 dosya**; genel **512 MiB**, görseller **20 MiB**, elektronik tablolar **50 MiB**.
+- **Python Somut Sınıf Ayrıcalıkları (`ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider`):**
+  - Ek kurucu parametreleri: `session: BrowserSession | None` (`cdp_url` desteğiyle), `client_factory`.
+  - `projects.create(..., memory_share=False)` ile projeye özel yalıtılmış bellek.
+  - `chat.move_to(proj_a)`, `chat.move_to(proj_b)` ve `chat.move_to(None)` (ana listeye çıkarma) tam destekli.
+  - Tipli istisnalar: `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError`.
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-## Grok (`GrokWebAIProvider` / `AsyncGrokWebAIProvider`)
+## Claude
 
-**Ek kurucu parametreleri:** Ortak `(account, *, type=None, transport=None)` + `client_factory: Any = None`.
-
-**Öne çıkan özellikler:**
-- **Workspaces ve Taşıma:** `provider.projects` üzerinden çalışma alanları yönetilir; `chat.move_to(project)` desteklenir, `chat.branch()` yoktur.
-- **Görseller ve Çıktılar:** `assets.grok.com` bağlantıları, `generatedImageUrls`, ek dosya metadataları ve yanıt içi Markdown bağlantıları `response.artifacts` olarak çıkarılır ve `chat.download(artifact)` ile indirilebilir.
-- **Dosya Limitleri:** Sohbet eklerinde en fazla 10 dosya, **dosya başına en fazla 3 MiB** ve **toplam 10 MiB** sınırı vardır (Workspace proje ekleri 20 MiB'a kadar çıkabilir). Yalnızca belge ve veri uzantıları (`.pdf`, `.txt`, `.md`, `.csv`, `.json`, `.doc`, `.docx`, `.ppt`, `.pptx`, `.xls`, `.xlsx`, `.xlsm`, `.odt`, `.ods`, `.odp`, `.rtf`) kabul edilir.
-- **Model ve Efor:** `GrokModels` ile model seçimi desteklenir ancak akıl yürütme eforu seçimi (`Capability.EFFORT`) bulunmaz (`efforts` boştur).
-- **Kota ve Hatalar:** Grok ayrı bir hata alt sınıfı tanımlamaz; doğrudan ortak `WebAIProviderError`, `RateLimited` (`err.retry_after` ve `err.message_submitted`) ve `AccountPaused` istisnalarını yükseltir.
+- **Origin ve Kimlik Doğrulama:** `https://claude.ai` üzerinde `sessionKey` zorunludur. `open()` sırasında `/api/bootstrap` üzerinden `"chat"` yetenekli organizasyon seçilir ve `(organization, catalog)` önbelleğe alınır.
+- **Akış Biçimi:** SSE (`text/event-stream`). Eski (`web_search_tool_result`, `citations_delta`) ve güncel (`tool_result` / `citation_start_delta`) kaynak biçimlerinin ikisini de çözer.
+- **Dallandırma ve Taşıma:** `branch()` desteklenmez (`WP_ERR_FEATURE_UNAVAILABLE` / `FeatureUnavailable`). Python’da atanmamış bir sohbeti projeye taşımak için `chat.move_to(project)` çalışır; projeler arası taşıma veya `move_to(None)` desteklenmez.
+- **Başlık Kalıcılığı:** İlk mesaj gönderiminde taslak başlığı da iletilir, böylece akış kesilse bile sohbet başlığı korunur.
+- **Dosya Limitleri:** Sohbet başına en fazla **20 dosya**, dosya başı **30 MiB**. İzinli uzantılar: `.pdf`, `.docx`, `.csv`, `.txt`, `.html`, `.htm`, `.odt`, `.rtf`, `.epub`, `.json`, `.xlsx`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`.
+- **Tipli Python Hataları:** `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError`.
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-[← Önceki: 03 · Modeller ve Projeler](models-and-projects.md) · [Belge Haritası](README.md) · **Sonraki:** [05 · Olaylar, Transport ve Hatalar →](events-transport-and-errors.md)
+## Gemini
+
+- **Origin ve Kimlik Doğrulama:** `https://gemini.google.com`. `__Secure-1PSID` yanında `OSID` ve `__Secure-OSID` zorunludur (STT için `SAPISID`, `SID`, `SIDCC`, `__Secure-1PSIDTS`/`CC` kullanılır). Süresi dolan çerezlerde Google oturum açma yönlendirmesi reddedilir (`WP_ERR_ACCOUNT_PAUSED` / `GeminiSignInRequired`). Python’da `RotateCookies` ile yenilenen çerezler `FileCredentialStore` dosyasına atomik geri yazılır.
+- **Akış Biçimi:** **`")]}'\n\n"`** anti-XSSI öneki ve UTF-16 kod birimi sayımlı uzunluk önekleri (`length_includes_separator = true`) kullanan JSPB WebChannel/batchexecute akışı. C (`wp_jspb_decoder_create`), Rust (`JspbDecoder`), Node.js (`JspbDecoder`) ve Python (`JSPBFrameDecoder`) tüm surrogate çiftlerini doğru böler.
+- **Notebook Tabanlı Projeler ve Dallandırma:** `projects`, Gemini Notebook’larına karşılık gelir (`notebooks` kurucu parametresi). `chats.branch` desteklenir; `chat.move_to(...)` yoktur.
+- **Yalıtılmış Yüklemeler:** Dosya yükleme havuzu hesap çerezi göndermez ve yanıt çerezlerini yok sayar. İstem başı en fazla **10 dosya**, genel **100 MiB**, video **2 GiB**.
+- **Çıktılar (Artifacts):** Görseller, satır içi Canvas belgeleri (`immersive_entry_chip`) ve kod çalıştırma dosyaları (`contribution.usercontent.google.com`) yakalanır.
+- **Tipli Python Hataları:** `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected` *(sunucu sayısal `.code` alanı taşır)*, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError`.
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Grok
+
+- **Origin ve Kimlik Doğrulama:** `https://grok.com` üzerinde `sso` (veya `sso-rw`) gereklidir.
+- **Akış Biçimi:** Satır sonuyla ayrılmış JSON (**NDJSON**).
+- **Modeller ve Efor:** `GrokModels` ve dinamik model keşfi desteklenir, ancak düşünme eforu seçimi (`CAP_EFFORT`) sunulmaz (`efforts` boştur).
+- **Workspace, Taşıma ve Dallandırma:** `projects`, Grok Workspace’lerini yönetir; Python `chat.move_to(project)` desteklenir (projeden çıkarma/değiştirme yoktur). `chats.branch` desteklenmez.
+- **Görseller ve Ekler:** `assets.grok.com` ve `generatedImageUrls` bağlantıları artifact olaylarına yansır. Sohbet başı en fazla **10 ek**, **dosya başı 3 MiB** ve **toplam 10 MiB** (Workspace içinde **20 MiB**). İzinli uzantılar: `.pdf`, `.txt`, `.md`, `.csv`, `.json`, `.doc`, `.docx`, `.ppt`, `.pptx`, `.xls`, `.xlsx`, `.xlsm`, `.odt`, `.ods`, `.odp`, `.rtf`.
+- **Kotalar ve Hatalar:** Ayrı alt sınıf tanımlamaz; hız/kota sınırları `WP_ERR_RATE_LIMITED` / `RateLimited` (`retry_after` + `message_submitted`) ve `AccountPaused` olarak bildirilir.
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+[← Önceki: 03 · Modeller ve Projeler](models-and-projects.md) · **Sonraki:** [05 · Hatalar, Transport ve Olaylar →](events-transport-and-errors.md)

@@ -1,56 +1,106 @@
 [← Previous: 01 · Getting Started and Accounts](getting-started.md) · [Documentation Map](README.md) · [Next: 03 · Models and Projects →](models-and-projects.md)
 
-# 02 · Chats, Responses, Live Streaming, and Hooks
+# 02 · Chats, Responses, Live Streaming, and Cancellation
 
-This guide covers creating and searching chats, attaching files, reading reasoning blocks (`ThinkingPart`), handling real-time streaming, editing or retrying earlier turns, and controlling execution with `wait_for()` and `chat.hooks`.
+This guide covers live token streaming (`ThinkingDelta` / `OutputDelta` / `SourceDiscovered` / `ArtifactDiscovered` / `GenerationEnd`), cooperative cancellation, and conversation management (`list`, `get`, `rename`, `delete`, `branch`) across **C**, **Python**, **Rust**, and **Node.js**, along with Python's high-level `Chat`, `MessageOperation`, `ResponseParts`, `wait_for()`, `chat.hooks`, and `Attachment` APIs.
 
 ---
 
 ## Contents
 
-- [Quick Example](#quick-example)
-- [Chat Management (`provider.chats`)](#chat-management-providerchats)
-  - [New and Temporary Chats (`create`)](#new-and-temporary-chats-create)
-  - [Listing and Searching (`list`, `find`, `search`, `first`, `last`, `single`)](#listing-and-searching-list-find-search-first-last-single)
-  - [Loading Chat + History Together (`get`, `get_with_responses`)](#loading-chat--history-together-get-get_with_responses)
-  - [Renaming and Deleting (`update`, `delete`)](#renaming-and-deleting-update-delete)
-- [The Chat Object (`Chat` / `AsyncChat`)](#the-chat-object-chat--asyncchat)
-  - [`chat.ask()` — Sync vs. Async Return Types](#chatask--sync-vs-async-return-types)
-  - [Other Methods (`stream`, `prepare`, `branch`, `move_to`, `download`)](#other-methods-stream-prepare-branch-move_to-download)
-- [Messages and Attachments (`Message` & `Attachment`)](#messages-and-attachments-message--attachment)
-- [Responses, Parts, Sources, and History (`Response`)](#responses-parts-sources-and-history-response)
-  - [`response.text` and `response.parts`](#responsetext-and-responseparts)
-  - [Sources, Artifacts, and Timing (`sources`, `artifacts`, `timing`)](#sources-artifacts-and-timing-sources-artifacts-timing)
-  - [Edit, Retry, and History (`chat.responses`)](#edit-retry-and-history-chatresponses)
-- [Live Streaming and Operation Control](#live-streaming-and-operation-control)
-  - [Operation States (`OperationState`)](#operation-states-operationstate)
-  - [Stream Events (`OperationEvent` and `StreamEvent`)](#stream-events-operationevent-and-streamevent)
-  - [`wait_for()`, Pausing, and `cancel()`](#wait_for-pausing-and-cancel)
-  - [Persistent Hooks (`chat.hooks`)](#persistent-hooks-chathooks)
+- [Live Streaming Responses (`C` → `Python` → `Rust` → `Node.js`)](#live-streaming-responses-c--python--rust--nodejs)
+  - [Canonical Stream Events & Operation States](#canonical-stream-events--operation-states)
+  - [Timing Metrics (`wp_timing_snapshot_t` / `TimingSnapshot`)](#timing-metrics-wp_timing_snapshot_t--timingsnapshot)
+- [Cooperative Cancellation & Early Abort](#cooperative-cancellation--early-abort)
+- [Chat Management & Branching (`C` → `Python` → `Rust` → `Node.js`)](#chat-management--branching-c--python--rust--nodejs)
+- [Python High-Level Chat & Operation Guide](#python-high-level-chat--operation-guide)
+  - [Collection Queries (`list`, `find`, `search`, `first`, `last`, `single`) & `get_with_responses`](#collection-queries-list-find-search-first-last-single--get_with_responses)
+  - [`chat.ask()`, `prepare()`, `move_to()`, `download()`, `Attachment` & `Message`](#chatask-prepare-move_to-download-attachment--message)
+  - [`response.parts`, `sources`, `artifacts`, Edit & Retry (`chat.responses`)](#responseparts-sources-artifacts-edit--retry-chatresponses)
+  - [`wait_for()`, Stream Pausing, `op.cancel()`, and `chat.hooks`](#wait_for-stream-pausing-opcancel-and-chathooks)
 
 ---
 
-## Quick Example
+## Live Streaming Responses (`C` → `Python` → `Rust` → `Node.js`)
+
+Every binding drives provider responses incrementally without buffering entire replies in memory first. You can start a new chat (`chat_id` omitted / `""`) or continue an existing conversation (`chat_id = "..."`), request temporary/incognito mode (`temporary = 1` / `true`), pick a `model` / `effort`, and optionally select a `ToolKind`.
+
+### 1. C (`C99 ABI`)
+
+```c
+#include <stdio.h>
+#include "webaiprovider/webaiprovider.h"
+
+static int stream_cb(const wp_stream_event_t *ev, void *userdata) {
+    (void)userdata;
+    switch (ev->kind) {
+        case WP_EVENT_THINKING_DELTA:
+            printf("[Thinking] %.*s", (int)ev->text.len, ev->text.data);
+            break;
+        case WP_EVENT_OUTPUT_DELTA:
+            fwrite(ev->text.data, 1, ev->text.len, stdout);
+            break;
+        case WP_EVENT_SOURCE_DISCOVERED:
+        case WP_EVENT_ARTIFACT_DISCOVERED:
+            printf("\n[Metadata %d] %.*s\n", (int)ev->kind,
+                   (int)ev->metadata_json.len, ev->metadata_json.data);
+            break;
+        case WP_EVENT_GENERATION_END:
+            printf("\n--- Generation finished ---\n");
+            break;
+        default:
+            break;
+    }
+    fflush(stdout);
+    return 0; /* return non-zero to abort stream early */
+}
+
+void send_chat_message(wp_client_t *client, wp_cancel_token_t *cancel) {
+    wp_chat_send_options_t opts;
+    wp_chat_send_options_init(&opts);
+    opts.prompt = WP_STR_LIT("Explain zero-copy frame parsing in three points.");
+    opts.chat_id = WP_STR_LIT("");         /* empty = start new chat */
+    opts.temporary = 1;                    /* incognito / temporary turn */
+    opts.tool = WP_TOOL_NONE;
+    opts.cancel_token = cancel;            /* optional cooperative cancel */
+
+    wp_timing_snapshot_t timing = {.struct_size = sizeof(timing)};
+    wp_error_t err;
+    wp_error_init(&err);
+
+    wp_status_t rc = wp_chats_send_stream(client, &opts, stream_cb, NULL, &timing, &err);
+    if (rc != WP_OK) {
+        fprintf(stderr, "Stream failed (%s): %.*s\n", err.code,
+                (int)err.message_len, err.message ? err.message : "");
+    } else {
+        printf("TTFB=%.1f ms, total=%.1f ms (reused=%" PRIu64 ")\n",
+               timing.first_byte_ms, timing.total_ms, timing.connections_reused);
+    }
+    wp_error_reset(&err);
+}
+```
+
+### 2. Python (`webai-provider`)
 
 ```python
 import asyncio
 from webaiprovider import (
-    WebAIAccount,
     AsyncChatGPTWebAIProvider,
     Attachment,
     GenerationEnd,
     OperationEvent,
     OutputDelta,
-    WebAIProviderType,
     ThinkingDelta,
     ThinkingPart,
+    WebAIAccount,
+    WebAIProviderType,
 )
 
 
 async def main() -> None:
     account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
     async with AsyncChatGPTWebAIProvider(account) as provider:
-        chat = await provider.chats.create("Code Review")
+        chat = await provider.chats.create("Code Review", temporary=True)
         chat.hooks.on(OperationEvent.SOURCE_DISCOVERED, lambda ev: print("Source:", ev.source.url))
 
         op = chat.responses.create(
@@ -76,210 +126,286 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+### 3. Rust (`webaiprovider`)
+
+Sync (`Client`) and runtime-agnostic async (`AsyncClient` / `ChatStream`, where dropping `ChatStream` early automatically triggers `CancelToken::cancel()`):
+
+```rust
+use webaiprovider::{
+    AsyncChatSendOptions, AsyncClient, ChatSendOptions, Client, StreamEventKind, ToolKind,
+};
+
+pub fn run_stream(client: &Client) -> webaiprovider::Result<()> {
+    let opts = ChatSendOptions {
+        chat_id: None,
+        model: Some("gpt-5"),
+        effort: None,
+        tool: ToolKind::None,
+        temporary: true,
+        cancel_token: None,
+    };
+
+    let timing = client.chats().send_stream(
+        "Explain zero-copy frame parsing in three points.",
+        &opts,
+        |ev| {
+            match ev.kind {
+                StreamEventKind::ThinkingDelta => print!("[Thinking] {}", ev.text),
+                StreamEventKind::OutputDelta => print!("{}", ev.text),
+                StreamEventKind::GenerationEnd => println!("\n--- Generation finished ---"),
+                _ => {}
+            }
+            true // keep streaming; return false to abort with ErrorKind::Cancelled
+        },
+    )?;
+
+    println!("Total: {:.1} ms (reused={})", timing.total_ms, timing.connections_reused);
+    Ok(())
+}
+
+pub async fn run_stream_async(client: &AsyncClient) -> webaiprovider::Result<()> {
+    let opts = AsyncChatSendOptions {
+        model: Some("gpt-5".to_string()),
+        temporary: true,
+        ..Default::default()
+    };
+    let mut stream = client.chats().stream("Explain zero-copy frame parsing.", &opts);
+    while let Some(item) = stream.next().await {
+        let ev = item?;
+        if ev.kind == StreamEventKind::OutputDelta {
+            print!("{}", ev.text);
+        }
+    }
+    if let Some(timing) = stream.timing() {
+        println!("\nTotal: {:.1} ms", timing.total_ms);
+    }
+    // Zero-friction conversion from existing sync ChatSendOptions (preserves cancel_token)
+    // plus one-shot text assembly via `collect_text().await`:
+    // let reply = client.chats().stream("Quick ping", &AsyncChatSendOptions::from(&sync_opts)).collect_text().await?;
+    Ok(())
+}
+```
+
+> **Note the callback polarity:** In C, `wp_stream_event_cb` returns `0` to continue and non-zero to abort. In Rust's idiomatic closure `FnMut(StreamEvent) -> bool`, returning `true` continues and `false` aborts (translating automatically to C `1`).
+
+### 4. Node.js (`webaiprovider`)
+
+Node.js provides **two** ergonomic consumption APIs over the non-blocking libuv stream: an ES `async function*` generator (`client.chats.stream`) and a callback-driven `sendStream` (which returns the `TimingSnapshot` once settled):
+
+```js
+import { StreamEventKind, ToolKind } from "webaiprovider";
+
+// Option A: async iterator (`for await`)
+for await (const ev of client.chats.stream("Explain zero-copy frame parsing.", {
+  temporary: true,
+  tool: ToolKind.None,
+})) {
+  if (ev.kind === StreamEventKind.ThinkingDelta) process.stdout.write(`[Thinking] ${ev.text}`);
+  else if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
+  else if (ev.kind === StreamEventKind.GenerationEnd) console.log("\n--- Generation finished ---");
+}
+
+// Option B: event callback + TimingSnapshot return
+const timing = await client.chats.sendStream(
+  "Summarize the previous point.",
+  (ev) => {
+    if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
+    return true; // return false (or throw) to cancel early
+  },
+  { temporary: true }
+);
+console.log(`\nFirst byte: ${timing.firstByteMs.toFixed(1)} ms, total: ${timing.totalMs.toFixed(1)} ms`);
+```
+
+### Canonical Stream Events & Operation States
+
+Every turn moves `operation_state` through `PENDING (0)` → `PREPARING (1)` → `SENDING (2)` → `STREAMING (3)` → `COMPLETED (4)` | `FAILED (5)` | `CANCELLED (6)`.
+
+| Stream Event (`C` / `Python` / `Rust` / `Node.js`) | Key Payload | Meaning |
+| --- | --- | --- |
+| `WP_EVENT_THINKING_BEGIN` / `THINKING_BEGIN` / `ThinkingBegin` | `part_id` | Reasoning block started. |
+| `WP_EVENT_THINKING_DELTA` / `THINKING_DELTA` / `ThinkingDelta` | `part_id`, `text` (`delta`) | Incremental reasoning text arrived. |
+| `WP_EVENT_THINKING_REPLACE` / `THINKING_REPLACE` / `ThinkingReplace` | `part_id`, `text` | Full text of reasoning block replaced. |
+| `WP_EVENT_THINKING_END` / `THINKING_END` / `ThinkingEnd` | `part_id`, `text` | Reasoning block closed. |
+| `WP_EVENT_OUTPUT_BEGIN` / `OUTPUT_BEGIN` / `OutputBegin` | `part_id` | Visible assistant output block started. |
+| `WP_EVENT_OUTPUT_DELTA` / `OUTPUT_DELTA` / `OutputDelta` | `part_id`, `text` (`delta`) | Incremental visible text arrived. |
+| `WP_EVENT_OUTPUT_REPLACE` / `OUTPUT_REPLACE` / `OutputReplace` | `part_id`, `text` | Full text of visible output block replaced. |
+| `WP_EVENT_OUTPUT_END` / `OUTPUT_END` / `OutputEnd` | `part_id`, `text` | One output block closed (more blocks may follow in the same turn). |
+| `WP_EVENT_GENERATION_END` / `GENERATION_END` / `GenerationEnd` | — | Model finished generating content. |
+| `WP_EVENT_VERIFICATION_BEGIN` / `VERIFICATION_BEGIN` / `VerificationBegin` | — | Post-generation server reconciliation started. |
+| `WP_EVENT_RESPONSE_PARTS_RESOLVED` / `RESPONSE_PARTS_RESOLVED` / `ResponsePartsResolved` | `metadata_json` / `parts` | Final verified part sequence resolved. |
+| `WP_EVENT_SOURCE_DISCOVERED` / `SOURCE_DISCOVERED` / `SourceDiscovered` | `metadata_json` / `source` | Citation source discovered. |
+| `WP_EVENT_ARTIFACT_DISCOVERED` / `ARTIFACT_DISCOVERED` / `ArtifactDiscovered` | `metadata_json` / `artifact` | Generated image, Canvas doc, or file artifact discovered. |
+| `WP_EVENT_RESEARCH_PLAN_READY` / `RESEARCH_PLAN_READY` / `ResearchPlanReady` | `metadata_json` / `plan` | Deep Research plan awaiting approval or started. |
+| `WP_EVENT_RESEARCH_PROGRESS` / `RESEARCH_PROGRESS` / `ResearchProgress` | `research_status`, `text` | Deep Research phase update. |
+| `WP_EVENT_TOOL_EVENT` / `TOOL_EVENT` / `ToolEvent` | `part_id`, `text`, `metadata_json` | Intermediate tool/connector/plugin call output. |
+| `WP_EVENT_STATUS_TERMINAL` / `STATUS_TERMINAL` / `StatusTerminal` | `operation_state`, `metadata_json` | Final terminal signal (`completed`, `failed`, `cancelled`). |
+
+### Timing Metrics (`wp_timing_snapshot_t` / `TimingSnapshot`)
+
+C (`wp_timing_snapshot_t`), Rust (`TimingSnapshot`), and Node.js (`TimingSnapshot`) automatically populate native transport timings (`dns_ms` / `dnsMs`, `tcp_connect_ms` / `tcpConnectMs`, `tls_connect_ms` / `tlsConnectMs`, `ready_ms` / `readyMs`, `first_byte_ms` / `firstByteMs`, `response_wait_ms` / `responseWaitMs`, `total_ms` / `totalMs`, `connections_reused` / `connectionsReused`, `connections_opened` / `connectionsOpened`) whenever a stream finishes. In Python, inspect `response.timing` (`TimingMetrics`) on live sends or opt into `SendTiming` (see [05 · Events, Transport, and Errors](events-transport-and-errors.md)).
+
 [Back to top](#contents)
 
 ---
 
-## Chat Management (`provider.chats`)
+## Cooperative Cancellation & Early Abort
 
-### New and Temporary Chats (`create`)
+C, Rust, and Node.js support thread-safe hierarchical `CancelToken` trees backed by `curl_multi_wakeup()` so cancelling a parent token aborts an inflight network socket immediately (returning `WP_ERR_CANCELLED` / `ErrorKind::Cancelled` / `OperationCancelledError`) without waiting for read timeouts. You can also abort cleanly from inside the stream callback.
 
-`provider.chats.create(title="New Chat", *, project=None, temporary=False)` prepares a new conversation locally without making a network request. The remote conversation is created when you send the first message, populating `chat.remote_id`.
+- **C (`C99 ABI`):**
+  ```c
+  wp_cancel_token_t *parent = NULL, *child = NULL;
+  wp_cancel_token_create(NULL, &parent, &err);
+  wp_cancel_token_create_child(parent, NULL, &child, &err);
+  /* On another thread (e.g., user presses Stop): */
+  wp_cancel_token_cancel(parent); /* immediately marks parent + child cancelled & wakes libcurl */
+  ```
+- **Python (`webai-provider`):**
+  Call `operation.cancel()` (or break out of `operation.stream()`, triggering `GeneratorExit` → automatic cancellation). In `async` code, await `operation` completion after cancelling.
+- **Rust (`webaiprovider`):**
+  ```rust
+  let parent = CancelToken::new()?;
+  let child = parent.child()?;
+  parent.cancel();
+  assert!(child.is_cancelled());
+  ```
+- **Node.js (`webaiprovider`):**
+  ```js
+  const token = new CancelToken();
+  setTimeout(() => token.cancel(), 5000);
+  await client.chats.sendStream("Long task", onEvent, { cancelToken: token });
+  ```
 
-| Parameter | Type | Default | Description |
-| --- | --- | --- | --- |
-| `title` | `str` | `"New Chat"` | Conversation title. Where supported (e.g. Claude), applied on the first send. |
-| `project` | `Project \| str \| None` | `None` | Target project or project ID to attach the conversation to. |
-| `temporary` | `bool` | `False` | Opens a temporary conversation. Not written to remote history, cannot be moved into a project, and does not emit `chat.responses` collection-change events (`create`/`update`). |
-
-### Listing and Searching (`list`, `find`, `search`, `first`, `last`, `single`)
-
-All remote collections (`chats`, `projects`, `responses`, `project.chats`, `project.attachments`) share the same query interface:
-
-- **`list(predicate=None, *, limit=50, include_projects=False)`:**
-  - `limit=50` *(default)*: Walks pages automatically until up to 50 items are collected.
-  - `limit=0`: Returns `[]` immediately with no network request.
-  - `limit=None`: Fetches every available page (use cautiously on large accounts).
-  - `include_projects=True`: Includes chats living inside projects alongside top-level chats.
-  - `predicate`: Python-side filter predicate (e.g. `lambda c: not c.temporary`).
-- **`first(predicate=None)` / `last(predicate=None)` / `single(predicate=None)`:**
-  `first()` returns the first match (requesting only 1 item when `predicate=None`); `last()` returns the last match; `single()` requires exactly one match and raises `AmbiguousMatchError` if multiple items match.
-- **`find(query, /, *, exact=False, startswith=False, endswith=False, single=False, last=False, **options)`:**
-  Case-insensitive search by title or ID. At most one matching flag (`exact`, `startswith`, `endswith`) may be `True`; omitting them performs a substring match.
-- **`search(query, /, *, exact=False, startswith=False, endswith=False, limit=None, **options)`:**
-  Returns a list of all matches using the same matching rules as `find()`.
-
-```python
-with ChatGPTWebAIProvider(account) as provider:
-    recent = provider.chats.list(limit=20, include_projects=True)
-    report = provider.chats.find("Weekly Report", exact=True, single=True, include_projects=True)
-    python_chats = provider.chats.search("Python", limit=5)
-```
-
-### Loading Chat + History Together (`get`, `get_with_responses`)
-
-- **`chats.get(item_id, /, *, include_projects=False, metadata_only=False)`:** Fetches a chat by ID (raises `RemoteNotFound` if missing). Where supported, `metadata_only=True` reads title and project metadata without downloading the full message history.
-- **`chats.get_with_responses(item_id, /, *, limit=50, include_projects=False)`:** When opening a conversation and its recent turns, returns `(chat, responses)` in **a single history fetch** instead of two separate calls. Passing `limit=0` reads metadata only and returns an empty list.
-
-### Renaming and Deleting (`update`, `delete`)
-
-- `provider.chats.update(chat, *, title=None)`: Updates the conversation title using a `Chat` instance or ID.
-- `provider.chats.delete(chat)`: Deletes the conversation remotely.
+> **Note:** Even when a client aborts locally, a prompt already accepted by the remote server may remain in remote conversation history.
 
 [Back to top](#contents)
 
 ---
 
-## The Chat Object (`Chat` / `AsyncChat`)
+## Chat Management & Branching (`C` → `Python` → `Rust` → `Node.js`)
 
-### `chat.ask()` — Sync vs. Async Return Types
+The shared core provides paginated chat listing, JSON inspection, renaming, deleting, and conversation branching (ChatGPT & Gemini; unsupported providers return `WP_ERR_FEATURE_UNAVAILABLE` / `FeatureUnavailable`).
 
-The everyday shortcut for sending a prompt is `chat.ask(prompt, *, model=None, attachments=None, **metadata)`. Note the intentional return-type difference:
+### 1. C (`C99 ABI`)
 
-- **Synchronous (`Chat.ask`):** Starts the send, blocks until completion, and returns a **`Response` directly**.
-- **Asynchronous (`AsyncChat.ask`):** Returns an **`AsyncMessageOperation`** so you can call `stream()` or `wait_for()`. To await the final response directly, use `await chat.ask("...").wait()` or simply `await chat.ask("...")` (`AsyncMessageOperation` is directly awaitable).
+All owned JSON strings (`wp_owned_str_t`) must be released with `wp_owned_str_free()`:
 
-```python
-# Synchronous: returns Response directly
-response = sync_chat.ask("Summarize")
+```c
+wp_owned_str_t page_json = {0};
+if (wp_chats_list_page(client, WP_STR_LIT(""), 20, &page_json, &err) == WP_OK) {
+    printf("Chats page JSON: %.*s\n", (int)page_json.len, page_json.data);
+    wp_owned_str_free(&page_json);
+}
 
-# Asynchronous (direct response):
-response = await async_chat.ask("Summarize")
+wp_owned_str_t chat_json = {0};
+if (wp_chats_get(client, WP_STR_LIT("<chat_id>"), &chat_json, &err) == WP_OK) {
+    wp_owned_str_free(&chat_json);
+}
 
-# Asynchronous (streaming events):
-op = async_chat.ask("Summarize")
-async for ev in op.stream():
-    ...
-response = await op.wait()
+wp_chats_rename(client, WP_STR_LIT("<chat_id>"), WP_STR_LIT("Renamed Chat"), &err);
+
+wp_owned_str_t branched_json = {0};
+if (wp_chats_branch(client, WP_STR_LIT("<chat_id>"), WP_STR_LIT("<msg_id>"), &branched_json, &err) == WP_OK) {
+    wp_owned_str_free(&branched_json);
+}
+
+wp_chats_delete(client, WP_STR_LIT("<chat_id>"), &err);
 ```
 
-### Other Methods (`stream`, `prepare`, `branch`, `move_to`, `download`)
+### 2. Python (`webai-provider`)
 
-- **`chat.stream(prompt, *, model=None, attachments=None, **metadata)`:** Returns an iterator directly yielding stream events (`for ev in chat.stream(...)` / `async for ev in chat.stream(...)`).
-- **`chat.prepare()`:** Pre-warms the provider's continuation context under the chat's send lock ahead of the next message (for example, pre-fetching continuation state on Claude).
-- **`chat.rename(title)` / `chat.delete()`:** Shorthand for `chats.update` and `chats.delete`.
-- **`chat.download(target)`:** Downloads an `Artifact` or remote URL as `bytes` using the SSRF-protected, no-redirect downloader.
-- **`chat.branch(message_id, *, title=None)`** *(ChatGPT and Gemini)*: Forks a new parallel conversation from the specified message. Also available directly on `response.branch(title=...)`.
-- **`chat.move_to(project)`** *(ChatGPT, Claude, Grok)*: Moves a chat into a project. Only ChatGPT additionally supports reassigning across projects and `chat.move_to(None)` to unassign a chat from its project. Holds only the chat lock.
-
-[Back to top](#contents)
-
----
-
-## Messages and Attachments (`Message` & `Attachment`)
-
-Use `Attachment` to attach files, raw bytes, or text to a message or project:
-
-- `Attachment.from_path(path, *, name=None, mime_type=None)`: Validates the file on disk and reads size and MIME metadata.
-- `Attachment.from_bytes(data, name, *, mime_type=None)`: Creates an in-memory attachment (`name` is required).
-- `Attachment.from_text(text, name, *, mime_type="text/plain", id=None, metadata=None)`: Creates a text-based attachment.
-- `attachment.read_bytes() -> bytes`: Reads attachment bytes.
-
-To manage multiple attachments on a draft `Message`, use `Attachments` (`create(item, *, name=None, mime_type=None)`, `update(target, *, name=None, mime_type=None)`, `delete(target)`, and `total_size`).
-
-To build a `Message` / `AsyncMessage` object up front and edit it later:
+Python provides typed `Chat` objects and rich collection queries (see detailed Python section below):
 
 ```python
-from webaiprovider import Attachment, Message
+recent = await provider.chats.list(limit=20, include_projects=True)
+chat, responses = await provider.chats.get_with_responses("<chat_id>", limit=25)
+await chat.rename("Renamed Chat")
+branched = await chat.branch(responses[-1].remote_id, title="What-If Branch")
+await chat.delete()
+```
 
-msg = Message(
-    "Validate this JSON payload.",
-    attachments=[Attachment.from_bytes(b'{"ok": true}', "data.json", mime_type="application/json")],
-)
-response = sync_chat.ask(msg)
+### 3. Rust (`webaiprovider`)
 
-# Edit the same user message in place:
-edited = msg.edit("List schema errors only.").wait()
+Sync (`Client`) — and identical methods on `AsyncClient` simply with `.await`:
+
+```rust
+let page_json = client.chats().list_page(None, 20)?;
+let chat_json = client.chats().get("<chat_id>")?;
+client.chats().rename("<chat_id>", "Renamed Chat")?;
+let branched_json = client.chats().branch("<chat_id>", "<message_id>")?;
+client.chats().delete("<chat_id>")?;
+
+// Async equivalent (`AsyncClient`):
+// let page_json = async_client.chats().list_page(None, 20).await?;
+// let chat_json = async_client.chats().get("<chat_id>").await?;
+// async_client.chats().rename("<chat_id>", "Renamed Chat").await?;
+// let branched_json = async_client.chats().branch("<chat_id>", "<message_id>").await?;
+// async_client.chats().delete("<chat_id>").await?;
+```
+
+### 4. Node.js (`webaiprovider`)
+
+```js
+const pageJson = await client.chats.listPage("", 20);
+const chatJson = await client.chats.get("<chat_id>");
+await client.chats.rename("<chat_id>", "Renamed Chat");
+const branchedJson = await client.chats.branch("<chat_id>", "<message_id>");
+await client.chats.delete("<chat_id>");
 ```
 
 [Back to top](#contents)
 
 ---
 
-## Responses, Parts, Sources, and History (`Response`)
+## Python High-Level Chat & Operation Guide
 
-### `response.text` and `response.parts`
+The Python SDK adds rich stateful objects (`Chat`/`AsyncChat`, `Message`/`AsyncMessage`, `Response`, `MessageOperation`, `OperationHooks`, `Attachment`) on top of the session.
 
-Models may emit both reasoning (thinking) blocks and user-visible output blocks in sequence:
+### Collection Queries (`list`, `find`, `search`, `first`, `last`, `single`) & `get_with_responses`
 
-- **`response.text` (`str`):** Joins user-visible `TextPart` blocks with `\n` in provider order (never includes `ThinkingPart` or `ToolPart` text).
-- **`response.parts` (`ResponseParts`):** Order-preserving read-only collection containing `ThinkingPart(id, text)`, `ToolPart(id, tool, role, text, content_type, recipient, metadata)`, and `TextPart(id, text)`.
+All Python remote collections (`chats`, `projects`, `responses`, `project.chats`, `project.attachments`) share the same query interface:
 
-```python
-from webaiprovider import TextPart, ThinkingPart, ToolPart
+- **`provider.chats.create(title="New Chat", *, project=None, temporary=False)`:** Prepares a conversation locally with zero network calls; the remote conversation is created when you send the first message. Passing `temporary=True` skips history persistence, cannot be moved into a project, and suppresses `chat.responses` collection-change events.
+- **`list(predicate=None, *, limit=50, include_projects=False)`:** `limit=50` walks pages automatically; `limit=0` returns `[]` with zero network I/O; `limit=None` walks all pages; `include_projects=True` includes project chats.
+- **`first(predicate=None)` / `last(predicate=None)` / `single(predicate=None)`:** `first()` requests only 1 item when `predicate=None`; `single()` raises `AmbiguousMatchError` if more than one item matches.
+- **`find(query, /, *, exact=False, startswith=False, endswith=False, single=False, last=False, **options)`** and **`search(...)`:** Case-insensitive search by title or ID (substring match by default; at most one positional flag may be `True`).
+- **`chats.get(item_id, /, *, include_projects=False, metadata_only=False)`** and **`chats.get_with_responses(item_id, /, *, limit=50, include_projects=False)`:** Opens a chat and up to `limit` recent turns in **one combined history request** (`limit=0` fetches metadata only).
 
-for part in response.parts:
-    if isinstance(part, ThinkingPart):
-        print(f"[Thinking {part.id}] {part.text[:80]}...")
-    elif isinstance(part, ToolPart):
-        print(f"[Tool {part.tool}] {part.text[:80]}...")
-    elif isinstance(part, TextPart):
-        print(part.text)
+### `chat.ask()`, `prepare()`, `move_to()`, `download()`, `Attachment` & `Message`
 
-# Filter thinking blocks only:
-thoughts = response.parts.list(lambda p: isinstance(p, ThinkingPart))
-```
+- **Sync vs. Async `chat.ask()`:**
+  - `Chat.ask(...)` *(sync)* blocks on the caller thread and returns **`Response`** directly.
+  - `AsyncChat.ask(...)` *(async)* returns **`AsyncMessageOperation`** (directly awaitable via `await chat.ask(...)`, or inspectable with `.stream()` / `.wait_for()`).
+- **`chat.stream(prompt, *, model=None, attachments=None, **metadata)`:** Direct event iterator without manually creating an operation object.
+- **`chat.prepare()`:** Pre-warms continuation context under the chat's send lock ahead of the next turn.
+- **`chat.move_to(project)`:** Available on ChatGPT, Claude, and Grok. Only ChatGPT additionally supports reassigning between projects and `chat.move_to(None)` to unassign.
+- **`chat.download(target)`:** Downloads an `Artifact` or provider `DownloadSource` URL as `bytes` using the SSRF-protected, DNS-pinned, no-redirect downloader.
+- **`Attachment` & `Message`:**
+  - `Attachment.from_path(path, *, name=None, mime_type=None)`
+  - `Attachment.from_bytes(data, name, *, mime_type=None)`
+  - `Attachment.from_text(text, name, *, mime_type="text/plain", id=None, metadata=None)`
+  - `msg = Message("Check JSON.", attachments=[...]); chat.ask(msg)` — edit later via `msg.edit("Only list schema errors.").wait()`.
 
-### Sources, Artifacts, and Timing (`sources`, `artifacts`, `timing`)
+### `response.parts`, `sources`, `artifacts`, Edit & Retry (`chat.responses`)
 
-- **`response.sources` (`SourcesCollection[Source]`):** Web search citations or grounding links (`id`, `url`, `title`, `snippet`, `kind`, `metadata`).
-- **`response.artifacts` (`ArtifactsCollection[Artifact]`):** Generated files or images (`id`, `kind`, `name`, `mime_type`, `size`, `download_url`, `content`, `metadata`). Download via `chat.download(artifact)`.
-- **`response.timing` (`TimingMetrics | None`):** Populated on live sends with `started_at`, `first_token_at`, `completed_at`, `first_token_ms`, and `duration_ms`.
-- **`response.message`:** The user message that triggered this response.
-
-### Edit, Retry, and History (`chat.responses`)
+- **`response.text`:** Joins visible `TextPart` blocks with `\n` in provider order (excludes `ThinkingPart` and `ToolPart`).
+- **`response.parts`:** Ordered read-only `ResponseParts` containing `ThinkingPart(id, text)`, `ToolPart(id, tool, role, text, content_type, recipient, metadata)`, and `TextPart(id, text)`.
+- **`response.sources` / `response.artifacts` / `response.timing` / `response.message`:** Citations, generated files/images (`chat.download(artifact)` or `artifact.read_bytes()` / `artifact.save()`), live timing metrics, and triggering user message.
+- **`chat.responses` methods:**
 
 | Method | Parameters | Description |
 | --- | --- | --- |
-| `create` | `(message, *, model=None, attachments=None, **metadata)` | Prepares a new message operation (`MessageOperation` / `AsyncMessageOperation`). |
-| `edit` | `(target, new_content, *, model=None, **options)` | Edits an earlier message (ID, `Message`, or `Response`) while preserving its attachments. |
-| `update` | `(target, *, content=None, model=None, **options)` | Keeps existing content when `content=None` and updates fields such as `model`. |
-| `retry` | `(target, *, model=None, **options)` | Regenerates the target response with the same or a different model. |
-| `list` | `(predicate=None, *, limit=50, fresh=False)` | Lists conversation history. Concurrent async calls share a single request unless `fresh=True` is passed. |
-| `delete` | `(target)` | Removes unsent local draft messages only; raises `UnsupportedOperationError` on persisted remote turns. |
+| `create` | `(message, *, model=None, attachments=None, **metadata)` | Prepares a new `MessageOperation` / `AsyncMessageOperation`. |
+| `edit` | `(target, new_content, *, model=None, **options)` | Edits an earlier turn while preserving existing attachments. |
+| `update` | `(target, *, content=None, model=None, **options)` | Keeps existing content when `content=None` and updates options such as `model`. |
+| `retry` | `(target, *, model=None, **options)` | Regenerates a target response with the same or another model. |
+| `list` | `(predicate=None, *, limit=50, fresh=False)` | Lists history (concurrent async calls share one fetch unless `fresh=True`). |
+| `delete` | `(target)` | Deletes unsent local draft messages only; persisted remote turns raise `UnsupportedOperationError`. |
 
-[Back to top](#contents)
+### `wait_for()`, Stream Pausing, `op.cancel()`, and `chat.hooks`
 
----
-
-## Live Streaming and Operation Control
-
-### Operation States (`OperationState`)
-
-`chat.responses.create()`, `edit()`, and `retry()` return a `MessageOperation` (sync) or `AsyncMessageOperation` (async) handle:
-
-- `operation.state` transitions through: `PENDING` → `PREPARING` → `SENDING` → `STREAMING` → `COMPLETED` | `FAILED` | `CANCELLED`.
-- `operation.stream()`: Yields `StreamEvent` objects as they arrive. In synchronous mode, one driver thread reads the socket while any concurrent readers consume the shared event buffer; breaking out of the loop early (`GeneratorExit`) automatically calls `cancel()`.
-- `operation.wait()` *(or `start()`)*: Drains the remaining stream and returns the completed `Response`.
-- `operation.response` holds the response object and `operation.hook_results` records hook outputs. As soon as `GENERATION_END` fires, `operation.response`, `response.parts`, and the `chat.responses` entry are materialized immediately; any trailing `remote_id`, `ResponsePartsResolved`, `SourceDiscovered`, or `ArtifactDiscovered` updates reconcile onto that same `Response` instance in place. Always confirm terminal success via `wait()` or `STATUS_TERMINAL`.
-
-### Stream Events (`OperationEvent` and `StreamEvent`)
-
-Every item yielded from `stream()` is a `StreamEvent` subclass whose `.event` matches its `OperationEvent` enum value:
-
-| `OperationEvent` | Class | Key Fields | Meaning |
-| --- | --- | --- | --- |
-| `THINKING_BEGIN` | `ThinkingBegin` | `part_id` | A reasoning block started. |
-| `THINKING_DELTA` | `ThinkingDelta` | `part_id`, `delta` | Incremental reasoning text arrived. |
-| `THINKING_REPLACE` | `ThinkingReplace` | `part_id`, `text` | Full text of the reasoning block changed. |
-| `THINKING_END` | `ThinkingEnd` | `part_id`, `text` | Reasoning block finished. |
-| `OUTPUT_BEGIN` | `OutputBegin` | `part_id` | Visible output block started. |
-| `OUTPUT_DELTA` | `OutputDelta` | `part_id`, `delta` | Incremental output text arrived. |
-| `OUTPUT_REPLACE` | `OutputReplace` | `part_id`, `text` | Full text of the output block changed. |
-| `OUTPUT_END` | `OutputEnd` | `part_id`, `text` | Visible output block finished. |
-| `TOOL_EVENT` | `ToolEvent` | `part_id`, `tool`, `role`, `text`, `delta`, `content_type`, `recipient`, `metadata` | Tool, connector, or `chatgpt_sdk` call/output arrived. |
-| `GENERATION_END` | `GenerationEnd` | — | Model finished generating content. |
-| `VERIFICATION_BEGIN` | `VerificationBegin` | — | Post-generation server reconciliation began. |
-| `RESPONSE_PARTS_RESOLVED` | `ResponsePartsResolved` | `parts` | Final verified part sequence resolved. |
-| `SOURCE_DISCOVERED` | `SourceDiscovered` | `source` | A citation `Source` was discovered. |
-| `ARTIFACT_DISCOVERED` | `ArtifactDiscovered` | `artifact` | A generated `Artifact` was discovered. |
-| `STATUS_TERMINAL` | `TerminalStatus` | `status`, `error` | Operation reached terminal state (`"completed"`, `"failed"`, `"cancelled"`). |
-
-### `wait_for()`, Pausing, and `cancel()`
-
-Update visible UI text directly from stream events. `OUTPUT_END` closes one text block, and more blocks may follow in the same turn. `GENERATION_END` signals that model generation is done and immediately populates `operation.response.parts` and `chat.responses`. The provider may still run post-generation verification afterward; rely on `wait()` or `STATUS_TERMINAL` to confirm final completion.
-
-In async code, you can await individual milestones:
+`operation.response`, `response.parts`, and `chat.responses` materialize immediately when `GENERATION_END` fires; trailing `ResponsePartsResolved`, `SourceDiscovered`, or `ArtifactDiscovered` updates reconcile onto that same `Response` instance in place. Always confirm completion via `wait()` or `STATUS_TERMINAL`.
 
 ```python
 from webaiprovider import OperationEvent
@@ -287,53 +413,22 @@ from webaiprovider import OperationEvent
 operation = chat.responses.create("Summarize the result in three points.")
 generated = await operation.wait_for(OperationEvent.GENERATION_END, timeout=5.0)
 if generated is not None:
-    print("Generation complete; waiting for final confirmation.")
+    print("Generation finished; waiting for verification...")
+
+first_think = await operation.wait_for(OperationEvent.THINKING_BEGIN, timeout=5.0)
+if first_think is not None:
+    second_think = await operation.wait_for(
+        OperationEvent.THINKING_BEGIN, after=first_think, timeout=5.0
+    )
 
 response = await operation.wait()
-print(response.text)
 ```
 
-`wait_for(event_kind, *, timeout=None, after=None)` waits until the requested event arrives:
-
-- `timeout`: Timeout in seconds (`NaN` is rejected). Returns `None` if the deadline expires or the operation finishes without emitting the event. On built-in synchronous HTTP streams, a timeout leaves the underlying stream parked open so you can resume later with `wait()`, `stream()`, or another `wait_for()`.
-- `after`: Limits the search to events emitted strictly after the given `StreamEvent` instance (useful for catching a second reasoning or output block).
-- `operation.cancel()` requests cancellation. Even if the local stream closes, a prompt already accepted by the server may remain in remote history. In async code, await operation completion after requesting cancellation.
-
-```python
-from webaiprovider import OperationEvent, ThinkingEnd
-
-op = chat.responses.create("Prepare a detailed breakdown.")
-thinking = op.wait_for(OperationEvent.THINKING_END, timeout=5.0)
-if isinstance(thinking, ThinkingEnd):
-    print("Thinking finished:", thinking.text[:100])
-
-# Drain the rest (or call op.cancel() if you no longer need it):
-final_response = op.wait()
-```
-
-> **Synchronous Lock Rule:** When a synchronous send is parked via `wait_for(..., timeout=...)`, starting a new operation on the same chat from that thread before completing (`wait()` / `stream()`) or `cancel()`-ing the parked operation raises `WebAIProviderError`.
-
-### Persistent Hooks (`chat.hooks`)
-
-Register listeners that run across all operations on a chat via `chat.hooks` (`provider.hooks`, `provider.chats.hooks`, and `provider.projects.hooks` follow the same API):
-
-- **Stream listeners:** `chat.hooks.on(OperationEvent.OUTPUT_DELTA, fn)` or `"*"` for all events.
-- **Lifecycle hooks:** `before("chat.send", fn)`, `on_success(...)`, `on_error(...)`, `on_cancelled(...)`, `on_finally(...)`.
-  Modifying `ctx.prompt` or `ctx.model` inside `before("chat.send", ...)` applies those updated values to the outgoing request. Hooks cannot launch a new send on the same chat while inside a callback.
-
-```python
-@chat.hooks.before("chat.send")
-def add_instruction(ctx):
-    ctx.prompt = f"Keep your answer concise:\n{ctx.prompt}"
-
-
-@chat.hooks.on_success("chat.send")
-def on_done(ctx):
-    print(f"Operation {ctx.operation_id} completed.")
-```
+- **`timeout`:** Bounds native polling in seconds (`NaN` rejected). Returns `None` if expired without emitting the event. On built-in synchronous HTTP streams, a timeout parks the open stream so you can resume later with `wait()`, `stream()`, or another `wait_for()` (resume or cancel a parked sync send before mutating the same chat on that thread).
+- **Persistent Hooks (`chat.hooks` & `provider.hooks`):** Register callbacks with `on(event_name, handler)`, `before()`, `on_success()`, `on_error()`, `on_cancelled()`, and `on_finally()`. Hook return values accumulate in `operation.hook_results`.
 
 [Back to top](#contents)
 
 ---
 
-[← Previous: 01 · Getting Started and Accounts](getting-started.md) · [Documentation Map](README.md) · **Next:** [03 · Models and Projects →](models-and-projects.md)
+[← Previous: 01 · Getting Started and Accounts](getting-started.md) · **Next:** [03 · Models and Projects →](models-and-projects.md)

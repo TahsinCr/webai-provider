@@ -1,86 +1,266 @@
 [← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · [Belge Haritası](README.md) · [Sonraki: 06 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)
 
-# 05 · Olaylar, Düşük Seviye Transport, Frame Çözücüler ve Hata Yönetimi
+# 05 · Hatalar, Transport, Frame Çözücüler, Olaylar ve Performans
 
-Bu bölüm, doğrudan `EventBus` olaylarına abone olmak, `provider.transport` üzerinden özel HTTP istekleri yapmak, SSE/JSPB akışlarını ayrıştırmak veya sağlam hata kurtarma akışları kurmak isteyen geliştiriciler içindir.
+Bu bölüm dört dildeki birleşik hata taksonomisini ve güvenli yeniden deneme kurallarını, origin-sınırlı HTTP/WebSocket transport katmanını, artımlı SSE/JSPB çözücüleri, LZ4 & `Retry-After` yardımcılarını, C özel bellek ayırıcılarını (`wp_allocator_t`), Python `EventBus` yapısını ve çevrimdışı yerel benchmark paketini anlatır.
 
 ---
 
 ## Konu Dizini
 
-- [Hızlı Örnek](#hızlı-örnek)
-- [Olay Veriyolu (`EventBus` / `AsyncEventBus`)](#olay-veriyolu-eventbus--asynceventbus)
-  - [Abone Olma ve `EventFilter`](#abone-olma-ve-eventfilter)
-  - [Yayımlanan Olaylar](#yayımlanan-olaylar)
-- [Düşük Seviye HTTP Transport (`provider.transport`)](#düşük-seviye-http-transport-providertransport)
-  - [`TransportConfig` ve Transport Sınıfları](#transportconfig-ve-transport-sınıfları)
-  - [`send()`, `request()`, `stream()` ve Güvenlik Kuralları](#send-request-stream-ve-güvenlik-kuralları)
-- [Frame Çözücüler (`SSEFrameDecoder` ve `JSPBFrameDecoder`)](#frame-çözücüler-sseframedecoder-ve-jspbframedecoder)
-- [Hata Hiyerarşisi ve Güvenli Kurtarma](#hata-hiyerarşisi-ve-güvenli-kurtarma)
-- [Tanılama ve Performans](#tanılama-ve-performans)
+- [Hata Taksonomisi ve Güvenli Kurtarma (`C` → `Python` → `Rust` → `Node.js`)](#hata-taksonomisi-ve-güvenli-kurtarma-c--python--rust--nodejs)
+  - [Diller Arası Hata Tablosu](#diller-arası-hata-tablosu)
+  - [Güvenli Mutasyon ve Hız Sınırı Kurtarma Kuralı](#güvenli-mutasyon-ve-hız-sınırı-kurtarma-kuralı)
+- [Origin-Sınırlı HTTP ve WebSocket Transport](#origin-sınırlı-http-ve-websocket-transport)
+  - [C99 Yerel Transport, `wp_transport_vtable_t` ve WebSocket (`wp_ws_*`)](#c99-yerel-transport-wp_transport_vtable_t-ve-websocket-wp_ws_)
+  - [Python `provider.transport` (`TransportConfig`, `HTTPTransport`, `HttpSession`)](#python-providertransport-transportconfig-httptransport-httpsession)
+  - [Rust ve Node.js İstemci Transport Yapılandırması](#rust-ve-nodejs-istemci-transport-yapılandırması)
+- [Artımlı Frame Çözücüler (`C` → `Python` → `Rust` → `Node.js`)](#artımlı-frame-çözücüler-c--python--rust--nodejs)
+  - [`SseDecoder` (`SSEFrameDecoder`)](#ssedecoder-sseframedecoder)
+  - [`JspbDecoder` (`JSPBFrameDecoder`)](#jspbdecoder-jspbframedecoder)
+- [Ortak Yardımcılar: LZ4, `Retry-After`, Sentinel ve C Ayırıcıları](#ortak-yardımcılar-lz4-retry-after-sentinel-ve-c-ayırıcıları)
+- [Python Olay Veriyolu (`provider.events` — `EventBus` / `AsyncEventBus`)](#python-olay-veriyolu-providerevents--eventbus--asynceventbus)
+- [Tanılama ve Yerel Benchmarklar](#tanılama-ve-yerel-benchmarklar)
 
 ---
 
-## Hızlı Örnek
+## Hata Taksonomisi ve Güvenli Kurtarma (`C` → `Python` → `Rust` → `Node.js`)
+
+Tüm bağlamalar hataları aynı alan modeline eşler ve `http_status`, `retry_after`, `message_submitted` üç durumlu bilgisi, eksik `capability`, `provider` ve `code` alanlarını taşır:
+
+### Diller Arası Hata Tablosu
+
+| Grup | C99 (`wp_status_t`) | Python / Node.js Sınıfı | Rust (`ErrorKind`) | Anlam ve Ek Alanlar |
+| --- | --- | --- | --- | --- |
+| **Çekirdek** | `WP_ERR_INVALID_ARG`, `INVALID_STATE`, `CONFIGURATION`, `CANCELLED`, `UNSUPPORTED_OPERATION`, `AMBIGUOUS_MATCH` | `OperationCancelledError`, `ConfigurationError`, `UnsupportedOperationError`, `AmbiguousMatchError` | `InvalidArg`, `InvalidState`, `Configuration`, `Cancelled`, `UnsupportedOperation`, `AmbiguousMatch` | Yerel parametre/durum hatası veya işbirlikli iptal. |
+| **Ağ / Akış** | `WP_ERR_PROVIDER`, `REQUEST_NOT_SENT`, `STREAM`, `FRAME_DECODE`, `REMOTE_NOT_FOUND`, `COMPATIBILITY` | `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `RemoteNotFound`, `CompatibilityError` | `Provider`, `RequestNotSent`, `Stream`, `FrameDecode`, `RemoteNotFound`, `Compatibility` | `RequestNotSent`, isteğin sunucuya hiç ulaşmadığını kesinleştirir (`message_submitted == false`). |
+| **Kimlik / Kota** | `WP_ERR_AUTH`, `ACCOUNT_PAUSED`, `FEATURE_UNAVAILABLE`, `RATE_LIMITED`, `CHAT_RATE_LIMIT`, `PROMPT_TOO_LONG` | `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `Authentication`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `RateLimited` üzerinde `retry_after`; `FeatureUnavailable` üzerinde `capability` yer alır. |
+| **İçerik / Ses** | `WP_ERR_CONTENT`, `AUDIO_VALIDATION`, `TRANSCRIPTION` | `ContentError`, `AudioValidationError`, `TranscriptionError` | `Content`, `AudioValidation`, `Transcription` | Yerel ses doğrulama veya uzak STT/dikte protokol hatası (`fatal`). |
+| **Tarayıcı Eklentisi** | `WP_ERR_PROFILE` .. `WP_ERR_PROFILE_INVALID_RESULT` | `ProfileError` *(+ `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`)* | `Profile`, `ProfileNotFound`, `ProfileSessionNotFound`, `ProfileDependency`, `ProfilePermission`, `ProfileDatabase`, `ProfileKeyring`, `ProfileDecryption`, `ProfileTimeout`, `ProfileInvalidResult` | İşletim sistemi anahtarlığı, SQLite kilitlenmesi, şifre çözme veya CDP zaman aşımı hataları. |
+
+### Güvenli Mutasyon ve Hız Sınırı Kurtarma Kuralı
+
+> **Otomatik mutasyon tekrarı yok:** Ne `libwebaiprovider` ne de `webai-provider`, `HTTP 429` (`RateLimited`) veya `POST` mesaj/proje mutasyonlarında otomatik yeniden deneme yapmaz. Yalnızca idempotent `GET` okumalarında sınırlı ağ hatası tekrarı uygulanır. Mutasyonu yeniden göndermeden önce mutlaka `message_submitted == false` (`WP_TRISTATE_FALSE`) veya `RequestNotSentError` denetimi yapın.
+
+#### 1. C (`C99 ABI`)
+
+```c
+wp_error_t err;
+wp_error_init(&err);
+wp_status_t rc = wp_chats_send_stream(client, &opts, on_event, NULL, &timing, &err);
+if (rc == WP_ERR_RATE_LIMITED && err.retry_after_ms >= 0 && err.message_submitted == WP_TRISTATE_FALSE) {
+    printf("%" PRId64 " ms sonra güvenle yeniden denenebilir.\n", err.retry_after_ms);
+} else if (rc == WP_ERR_REQUEST_NOT_SENT) {
+    printf("İstek sunucuya ulaşmadı; güvenle tekrar denenebilir.\n");
+} else if (rc == WP_ERR_FEATURE_UNAVAILABLE) {
+    printf("Desteklenmeyen yetenek: %s\n", wp_capability_name((wp_capability_t)err.capability));
+}
+wp_error_reset(&err);
+```
+
+#### 2. Python (`webai-provider`)
 
 ```python
-from webaiprovider import (
-    WebAIAccount,
-    AccountPaused,
-    ClaudeWebAIProvider,
-    EventEnvelope,
-    EventFilter,
-    WebAIProviderError,
-    WebAIProviderType,
-    RateLimited,
-)
-from webaiprovider.core.timing import SendTiming, use_send_timing
-from webaiprovider.transport import HttpSession, TransportConfig
-
-account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
-transport = HttpSession(
-    origin="https://claude.ai",
-    credential_file=account.store(),
-    required_cookie="sessionKey",
-    config=TransportConfig(timeout=(10.0, 30.0), max_stream_bytes=64 * 1024 * 1024),
-)
+from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError
 
 try:
-    with ClaudeWebAIProvider(account, transport=transport) as provider:
-        provider.events.subscribe(
-            lambda env: print("Olay:", env.event, env.metadata.get("payload")),
-            event_filter=EventFilter(
-                event_type=EventEnvelope,
-                predicate=lambda env: env.event in ("collection.changed", "chat.send.completed"),
-            ),
-        )
-
-        timing = SendTiming(provider.id)
-        with use_send_timing(timing):
-            response = provider.ask("Kısa bir özet yaz.")
-        durations_ms, counters = timing.snapshot()
-        print("Süreler (ms):", durations_ms)
+    response = chat.ask("Merhaba")
 except RateLimited as err:
-    print(f"Hız sınırı (bekleme={err.retry_after}s, ulaştı={err.message_submitted})")
+    if err.retry_after is not None and err.message_submitted is False:
+        print(f"{err.retry_after} sn sonra güvenle tekrar denenebilir.")
+except RequestNotSentError:
+    print("İstek sunucuya ulaşmadı; tekrar denenebilir.")
 except AccountPaused:
-    print("Oturum geçersiz; yeniden giriş gerekiyor.")
-except WebAIProviderError as err:
-    print(f"Hata [{err.code}]: {err}")
+    print("Oturum yenilenmeli.")
+except FeatureUnavailable as err:
+    print(f"Desteklenmeyen özellik: {err.capability.value}")
+```
+
+#### 3. Rust (`webaiprovider`)
+
+```rust
+use webaiprovider::ErrorKind;
+
+if let Err(err) = client.chats().send_stream("Merhaba", &opts, |_| true) {
+    match err.kind {
+        ErrorKind::RateLimited if err.message_submitted == Some(false) => {
+            println!("Hız sınırı; bekleme={:?}", err.retry_after);
+        }
+        ErrorKind::RequestNotSent => println!("Sunucuya ulaşmadı; yeniden denenebilir"),
+        ErrorKind::AccountPaused => println!("Yeniden kimlik doğrulama gerekli"),
+        ErrorKind::FeatureUnavailable => println!("Eksik yetenek: {:?}", err.capability),
+        _ => eprintln!("Hata [{}]: {}", err.code, err.message),
+    }
+}
+```
+
+#### 4. Node.js (`webaiprovider`)
+
+```js
+import { AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError } from "webaiprovider";
+
+try {
+  for await (const ev of client.chats.stream("Merhaba")) { /* ... */ }
+} catch (err) {
+  if (err instanceof RateLimited && err.retryAfter !== null && err.messageSubmitted === false) {
+    console.log(`${err.retryAfter} sn sonra güvenle tekrar denenebilir.`);
+  } else if (err instanceof RequestNotSentError) {
+    console.log("İstek sunucuya ulaşmadı; tekrar denenebilir.");
+  } else if (err instanceof AccountPaused) {
+    console.log("Oturum yenilenmeli.");
+  } else if (err instanceof FeatureUnavailable) {
+    console.log("Eksik yetenek:", err.capability);
+  }
+}
 ```
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-## Olay Veriyolu (`EventBus` / `AsyncEventBus`)
+## Origin-Sınırlı HTTP ve WebSocket Transport
 
-### Abone Olma ve `EventFilter`
+Doğrudan transport çağrıları sabit origin ile sınırlıdır: yollar `/` ile başlamalıdır; mutlak/protokol-göreli URL’ler (`//`), yol geçişi (`..`, `\`, `#fragment`), farklı `Host` başlığı, özel/loopback IP’ler (açıkça izin verilmedikçe) ve yönlendirmeler reddedilir. DNS çözümlemesi aktarım başına sabitlenerek DNS-rebinding SSRF engellenir.
 
-Her sağlayıcı, dinleyici hatalarını birbirinden izole eden (`ErrorPolicy.ISOLATE`) bir `provider.events` veriyoluna sahiptir. Sağlayıcının genel yaşam döngüsü durumu ise `provider.lifecycle_state` (`LifecycleState`: `CREATED`, `OPENING`, `OPEN`, `OPEN_FAILED`, `CLOSING`, `CLOSED`, `CLOSE_FAILED`) üzerinden okunur.
+### C99 Yerel Transport, `wp_transport_vtable_t` ve WebSocket (`wp_ws_*`)
 
-`provider.events.subscribe(callback, *, event_filter=None, event_type=None, predicate=None, ...)` çağrısında filtre parametreleri keyword-only verilir. Dinleyiciye gelen `EventEnvelope` nesnesi `event`, `correlation_id`, `source` ve `metadata` (`account_id`, `resource_id`, `sequence`, `payload`) alanlarını taşır.
+`include/webaiprovider/transport.h` başlığı yerel `libcurl` HTTP ve WebSocket motorlarına doğrudan erişim ile platforma özel yığınlar (iOS `NSURLSession` veya Android Cronet/OkHttp gibi) bağlamak için `wp_transport_vtable_t` arayüzü sunar:
 
-Olay veriyolu gizlilik ilkesi gereği asla mesaj metni, dosya gövdesi veya çerez/token bilgisi taşımaz; yalnızca kimlikler, başlıklar, eylem adı ve zaman damgaları yayımlanır.
+- **HTTP Transport (`wp_transport_t`):** `wp_transport_create`, `wp_transport_destroy`, `wp_transport_origin`, `wp_transport_send`, `wp_transport_stream`, `wp_transport_record_rate_limit` *(bekleme süreleri transport/hesap bazlı izole edilir; bir hesabın hız sınırına takılması diğerlerini etkilemez)*.
+- **Yerel WebSocket (`wp_ws_t`):** `wp_ws_connect`, `wp_ws_send` (`wp_ws_frame_flags_t`), `wp_ws_recv`, `wp_ws_close`, `wp_ws_destroy`.
+
+### Python `provider.transport` (`TransportConfig`, `HTTPTransport`, `HttpSession`)
+
+```python
+from webaiprovider import AsyncClaudeWebAIProvider, WebAIAccount, WebAIProviderType
+from webaiprovider.transport import AsyncHttpSession, TransportConfig
+
+account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
+transport = AsyncHttpSession(
+    "https://claude.ai",
+    account.store(),
+    "sessionKey",
+    config=TransportConfig(timeout=(10.0, 30.0), max_stream_bytes=64 * 1024 * 1024),
+)
+
+async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
+    resp = await provider.transport.send("GET", "/api/bootstrap", check_status=False)
+    data = await provider.transport.request("GET", "/api/organizations", params={"limit": 10})
+    async with provider.transport.stream("POST", "/api/path", json={}) as stream:
+        async for chunk in stream.aiter_bytes():
+            ...
+```
+
+- Varsayılan `TransportConfig`: `timeout=(10.0, 50.0)`, `max_response_bytes=64 MiB`, `max_stream_bytes=None` *(sınırsız)*.
+- Erken çıkarken `stream()` bağlamını kapat; kalıtılan başlıkları göndermemek için `inherit_headers=False` kullan. `Claude` ve `Grok` `HttpSession`, `Gemini` ve `ChatGPT` ise `HTTPTransport` kullanır.
+
+### Rust ve Node.js İstemci Transport Yapılandırması
+
+- **Rust (`ClientOptions`):** `origin_override`, `allow_private_ips` (`false`), `verify_tls` (`true`), `connect_timeout_ms`, `read_timeout_ms`, `proxy_url`.
+- **Node.js (`new Client(runtime, account, options)`):** `originOverride`, `allowPrivateIps` (`false`), `verifyTls` (`true`), `connectTimeoutMs`, `readTimeoutMs`.
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Artımlı Frame Çözücüler (`C` → `Python` → `Rust` → `Node.js`)
+
+Frame çözücüler HTTP katmanından tamamen bağımsızdır ve parçalanmış UTF-8 baytlarını, `CR`/`LF`/`CRLF` sonlarını, çok satırlı `data:` alanlarını ve UTF-16 surrogate-pair JSPB uzunluklarını deterministik işler. Python’daki `SSEFrameDecoder` ve `JSPBFrameDecoder` derlenmişse doğrudan `webaiprovider._core` kullanır.
+
+### `SseDecoder` (`SSEFrameDecoder`)
+
+#### 1. C (`C99 ABI`)
+
+```c
+static int on_sse_frame(const wp_sse_frame_t *frame, void *userdata) {
+    (void)userdata;
+    printf("event=%.*s data=%.*s\n",
+           (int)frame->event.len, frame->event.data,
+           (int)frame->data.len, frame->data.data);
+    return 0;
+}
+
+wp_sse_config_t cfg = {
+    .struct_size = sizeof(cfg),
+    .max_event_bytes = 2000000,
+    .max_data_lines = 65536,
+    .strict_utf8 = 0,
+};
+wp_sse_decoder_t *sse = NULL;
+wp_sse_decoder_create(&cfg, NULL, &sse, &err);
+wp_sse_decoder_feed(sse, (wp_bytes_view_t){(const uint8_t *)chunk, chunk_len}, 1, on_sse_frame, NULL, &err);
+wp_sse_decoder_destroy(sse);
+```
+
+#### 2. Python (`webaiprovider.transport.frames`)
+
+```python
+from webaiprovider.transport.frames import SSEFrameDecoder
+
+decoder = SSEFrameDecoder(max_event_bytes=4 * 1024 * 1024)
+with provider.transport.stream("POST", "/backend-api/conversation", json=body) as s:
+    for frame in decoder.decode(s.iter_bytes()):
+        if frame.data == "[DONE]":
+            break
+        print(frame.event, len(frame.data))
+```
+
+#### 3. Rust (`webaiprovider::SseDecoder`)
+
+```rust
+use webaiprovider::SseDecoder;
+
+let mut sse = SseDecoder::new()?;
+let _ = sse.feed(b"\xEF\xBB\xBFevent: delta\r", false)?;
+for frame in sse.feed(b"\ndata: merhaba\n\n", true)? {
+    println!("{} -> {}", frame.event, frame.data);
+}
+```
+
+#### 4. Node.js (`webaiprovider.SseDecoder`)
+
+```js
+import { SseDecoder } from "webaiprovider";
+
+const sse = new SseDecoder({ maxEventBytes: 2_000_000, maxDataLines: 65_536, strictUtf8: false });
+sse.feed(Buffer.from("\ufeffevent: delta\r"), false);
+for (const frame of sse.feed(Buffer.from("\ndata: merhaba\n\n"), true)) {
+  console.log(frame.event, frame.data);
+}
+```
+
+### `JspbDecoder` (`JSPBFrameDecoder`)
+
+UTF-16 kod birimi uzunluk önekli JSON/JSPB akışlarını çözer (`final = true` anında yarım frame kalırsa `WP_ERR_FRAME_DECODE` / `FrameDecodeError` üretir):
+
+- **C:** `wp_jspb_decoder_create` + `wp_jspb_decoder_feed` + `wp_jspb_decoder_destroy`
+- **Python:** `JSPBFrameDecoder(prefix=")]}'\n\n", max_frame_units=8 * 1024 * 1024, length_includes_separator=True)` + `.feed(chunk, final=...)`
+- **Rust:** `JspbDecoder::new(")]}'\n\n", 8 * 1024 * 1024, true)?` + `.feed(chunk, final_chunk)?`
+- **Node.js:** `new JspbDecoder({ prefix: ")]}'\n\n", maxFrameUnits: 8 * 1024 * 1024, lengthIncludesSeparator: true })` + `.feed(chunk, finalChunk)`
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Ortak Yardımcılar: LZ4, `Retry-After`, Sentinel ve C Ayırıcıları
+
+- **Sınırlı LZ4 Sıkıştırma / Açma** *(Python’da Firefox `.jsonlz4` açılışını da hızlandırır)*:
+  - **C:** `wp_lz4_compress` / `wp_lz4_decompress` *(çıkış sınırı aşılırsa `WP_ERR_BUFFER_TOO_SMALL` döner)*
+  - **Rust:** `lz4_compress(bytes)` / `lz4_decompress(bytes, max_output_len)`
+  - **Node.js:** `lz4Compress(buf)` / `lz4Decompress(buf, maxOutputLen)`
+- **HTTP `Retry-After` Ayrıştırıcı** *(saniye veya HTTP tarih biçimlerini milisaniyeye çevirir)*:
+  - **C:** `wp_retry_after_parse` · **Python:** `parse_retry_after` · **Rust:** `parse_retry_after_ms` · **Node.js:** `parseRetryAfterMs`
+- **ChatGPT Sentinel:** **C:** `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free` · **Rust:** `sentinel_fnv1a_utf8` · **Node.js:** `sentinelFnv1aUtf8`
+- **Özel Bellek Ayırıcıları (`wp_allocator_t` — C99):**
+  `wp_runtime_t`, `wp_cancel_token_t`, `wp_sse_decoder_t` ve `wp_jspb_decoder_t` oluştururken özel `wp_allocator_t` (`alloc`, `realloc`, `free`, `userdata`) vererek bellek havuzu, arena veya sızıntı sayacı bağlayabilirsin (`benchmarks/bench_common.c` örnektir). `NULL` sistem ayırıcısını kullanır.
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Python Olay Veriyolu (`provider.events` — `EventBus` / `AsyncEventBus`)
+
+Python’da `WebAIProvider` (`EventBus`) ve `AsyncWebAIProvider` (`AsyncEventBus`) (`flowevent`), dinleyici hatalarını yalıtarak (`ErrorPolicy.ISOLATE`) `EventEnvelope` olayları yayımlar. **Gizlilik kuralı gereği olaylar asla mesaj metni, dosya gövdesi veya oturum çerezi taşımaz.**
 
 ```python
 from webaiprovider import EventEnvelope, EventFilter
@@ -94,8 +274,6 @@ sub = provider.events.subscribe(
 )
 sub.unsubscribe()
 ```
-
-### Yayımlanan Olaylar
 
 | Olay Adı | Ne Zaman Yayımlanır? | `metadata["payload"]` |
 | --- | --- | --- |
@@ -112,135 +290,21 @@ sub.unsubscribe()
 
 ---
 
-## Düşük Seviye HTTP Transport (`provider.transport`)
+## Tanılama ve Yerel Benchmarklar
 
-Yüksek seviye API'de olmayan bir uç noktaya istek atmak veya bağlantı sınırlarını özelleştirmek için açık bir sağlayıcı üzerinde `provider.transport` kullanılabilir.
+- **Python `SendTiming`:** İstem veya kimlik verisi tutmadan adım sürelerini milisaniye cinsinden toplar:
+  ```python
+  from webaiprovider.core.timing import SendTiming, use_send_timing
 
-### `TransportConfig` ve Transport Sınıfları
-
-`TransportConfig(timeout=(10.0, 50.0), max_response_bytes=64 * 1024 * 1024, max_stream_bytes=None)` yapılandırmasında `timeout` tek pozitif sayı veya `(connect, read)` demeti olabilir. Tamponlu yanıtlar varsayılan olarak 64 MiB ile sınırlıdır; uzun akışlar için `max_stream_bytes` ayarlanabilir.
-
-| Sınıf | Çalışma Şekli | Parametreler |
-| --- | --- | --- |
-| `HTTPTransport` | Bloklayan `curl_cffi.Session` | `(origin, *, client_factory=None, client_getter=None, config=None, headers=None)` |
-| `AsyncHTTPTransport` | Asenkron `curl_cffi.AsyncSession` | `(origin, *, client_factory=None, client_getter=None, after_response=None, config=None, headers=None)` |
-| `HttpSession` | Bloklayan + kalıcı çerez dosyası | `(origin, credential_file, required_cookie, *, client_factory=None, config=None)` |
-| `AsyncHttpSession` | Asenkron + kalıcı çerez dosyası | `(origin, credential_file, required_cookie, *, client_factory=None, config=None)` |
-
-`client_factory(timeout=...)` ile üretilen istemci transport kapatılırken kapatılır; `client_getter()` ile ödünç verilen istemcinin kapatma sorumluluğu ise çağıran tarafta kalır.
-
-### `send()`, `request()`, `stream()` ve Güvenlik Kuralları
-
-```python
-# Ham yanıt (status_code, headers, content, text, json())
-resp = provider.transport.send("GET", "/api/bootstrap", timeout=15.0, check_status=False)
-
-# Doğrudan JSON çözme (boş yanıtta None döner)
-data = provider.transport.request("GET", "/api/organizations", params={"limit": 10})
-
-# Akış (her zaman `with` / `async with` bloğunda kullanılmalıdır)
-with provider.transport.stream("POST", "/api/conversation", json=payload) as s:
-    for chunk in s.iter_bytes():
-        process(chunk)
-```
-
-Çağrılarda `params`, `json`, `data`, `headers`, `timeout`, `check_status=False` (4xx/5xx hatalarını incelemek için) ve `inherit_headers=False` (varsayılan oturum başlıklarını devralmamak için) kullanılabilir.
-
-Güvenlik sınırları gereği tüm `path` değerleri `/` ile başlamalıdır; tam URL, `//` öneki, `..`, `\`, `#fragment`, farklı `Host` başlığı ve `allow_redirects=True` reddedilir (`ValueError`). DNS çözümlemesi origin bazlı sabitlenir. Sağlayıcıya dışarıdan verilen `transport`, oturumun origin'i ile birebir eşleşmelidir ve `provider.close()` çağrıldığında kapatılır.
+  timing = SendTiming(provider.id)
+  with use_send_timing(timing):
+      resp = await provider.ask("Merhaba")
+  durations_ms, counters = timing.snapshot()
+  ```
+- **Saf C99 Çevrimdışı Benchmark ve Değişmezlik Paketi (`wp_benchmarks`):** `v3.0.0` ile eski Python/`pyperf` benchmarkları yerini modüler saf C99 paketine bıraktı (`frames`, `compression`, `sentinel`, `auth`, `transport`, `providers`, 4-thread `concurrency` + `CancelToken` sızıntı doğrulaması ve `browser_auth`). Ayrıntılar için [benchmarks/README.md](../../benchmarks/README.md) kılavuzuna bak.
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-## Frame Çözücüler (`SSEFrameDecoder` ve `JSPBFrameDecoder`)
-
-`webaiprovider.transport.frames` altında HTTP katmanından bağımsız iki artımlı çözücü bulunur:
-
-- **`SSEFrameDecoder(*, max_event_bytes=2_000_000, max_data_lines=65_536, utf8_errors="replace")`:**
-  Parçalı UTF-8 baytlarını, `CR`/`LF`/`CRLF` satır sonlarını ve çok satırlı `data:` alanlarını `SSEFrame(data, event, id, retry)` nesnelerine çevirir. Senkron `decode(chunks)` ve asenkron `decode_async(chunks)` yardımcılarını sunar.
-
-```python
-from webaiprovider.transport.frames import SSEFrameDecoder
-
-decoder = SSEFrameDecoder(max_event_bytes=4 * 1024 * 1024)
-with provider.transport.stream("POST", "/backend-api/conversation", json=body) as s:
-    for frame in decoder.decode(s.iter_bytes()):
-        if frame.data == "[DONE]":
-            break
-        print(frame.event, len(frame.data))
-```
-
-- **`JSPBFrameDecoder(*, prefix="", max_frame_units=8 * 1024 * 1024, length_includes_separator=False)`:**
-  Uzunluk önekli (UTF-16 kod birimi sayımlı) JSON/JSPB akışlarını `feed(data, final=False)` ile çözer; `final=True` anında yarım çerçeve kalırsa `FrameDecodeError` fırlatır.
-
-[Yukarı dön](#konu-dizini)
-
----
-
-## Hata Hiyerarşisi ve Güvenli Kurtarma
-
-Aşağıdaki kütüphane istisnaları `WebAIProviderError` hiyerarşisindedir ve programatik kararlar için `err.code` alanını sunar. Hata mesajını kullanıcıya gösterebilir, uygulama davranışını istisna türü ve alanlarına göre belirleyebilirsin.
-
-```text
-WebAIProviderError ("provider_error")
-├── RequestNotSentError ("request_not_sent", message_submitted=False)
-├── StreamError ("stream_error") -> FrameDecodeError ("frame_decode_error")
-├── AuthenticationError ("authentication_error") -> AccountPaused ("account_paused")
-├── FeatureUnavailable ("feature_unavailable")      [.capability, .reason]
-├── RateLimited ("rate_limited")                    [.retry_after, .message_submitted, .provider]
-├── ChatRateLimit ("chat_rate_limit")               [.message_submitted, .provider]
-├── PromptTooLong ("prompt_too_long")               [.message_submitted, .provider]
-├── CompatibilityError / RemoteNotFound / AmbiguousMatchError
-├── UnsupportedOperationError / OperationCancelledError / ConfigurationError / ContentError
-└── ProfileError ("profile_error")
-    └── ProfileNotFoundError, ProfileSessionNotFoundError, ProfileDependencyError,
-        ProfilePermissionError, ProfileDatabaseError, ProfileKeyringError,
-        ProfileDecryptionError, ProfileTimeoutError, ProfileInvalidResultError
-```
-
-> **Otomatik Yeniden Deneme Kuralı:** Kütüphane `HTTP 429` (`RateLimited`) yanıtlarında ve `POST` tabanlı mesaj gönderimi / mutasyon isteklerinde **asla otomatik yeniden deneme yapmaz**; transport katmanı yalnızca idempotent `GET` okumalarında sınırlı ağ hatası tekrar denemesi uygular.
-
-Mutasyonları körü körüne tekrarlamak yerine `RequestNotSentError` veya `RateLimited.message_submitted is False` kontrolü yaparak yalnızca sunucuya ulaşmadığı kesin olan istekleri yeniden denemen önerilir:
-
-```python
-from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited
-from webaiprovider.errors import RequestNotSentError
-
-try:
-    response = chat.ask("Merhaba")
-except RateLimited as err:
-    if err.retry_after is not None and err.message_submitted is False:
-        print(f"{err.retry_after} sn sonra güvenle tekrar denenebilir.")
-except RequestNotSentError:
-    print("İstek sunucuya ulaşmadı; tekrar denenebilir.")
-except AccountPaused:
-    print("Oturum yenilenmeli.")
-except FeatureUnavailable as err:
-    print(f"Desteklenmeyen özellik: {err.capability.value}")
-```
-
-[Yukarı dön](#konu-dizini)
-
----
-
-## Tanılama ve Performans
-
-- **Zaman ölçümü (`SendTiming` / `use_send_timing`):** `webaiprovider.core.timing` altındaki `SendTiming`, mesaj ve kimlik verisi kaydetmeden işlem adımlarının milisaniye sürelerini ve sayaçlarını toplar:
-
-```python
-from webaiprovider.core.timing import SendTiming, use_send_timing
-
-timing = SendTiming(provider.id)
-with use_send_timing(timing):
-    resp = provider.ask("Merhaba")
-durations_ms, counters = timing.snapshot()
-```
-
-- **Oturum yeniden kullanımı:** Aynı `WebAIAccount` nesnesini bellekte tutup kısa aralıklarla tekrar `WebAIProvider(account)` açtığında, ilk açılışta doğrulanan oturum ve model kataloğu 300 saniye boyunca yeniden kullanılır; kimlik değişirse veya `AccountPaused` / `forget_session()` / `authenticate()` olursa otomatik temizlenir.
-- **Pratik performans kuralları:** Sohbeti yanıtlarıyla açarken `chats.get_with_responses()` kullan; büyük hesaplarda `chats.list(limit=None)` yerine gereken `limit` değerini ver; uzun ömürlü süreçlerde tamamlanmış `MessageOperation` nesnelerini serbest bırak. Offline benchmark paketini çalıştırmak için [benchmarks/README.md](../../benchmarks/README.md) kılavuzuna bakabilirsin.
-
-[Yukarı dön](#konu-dizini)
-
----
-
-[← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · [Belge Haritası](README.md) · **Sonraki:** [06 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)
+[← Önceki: 04 · Sağlayıcı Rehberleri](provider-guides.md) · **Sonraki:** [06 · Araçlar ve Derin Araştırma →](tools-and-deep-research.md)

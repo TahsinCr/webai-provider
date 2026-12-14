@@ -2,123 +2,361 @@
 
 # 01 · Kurulum, Hesap Oluşturma ve İlk Mesaj
 
-Bu rehber kütüphaneyi kurmayı, tarayıcıdan veya çerez dosyasından hesap bağlamayı, oturumu yönetmeyi ve ilk mesajı göndermeyi anlatır.
+Bu rehber **WebAI Provider (`v3.0.0`)** altyapısını **C**, **Python**, **Rust** ve **Node.js** üzerinde kurup derlemeyi, isteğe bağlı `browser-auth` eklentileriyle masaüstü tarayıcılardan çerez okumayı veya kendi çerezlerini yüklemeyi, oturum açmayı ve ilk mesajı göndermeyi adım adım anlatır.
 
 ---
 
 ## Konu Dizini
 
-- [Hızlı Örnek](#hızlı-örnek)
-- [Kurulum ve Sistem Notları](#kurulum-ve-sistem-notları)
-- [Temel Kavramlar](#temel-kavramlar)
-- [Hesap Oluşturma (`WebAIAccount`)](#hesap-oluşturma-webaiaccount)
-  - [`WebAIAccount` Alanları](#webaiaccount-alanları)
-  - [Tarayıcıdan Çerez Alma (`from_browser`)](#tarayıcıdan-çerez-alma-from_browser)
-  - [Sözlük veya Dosyadan Bağlanma (`from_cookies`)](#sözlük-veya-dosyadan-bağlanma-from_cookies)
-- [Kimlik Depoları (`CredentialStore`)](#kimlik-depoları-credentialstore)
-- [Sağlayıcı Oturumu ve Yaşam Döngüsü](#sağlayıcı-oturumu-ve-yaşam-döngüsü)
-  - [Kurucu Parametreleri](#kurucu-parametreleri)
-  - [Oturum Açma, Kapatma ve `provider.ask()`](#oturum-açma-kapatma-ve-providerask)
-  - [Oturum Durumu ve Çıkış (`session_status`, `authenticate`, `forget_session`)](#oturum-durumu-ve-çıkış-session_status-authenticate-forget_session)
+- [Derleme ve Kurulum](#derleme-ve-kurulum)
+  - [C (`C99 ABI` / `C++20` — CMake)](#c-c99-abi--c20--cmake)
+  - [Python (`webai-provider` ve `webaiprovider-browser-auth`)](#python-webai-provider-ve-webaiprovider-browser-auth)
+  - [Rust (`webaiprovider` ve `webaiprovider-browser-auth`)](#rust-webaiprovider-ve-webaiprovider-browser-auth)
+  - [Node.js (`webaiprovider` ve `@webaiprovider/browser-auth`)](#nodejs-webaiprovider-ve-webaiproviderbrowser-auth)
+- [Hızlı Başlangıç: 4 Dilde İlk İstem](#hızlı-başlangıç-4-dilde-ilk-istem)
+- [Temel Yaşam Döngüsü Kavramları (`Runtime`, `Account`, `Client`)](#temel-yaşam-döngüsü-kavramları-runtime-account-client)
+- [Tarayıcıdan Çerez Okuma (`browser-auth` Eklentileri)](#tarayıcıdan-çerez-okuma-browser-auth-eklentileri)
+  - [Desteklenen Tarayıcılar ve İşletim Sistemi Notları](#desteklenen-tarayıcılar-ve-işletim-sistemi-notları)
+  - [Profiller ve Çevrimdışı Çerez Okuma (`C` → `Python` → `Rust` → `Node.js`)](#profiller-ve-çevrimdışı-çerez-okuma-c--python--rust--nodejs)
+  - [Canlı CDP Çerez Okuma ve Etkileşimli Giriş](#canlı-cdp-çerez-okuma-ve-etkileşimli-giriş)
+- [Doğrudan Çerezler, Politikalar ve Kimlik Depoları](#doğrudan-çerezler-politikalar-ve-kimlik-depoları)
+  - [Çerez Doğrulama ve Gerekli Anahtarlar](#çerez-doğrulama-ve-gerekli-anahtarlar)
+  - [Python `CredentialStore` (`FileCredentialStore` / `MemoryCredentialStore`)](#python-credentialstore-filecredentialstore--memorycredentialstore)
+- [Oturum Durumu ve Doğrulama (`session_status`, `authenticate`, `forget_session`)](#oturum-durumu-ve-doğrulama-session_status-authenticate-forget_session)
 
 ---
 
-## Hızlı Örnek
+## Derleme ve Kurulum
 
-Tarayıcıdaki aktif oturumunu okuyup ilk cevabı almak yalnızca birkaç satır sürer:
+### C (`C99 ABI` / `C++20` — CMake)
 
-```python
-from webaiprovider import WebAIAccount, ChatGPTWebAIProvider, WebAIProviderType
+`libwebaiprovider` (paylaşımlı ve statik) derlemesi için **C99 + C++20 derleyici**, **CMake ≥ 3.22**, **Ninja**, **libcurl**, **OpenSSL** (veya `-DWP_TLS_BACKEND=boringssl`), **liblz4** ve **yyjson** (ayrıca `WP_BUILD_ADDONS=ON` ise **sqlite3**) gerekir:
 
-account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox")
+```bash
+# Release paylaşımlı/statik kütüphaneleri, eklentileri ve testleri derle
+cmake --preset release
+cmake --build --preset release
 
-with ChatGPTWebAIProvider(account) as provider:
-    response = provider.ask("Merhaba! Kısaca kendini tanıt.")
-    print(response.text)
+# Yerel C/C++ test paketini çalıştır
+ctest --preset release --output-on-failure
+
+# Masaüstü SQLite ve browser-auth olmadan mobil / gömülü derleme:
+cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_TESTS=OFF
 ```
 
-Asenkron projelerde `Async*` sınıflarını ve `async with` yapısını kullanırsın:
+Uygulamanı `libwebaiprovider` (`include/webaiprovider/webaiprovider.h` veya header-only C++20 `webaiprovider.hpp`) ve isteğe bağlı `libwebaiprovider_browser_auth` (`include/webaiprovider/browser_auth.h`) ile bağla. Çapraz derleme için `cmake/toolchains/android-ndk.cmake` ve `cmake/toolchains/ios.cmake` hazır tanımlıdır.
+
+### Python (`webai-provider` ve `webaiprovider-browser-auth`)
+
+**Python 3.10+** gerekir. PyPI veya kaynak dizinden kurulum, C derleyici mevcutsa isteğe bağlı `webaiprovider._core` ve Sentinel C99 hızlandırma eklentilerini otomatik derler; yoksa saf Python yoluna sorunsuz düşer:
+
+```bash
+# Ana Python paketi (asenkron + senkron yüksek seviye SDK)
+python -m pip install webai-provider
+
+# İsteğe bağlı yerel masaüstü tarayıcı profili ve SQLite/CDP çerez eklentisi
+python -m pip install -e ./bindings/python/browser-auth
+
+# Depo kökünden geliştirme kurulumu
+python -m pip install -e '.[dev]'
+```
+
+Kurulu sürümü `python -m pip show webai-provider` ile doğrulayabilirsin.
+
+### Rust (`webaiprovider` ve `webaiprovider-browser-auth`)
+
+`Cargo.toml` içinde gömülü `webaiprovider::sys` FFI katmanını da barındıran tek `webaiprovider` crate’ini ve isteğe bağlı `webaiprovider-browser-auth` eklentisini ekle:
+
+```toml
+[dependencies]
+webaiprovider = { path = "bindings/rust/webaiprovider" }
+# İsteğe bağlı masaüstü tarayıcı çerez eklentisi:
+webaiprovider-browser-auth = { path = "bindings/rust/browser-auth" }
+```
+
+```bash
+cargo test
+```
+
+### Node.js (`webaiprovider` ve `@webaiprovider/browser-auth`)
+
+**Node.js 18+** ve `node-gyp` gerekir. Yerel eklentiler saf C99 Node-API (`wp_napi.c`) köprüsünü `libwebaiprovider` üzerine derler:
+
+```bash
+# Ana Node.js eklentisini derle ve test et
+npm run build
+npm test
+
+# İsteğe bağlı @webaiprovider/browser-auth eklentisi
+npm --prefix bindings/nodejs/browser-auth run build
+npm --prefix bindings/nodejs/browser-auth test
+```
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Hızlı Başlangıç: 4 Dilde İlk İstem
+
+Aşağıdaki örnekler eldeki oturum çerezleriyle istemci açıp ilk yanıtı akış üzerinden okur (tarayıcıdan otomatik çerez alma bir sonraki bölümdedir).
+
+### 1. C (`C99 ABI`)
+
+```c
+#include <stdio.h>
+#include "webaiprovider/webaiprovider.h"
+
+static int on_stream_event(const wp_stream_event_t *ev, void *userdata) {
+    (void)userdata;
+    if (ev->kind == WP_EVENT_OUTPUT_DELTA && ev->text.data != NULL) {
+        fwrite(ev->text.data, 1, ev->text.len, stdout);
+        fflush(stdout);
+    }
+    return 0; /* 0 = devam et; sıfır dışı = akışı iptal et (WP_ERR_CANCELLED) */
+}
+
+int main(void) {
+    wp_error_t err;
+    wp_error_init(&err);
+
+    wp_runtime_options_t rt_opts;
+    wp_runtime_options_init(&rt_opts);
+    wp_runtime_t *rt = NULL;
+    if (wp_runtime_create(&rt_opts, &rt, &err) != WP_OK) goto fail;
+
+    wp_kv_t cookies[] = {
+        {WP_STR_LIT("__Secure-next-auth.session-token"), WP_STR_LIT("<tokeniniz>")},
+    };
+    wp_account_options_t acc_opts;
+    wp_account_options_init(&acc_opts);
+    acc_opts.provider = WP_PROVIDER_CHATGPT;
+    acc_opts.id = WP_STR_LIT("kisisel");
+    acc_opts.cookies = (wp_kv_list_t){cookies, 1};
+
+    wp_account_t *account = NULL;
+    if (wp_account_create(rt, &acc_opts, &account, &err) != WP_OK) goto fail;
+
+    wp_client_options_t cli_opts;
+    wp_client_options_init(&cli_opts);
+    wp_client_t *client = NULL;
+    if (wp_client_create(rt, account, &cli_opts, &client, &err) != WP_OK) goto fail;
+    if (wp_client_open(client, &err) != WP_OK) goto fail;
+
+    wp_chat_send_options_t send_opts;
+    wp_chat_send_options_init(&send_opts);
+    send_opts.prompt = WP_STR_LIT("Merhaba! Kendini iki cümleyle tanıt.");
+
+    wp_timing_snapshot_t timing = {.struct_size = sizeof(timing)};
+    if (wp_chats_send_stream(client, &send_opts, on_stream_event, NULL, &timing, &err) != WP_OK) {
+        goto fail;
+    }
+
+    printf("\n%.1f ms içinde tamamlandı\n", timing.total_ms);
+    wp_client_close(client, &err);
+    wp_client_destroy(client);
+    wp_account_destroy(account);
+    wp_runtime_destroy(rt);
+    wp_error_reset(&err);
+    return 0;
+
+fail:
+    fprintf(stderr, "Hata [%s]: %.*s\n", err.code, (int)err.message_len, err.message ? err.message : "");
+    wp_error_reset(&err);
+    return 1;
+}
+```
+
+> **C++20 RAII seçeneği:** `#include "webaiprovider/webaiprovider.hpp"` ile tüm tutamaçları (`wp::Runtime`, `wp::Account`, `wp::Client`, `wp::CancelToken`, `wp::SseDecoder`, `wp::JspbDecoder`) `wp::Result<T>` döndüren move-only C++ sınıfları olarak kullanabilirsin.
+
+### 2. Python (`webai-provider`)
+
+Asenkron (`AsyncChatGPTWebAIProvider`) ve senkron (`ChatGPTWebAIProvider`) sınıfların ikisi de `async with` / `with` ile oturumu güvenle kapatır:
 
 ```python
 import asyncio
-from webaiprovider import WebAIAccount, AsyncClaudeWebAIProvider, WebAIProviderType
+from webaiprovider import AsyncChatGPTWebAIProvider, WebAIAccount, WebAIProviderType
 
 
 async def main() -> None:
-    account = WebAIAccount.from_browser(WebAIProviderType.CLAUDE)
-    async with AsyncClaudeWebAIProvider(account) as provider:
-        response = await provider.ask("Merhaba Claude!")
+    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox")
+
+    async with AsyncChatGPTWebAIProvider(account) as provider:
+        response = await provider.ask("Merhaba! Kendini iki cümleyle tanıt.")
         print(response.text)
 
 
 asyncio.run(main())
 ```
 
-[Yukarı dön](#konu-dizini)
+Senkron kullanımda her çağrı doğrudan çağıran thread üzerinde bloklayarak yürür:
 
----
+```python
+from webaiprovider import ChatGPTWebAIProvider, WebAIAccount, WebAIProviderType
 
-## Kurulum ve Sistem Notları
-
-`webai-provider` için **Python 3.10 veya üzeri** gerekir. Çalışma zamanı bağımlılıkları (`curl-cffi`, `flowevent`, `flowpipeline`, `flowcoord`, `orjson`, `browser-cookie3`) kurulum sırasında otomatik yüklenir.
-
-```bash
-# Yayımlanmış paketi kur
-python -m pip install webai-provider
-
-# Depo kökünden geliştirme kurulumu
-python -m pip install -e .
-
-# Geliştirme ve test araçlarıyla (build, ruff, twine)
-python -m pip install -e '.[dev]'
+account = WebAIAccount.from_cookies(
+    WebAIProviderType.CHATGPT,
+    {"__Secure-next-auth.session-token": "<tokeniniz>"},
+)
+with ChatGPTWebAIProvider(account) as provider:
+    response = provider.ask("Merhaba! Kısaca kendini tanıt.")
+    print(response.text)
 ```
 
-Yerel C99/C++20 offline benchmark ve doğrulama paketi için [benchmark kılavuzuna](../../benchmarks/README.md) bakabilirsin.
+### 3. Rust (`webaiprovider`)
 
-Bu rehberler `webai-provider` **v2.0.0** API’sini anlatır. Kurulu sürümünü `python -m pip show webai-provider` ile kontrol edebilir, gerekirse `python -m pip install -U webai-provider` ile güncelleyebilirsin.
+Bloklayan kullanım (`Client`):
 
-**Tarayıcı çerezleri hakkında pratik notlar:**
-`WebAIAccount.from_browser()` kullanırken işletim sistemine bağlı bazı kısıtlarla karşılaşabilirsin:
+```rust
+use webaiprovider::{
+    Account, ChatSendOptions, Client, ProviderType, Runtime, StreamEventKind,
+};
+
+fn main() -> webaiprovider::Result<()> {
+    let rt = Runtime::new()?;
+    let account = Account::from_cookies(
+        &rt,
+        ProviderType::ChatGPT,
+        &[("__Secure-next-auth.session-token", "<tokeniniz>")],
+    )?;
+
+    let mut client = Client::create(&rt, &account)?;
+    client.open()?;
+
+    let opts = ChatSendOptions::default();
+    let timing = client.chats().send_stream("Merhaba! Kendini iki cümleyle tanıt.", &opts, |ev| {
+        if ev.kind == StreamEventKind::OutputDelta {
+            print!("{}", ev.text);
+        }
+        true // true = akışa devam; false = erken iptal (ErrorKind::Cancelled)
+    })?;
+
+    println!("\n{:.1} ms içinde tamamlandı", timing.total_ms);
+    client.close()?;
+    Ok(())
+}
+```
+
+Motordan bağımsız asenkron kullanım (`AsyncClient` — `tokio`, `smol`, `async-std`, `tauri` vb. tüm yürütücülerle harici crate bağımlılığı olmadan çalışır):
+
+```rust
+use webaiprovider::{
+    Account, AsyncChatSendOptions, AsyncClient, ProviderType, Runtime, StreamEventKind,
+};
+
+async fn run() -> webaiprovider::Result<()> {
+    let rt = Runtime::new()?;
+    let account = Account::from_cookies(
+        &rt,
+        ProviderType::ChatGPT,
+        &[("__Secure-next-auth.session-token", "<tokeniniz>")],
+    )?;
+
+    let client = AsyncClient::create(&rt, &account)?;
+    client.open().await?;
+
+    let mut stream = client
+        .chats()
+        .stream("Merhaba! Kendini iki cümleyle tanıt.", &AsyncChatSendOptions::default());
+    while let Some(item) = stream.next().await {
+        let ev = item?;
+        if ev.kind == StreamEventKind::OutputDelta {
+            print!("{}", ev.text);
+        }
+    }
+
+    client.close().await?;
+    Ok(())
+}
+```
+
+### 4. Node.js (`webaiprovider`)
+
+```js
+import { Account, Client, ProviderType, Runtime, StreamEventKind } from "webaiprovider";
+
+const runtime = new Runtime(0);
+const account = new Account(
+  runtime,
+  ProviderType.ChatGPT,
+  { "__Secure-next-auth.session-token": "<tokeniniz>" },
+  { id: "kisisel" }
+);
+
+const client = new Client(runtime, account);
+await client.open();
+try {
+  for await (const ev of client.chats.stream("Merhaba! Kendini iki cümleyle tanıt.")) {
+    if (ev.kind === StreamEventKind.OutputDelta) {
+      process.stdout.write(ev.text);
+    }
+  }
+} finally {
+  await client.close();
+}
+```
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Temel Yaşam Döngüsü Kavramları (`Runtime`, `Account`, `Client`)
+
+1. **`Runtime` (`wp_runtime_t` / Python içinde gizli `_core.Runtime` tekili / Rust ve Node’da `Runtime`):** Paylaşılan `CURLSH*` bağlantı, DNS ve TLS oturum havuzu ile işçi havuzunu yönetir. Tek bir `Runtime` nesnesini uygulamada ortak kullan.
+2. **`Account` (`wp_account_t` / `WebAIAccount` / `Account`):** Sağlayıcı türünü (`chatgpt`, `claude`, `gemini`, `grok`), çerezleri ve kimlik bilgilerini bağlar. `session_fingerprint()` yöntemi, gizli çerez değerlerini açığa çıkarmadan deterministik SHA-256 oturum parmak izi üretir. Python’da `WebAIAccount` nesnesi açılıştan sonraki 300 saniye boyunca doğrulanmış oturum ve model önbelleğini korur.
+3. **`Client` / `Provider` (`wp_client_t` / `WebAIProvider` / `AsyncWebAIProvider` / `Client`):** Aktif ağ oturumudur (`CREATED` → `OPENING` → `OPEN` | `OPEN_FAILED` → `CLOSING` → `CLOSED` | `CLOSE_FAILED`). İş bitince mutlaka kapatılmalıdır (`with` / `async with`, C `wp_client_close` + `wp_client_destroy`, Rust `close()`, Node `finally { await client.close(); }`). Kapanmış (`CLOSED`) bir nesne tekrar `open()` edilemez; aynı `Account` ile yeni bir örnek oluşturulur.
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Tarayıcıdan Çerez Okuma (`browser-auth` Eklentileri)
+
+Tarayıcı profil keşfi ve SQLite/anahtarlık tabanlı çerez şifre çözümü çekirdekten ayrılmış isteğe bağlı **browser-auth** eklentilerinde yaşar; böylece mobil veya sunucu derlemeleri (`WP_BUILD_ADDONS=OFF`) tarayıcı bağımlılığı taşımaz.
+
+### Desteklenen Tarayıcılar ve İşletim Sistemi Notları
+
+Desteklenen tarayıcı adları: `"chrome"`, `"chromium"`, `"brave"`, `"brave-origin"`, `"edge"` (`"msedge"`), `"vivaldi"`, `"firefox"`, `"zen"`, `"safari"` *(macOS)*. Tarayıcı belirtilmezse işletim sisteminin varsayılan tarayıcısı algılanır.
+
 - **Linux:** GNOME Keyring veya KWallet kilidinin açık olması gerekir.
-- **macOS:** İlk okumada Keychain erişim onayı istenebilir.
-- **Windows / Chromium:** Güncel Chrome veya Edge sürümleri çerez veritabanını kilitleyebilir ya da ek şifreleme uygulayabilir. Sorun yaşarsan tarayıcıyı kapatıp tekrar deneyebilir veya çerezleri bir JSON dosyasına kaydedip `WebAIAccount.from_cookies()` ile verebilirsin.
+- **macOS:** İlk okumada Keychain izni istenebilir.
+- **Windows / Chromium:** Güncel Chrome/Edge sürümleri `Cookies` veritabanını kilitleyebilir veya v20 App-Bound Encryption uygulayabilir. Sorun yaşarsan tarayıcıyı kapatıp tekrar dene, canlı **CDP okuması** (`cdp_extract_cookies`) kullan, Python’da `WebAIAccount.from_login()` ile geçici profilden giriş yap ya da çerezleri JSON olarak doğrudan ver.
 
-[Yukarı dön](#konu-dizini)
+### Profiller ve Çevrimdışı Çerez Okuma (`C` → `Python` → `Rust` → `Node.js`)
 
----
+#### 1. C (`include/webaiprovider/browser_auth.h`)
 
-## Temel Kavramlar
+```c
+#include <stdio.h>
+#include "webaiprovider/browser_auth.h"
 
-Bağlantının iki parçası vardır:
+wp_error_t err;
+wp_error_init(&err);
 
-1. **`WebAIAccount`:** Hangi platforma (`chatgpt`, `claude`, `gemini`, `grok`) hangi çerezlerle bağlanacağını tutan kimlik nesnesidir. Hesap alanları yeniden atanamaz. Kimlik deposunun içeriği ve `metadata` sözlüğü ise değişebilir. Aynı hesabı kullanarak yeni sağlayıcı oturumları oluşturabilirsin.
-2. **`WebAIProvider` (veya `AsyncWebAIProvider`):** Bu hesabı kullanarak siteyle bağlantıyı kuran, modelleri okuyan ve sohbetleri yöneten oturum nesnesidir.
+wp_browser_profile_list_t profiles = {0};
+if (wp_browser_list_profiles(WP_STR_LIT("firefox"), &profiles, &err) == WP_OK) {
+    for (size_t i = 0; i < profiles.count; ++i) {
+        printf("Profil: %s -> %s\n", profiles.items[i].name.data, profiles.items[i].path.data);
+    }
+    wp_browser_profile_list_free(&profiles);
+}
 
-Bir sağlayıcı açıldığında ağ bağlantı havuzu ve oturum kaynakları oluşturur. İşin bittiğinde bunların serbest bırakılması gerekir. Bu yüzden sağlayıcıyı her zaman `with` (asenkron kodda `async with`) bloğu içinde açman önerilir; bloktan çıkıldığında — arada hata oluşsa bile — `close()` otomatik çağrılır.
+wp_browser_cookie_list_t cookies = {0};
+if (wp_browser_extract_cookies(WP_PROVIDER_CHATGPT, WP_STR_LIT("firefox"), &cookies, &err) == WP_OK) {
+    for (size_t i = 0; i < cookies.count; ++i) {
+        printf("Çerez %.*s=%.*s\n",
+               (int)cookies.items[i].name.len, cookies.items[i].name.data,
+               (int)cookies.items[i].value.len, cookies.items[i].value.data);
+    }
+    wp_browser_cookie_list_free(&cookies);
+}
+wp_error_reset(&err);
+```
 
-[Yukarı dön](#konu-dizini)
+Belirli bir profil dizinini hedeflemek için `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &cookies, &err)` çağrılır.
 
----
+#### 2. Python (`webai-provider` ve `webaiprovider-browser-auth`)
 
-## Hesap Oluşturma (`WebAIAccount`)
-
-Çoğu senaryoda `WebAIAccount.from_browser()` veya `WebAIAccount.from_cookies()` kullanmak yeterlidir; özel bir kimlik deposu bağlayacaksan doğrudan `WebAIAccount(...)` de oluşturabilirsin.
-
-### `WebAIAccount` Alanları
-
-| Parametre | Tip | Varsayılan | Açıklama |
-| --- | --- | --- | --- |
-| `id` | `str` | Zorunlu | Uygulama içindeki benzersiz hesap kimliği. EventBus kayıtlarında `account_id` olarak geçer. |
-| `provider` | `str` | Zorunlu | `"chatgpt"`, `"claude"`, `"gemini"` veya `"grok"` (büyük/küçük harf duyarsız). |
-| `credentials` | `CredentialStore \| Path \| str \| dict` | Zorunlu | `dict` verilirse bellek içi `MemoryCredentialStore`, `Path`/`str` verilirse `FileCredentialStore` sarılır. |
-| `capabilities` | `tuple[Capability, ...]` | `()` | İsteğe bağlı uygulama metadatası; sağlayıcının kendi destek listesini kısıtlamaz. |
-| `metadata` | `dict[str, Any]` | `{}` | Hesapla ilgili kendi ek bilgilerin (ör. kullanıcı etiketi). |
-| `name` | `str \| None` | `None` | Okunabilir hesap adı. |
-| `is_active` | `bool` | `True` | Uygulama tarafında hesabın aktiflik durumu. |
-
-Aynı `WebAIAccount` nesnesi başarılı bir açılıştan sonra oturum doğrulama bilgisini kimlik parmak iziyle birlikte kısa süreli (300 saniye) önbellekte tutar. Böylece kısa aralıklarla tekrar `WebAIProvider(account)` açtığında gereksiz açılış istekleri atlanır. Çerezler değiştiğinde, süre dolduğunda veya oturum geçersiz kaldığında önbellek otomatik temizlenir.
-
-### Tarayıcıdan Çerez Alma (`from_browser`)
+`WebAIAccount.from_browser()` kuruluysa yerel `webaiprovider_browser_auth` C eklentisini kullanır (yoksa izole alt süreçte `browser_cookie3` yoluna düşer), yalnızca hedef sağlayıcıya ait izinli çerezleri bellek içi `MemoryCredentialStore`’a aktarır ve diske kendiliğinden dosya yazmaz:
 
 ```python
 from webaiprovider import WebAIAccount, WebAIProviderType
@@ -127,11 +365,15 @@ from webaiprovider.errors import (
     ProfileKeyringError,
     ProfileSessionNotFoundError,
 )
+import webaiprovider_browser_auth as browser_auth  # isteğe bağlı eklentiye doğrudan erişim
+
+profiller = browser_auth.list_profiles("firefox")
 
 try:
     account = WebAIAccount.from_browser(
         WebAIProviderType.GEMINI,
         browser="chrome",
+        profile=None,
         id="kisisel-gemini",
         name="Chrome Gemini",
     )
@@ -143,36 +385,73 @@ except ProfileKeyringError:
     print("Sistem anahtarlığı kilitli.")
 ```
 
-- **`provider` (`WebAIProviderType | str`):** Hedef platform (`WebAIProviderType.CHATGPT`, `"claude"` vb.).
-- **`browser` (`str | None = None`):** Çerezlerin okunacağı tarayıcı. `None` bırakılırsa işletim sisteminin varsayılan tarayıcısı kullanılır. Desteklenen değerler: `"chrome"`, `"chromium"`, `"brave"`, `"brave-origin"`, `"edge"` (`"msedge"`), `"vivaldi"`, `"firefox"`, `"zen"`, `"safari"` *(macOS)*.
-- **`id` ve `name` (`str | None = None`):** İsteğe bağlı kimlik ve görünen ad; verilmezse otomatik oluşturulur.
+#### 3. Rust (`webaiprovider-browser-auth`)
 
-`from_browser()`, yalnızca ilgili sağlayıcıya ait izinli çerezleri izole bir alt süreçte okuyup bellekteki `MemoryCredentialStore` içine koyar; diske kendiliğinden dosya yazmaz.
+```rust
+use webaiprovider::{Account, ProviderType, Runtime};
+use webaiprovider_browser_auth::{extract_cookies, extract_cookies_async, list_profiles};
 
-### Sözlük veya Dosyadan Bağlanma (`from_cookies`)
+// Senkron:
+let profiles = list_profiles(Some("firefox"))?;
+let extracted = extract_cookies(ProviderType::ChatGPT, Some("firefox"), None)?;
+let pairs: Vec<(&str, &str)> = extracted
+    .iter()
+    .map(|c| (c.name.as_str(), c.value.as_str()))
+    .collect();
 
-Tarayıcıya bağımlı kalmadan kendi çerez sözlüğünle veya kalıcı bir JSON dosyasıyla hesap oluşturabilirsin. Sağlayıcı oturum sırasında çerez yenilerse (ör. Gemini'nin düzenli çerez döndürmesi), dosya yolu verilmişse güncellemeler aynı dosyaya atomik olarak kaydedilir.
+let rt = Runtime::new()?;
+let account = Account::from_cookies(&rt, ProviderType::ChatGPT, &pairs)?;
 
-```python
-from pathlib import Path
-from webaiprovider import WebAIAccount, WebAIProviderType
-
-# 1) Bellek içi sözlük ile (test veya tek seferlik script için)
-acc_mem = WebAIAccount.from_cookies(
-    WebAIProviderType.CLAUDE,
-    {"sessionKey": "sk-ant-sid01-..."},
-    name="Geçici Claude",
-)
-
-# 2) Kalıcı JSON dosyası ile (üretim uygulamaları için önerilir)
-acc_file = WebAIAccount.from_cookies(
-    WebAIProviderType.GROK,
-    Path("secrets/grok.json"),
-    id="grok-ana",
-)
+// Asenkron (motordan bağımsız):
+// let extracted = extract_cookies_async(ProviderType::ChatGPT, Some("firefox"), None).await?;
 ```
 
-Sağlayıcıların oturum doğrulaması için aradığı temel çerezler şunlardır:
+Ayrıca `extract_cookies_from_profile`, `list_profiles_async` ve `extract_cookies_from_profile_async` de sunulur.
+
+#### 4. Node.js (`@webaiprovider/browser-auth`)
+
+```js
+import { Account, ProviderType, Runtime } from "webaiprovider";
+import { extractCookies, listProfiles } from "@webaiprovider/browser-auth";
+
+const profiles = await listProfiles("firefox");
+const extracted = await extractCookies(ProviderType.ChatGPT, "firefox");
+const cookieMap = Object.fromEntries(extracted.map((c) => [c.name, c.value]));
+
+const runtime = new Runtime(0);
+const account = new Account(runtime, ProviderType.ChatGPT, cookieMap);
+```
+
+Ayrıca `abiVersion()` ve `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?)` dışa aktarılır.
+
+### Canlı CDP Çerez Okuma ve Etkileşimli Giriş
+
+Disk üzerindeki çerez şifresi çözülemediğinde (ör. Windows v20 App-Bound Encryption), Chromium’u `--remote-debugging-port=9222` ile başlatıp yalnızca loopback üzerindeki Chrome DevTools Protocol WebSocket’i (çekirdekteki `wp_ws_*` ile) üzerinden canlı çerez okuyabilir veya Python’da etkileşimli pencere açabilirsin:
+
+- **C (`browser_auth.h`):**
+  ```c
+  wp_browser_cdp_extract_cookies(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("http://127.0.0.1:9222"),
+                                 10000, cancel_tok, NULL, &cdp_cookies, &err);
+  ```
+- **Python:**
+  - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` geçici bir Chromium profiliyle etkileşimli oturum açtırır ve çerezleri alır.
+  - Veya doğrudan `webaiprovider_browser_auth.cdp_extract_cookies(provider, "http://127.0.0.1:9222", timeout_ms=10000)`.
+- **Rust:** `webaiprovider_browser_auth::cdp_extract_cookies(&rt, ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None)?` *(ve birebir aynı imzayla `cdp_extract_cookies_async(&rt, ...).await`)*
+- **Node.js:** `await cdpExtractCookies(ProviderType.ChatGPT, "http://127.0.0.1:9222", 10_000)`
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Doğrudan Çerezler, Politikalar ve Kimlik Depoları
+
+### Çerez Doğrulama ve Gerekli Anahtarlar
+
+Dört dilde de oturum açmadan önce çerez politikası doğrulanabilir:
+- **C:** `wp_cookie_policy_get` / `wp_cookie_policy_validate`
+- **Python:** `WebAIAccount.from_cookies(provider, cookies_or_path, ...)`
+- **Rust:** `cookie_policy_info(provider)` / `cookie_policy_validate(provider, &pairs)`
+- **Node.js:** `cookiePolicyInfo(provider)` / `cookiePolicyValidate(provider, record)`
 
 | Sağlayıcı | Zorunlu Ana Çerez | Yararlı Ek Çerezler |
 | --- | --- | --- |
@@ -181,28 +460,13 @@ Sağlayıcıların oturum doğrulaması için aradığı temel çerezler şunlar
 | **Gemini** | `__Secure-1PSID` | `OSID`, `__Secure-OSID`, `__Secure-1PSIDTS`, `__Secure-1PSIDCC`, `SID`, `SIDCC` |
 | **Grok** | `sso` *(veya `sso-rw`)* | `sso-rw`, `__cf_bm`, `cf_clearance` |
 
-[Yukarı dön](#konu-dizini)
+### Python `CredentialStore` (`FileCredentialStore` / `MemoryCredentialStore`)
 
----
-
-## Kimlik Depoları (`CredentialStore`)
-
-`account.store()` çağrısı kimlik verilerini okuyan/yazan depo nesnesini döndürür.
-
-- **`FileCredentialStore(path)`:**
-  - `exists() -> bool`: Dosyanın var olup olmadığını kontrol eder.
-  - `load() -> dict`: En fazla 1 MiB boyutundaki normal JSON dosyasını okur; dosya yoksa veya bozuksa `AccountPaused` fırlatır.
-  - `save(value, *, ensure_ascii=False, newline=False)`: Yol bazlı kilit altında `0o600` izinli geçici dosyaya yazıp `os.fsync` sonrası atomik olarak değiştirir.
-  - `delete()`: Kimlik dosyasını siler.
-
-- **`MemoryCredentialStore(initial=None)`:**
-  Diske yazmadan, `threading.Lock` korumasıyla ve `deepcopy` izolasyonuyla bellekte sözlük saklar.
-
-Tarayıcıdan aldığın çerezleri ilk seferde kalıcı dosyaya kaydetmek için şu kalıbı kullanabilirsin:
+Python’da `account.store()` arka plandaki depoyu verir. Oturum sırasında çerez yenilendiğinde (ör. Gemini `RotateCookies`) `FileCredentialStore` değişiklikleri `0o600` izinli geçici dosyaya `os.fsync` sonrasında atomik olarak yazar (maks. 1 MiB):
 
 ```python
 from pathlib import Path
-from webaiprovider import WebAIAccount, FileCredentialStore, WebAIProviderType
+from webaiprovider import FileCredentialStore, WebAIAccount, WebAIProviderType
 
 store = FileCredentialStore(Path.home() / ".config" / "myapp" / "gemini.json")
 if not store.exists():
@@ -212,67 +476,21 @@ if not store.exists():
 account = WebAIAccount.from_cookies(WebAIProviderType.GEMINI, store, id="gemini-local")
 ```
 
-Veritabanı veya şifreli bir kasa kullanacaksan `CredentialStore` protokolünü (`load`, `save`, `exists`, `delete`) uygulayan kendi sınıfını doğrudan `WebAIAccount(..., credentials=...)` parametresine verebilirsin.
+Özel veritabanı veya şifreli kasa için `CredentialStore` protokolünü (`load`, `save`, `exists`, `delete`) uygulayan kendi sınıfını `WebAIAccount(..., credentials=...)` parametresine verebilirsin.
 
 [Yukarı dön](#konu-dizini)
 
 ---
 
-## Sağlayıcı Oturumu ve Yaşam Döngüsü
+## Oturum Durumu ve Doğrulama (`session_status`, `authenticate`, `forget_session`)
 
-### Kurucu Parametreleri
-
-Genel `WebAIProvider(account)` ve `AsyncWebAIProvider(account)` sınıfları, verdiğin `WebAIAccount` nesnesinin sağlayıcısına bakarak otomatik olarak uygun alt sınıfı (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`) döndürür.
-
-| Parametre | Tip | Varsayılan | Açıklama |
-| --- | --- | --- | --- |
-| `account` | `WebAIAccount` | Zorunlu | Bağlanılacak hesap. |
-| `type` | `WebAIProviderType \| str \| None` | `None` | Sağlayıcı türünü açıkça doğrulamak için; `account.provider` ile çelişirse `ValueError` verir. |
-| `transport` | `Transport \| AsyncTransport \| None` | `None` | Özel zaman aşımı, başlık veya HTTP istemcisi vermek için (origin eşleşmelidir). |
-
-*(ChatGPT'nin `session` veya Gemini'nin `notebooks` gibi sağlayıcıya özel parametreleri [04 · Sağlayıcı Rehberleri](provider-guides.md) sayfasındadır.)*
-
-Açık bir sağlayıcı üzerinde şu özellikler her zaman hazırdır: `id`, `type`, `account_id`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `events`, `hooks`, `transport`.
-
-### Oturum Açma, Kapatma ve `provider.ask()`
-
-Context manager kullanamadığın durumlarda `open()` ve `close()` çağrılarını `try / finally` ile eşleştir:
-
-```python
-provider = AsyncWebAIProvider(account)
-await provider.open()
-try:
-    models = await provider.models.list()
-    print("Kullanılabilir model sayısı:", len(models))
-finally:
-    await provider.close()
-```
-
-Kapanmış (`CLOSED`) bir sağlayıcı nesnesi tekrar `open()` edilemez; yeni bir oturum için aynı `account` ile yeni bir `WebAIProvider(account)` örneği açılır.
-
-`provider.ask()` her çağrıda varsayılan ayarlarla yeni bir sohbet oluşturur. Sohbet sağlayıcının geçmişinde kalabilir. Aynı konuşmayı sürdürmek için bir kez `provider.chats.create()` çağır ve takip mesajlarını aynı `chat` üzerinden gönder. Sağlayıcı henüz açılmamışsa `provider.ask()` oturumu açıp işlem sonunda kapatır. Art arda çağrılarda bağlantıyı yeniden kullanmak için işlemleri aynı `with` veya `async with` bloğunda yap.
-
-```python
-from webaiprovider import WebAIAccount, Attachment, Models, WebAIProvider, WebAIProviderType
-
-account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
-provider = WebAIProvider(account)
-
-cevap = provider.ask(
-    "Bu belgenin üç maddelik özetini çıkar.",
-    model=Models.HIGH,
-    attachments=[Attachment.from_path("rapor.pdf")],
-)
-print(cevap.text)
-```
-
-`ask()` parametreleri: `prompt: str`, `model: Models | EffortRef | ModelRef | ModelSelection | str | None = None`, `attachments=None`.
-
-### Oturum Durumu ve Çıkış (`session_status`, `authenticate`, `forget_session`)
-
-- **`session_status() -> SessionStatus`:** Kütüphanenin bildiği oturum durumunu verir. `UNKNOWN`, oturumun geçersiz olduğunun kanıtı değildir. Uzak doğrulama için `authenticate()` kullan.
-- **`authenticate() -> SessionStatus`:** Oturumu uzak tarafta doğrular ve iç model/oturum önbelleğini sıfırlar.
-- **`forget_session() -> SessionStatus`:** Kayıtlı çerezleri (`store().delete()`) ve bellek içi oturum önbelleğini temizler.
+- **4 Dilde Ortak Denetim (`Client`):**
+  - Yaşam döngüsü durumu: `wp_client_lifecycle_state(client)` *(C)*, `provider.lifecycle_state` *(Python)*, `client.lifecycle_state()` *(Rust)*, `client.lifecycleState()` *(Node.js)*.
+  - Yetenek denetimi: `wp_client_has_capability` *(C)*, `provider.capabilities` *(Python)*, `client.has_capability` *(Rust)*, `client.hasCapability` *(Node.js)*.
+- **Python Yüksek Seviye Oturum İşlemleri:**
+  - `session_status() -> SessionStatus`: Yerel bilinen oturum durumunu verir (`UNKNOWN`, oturumun geçersiz olduğunu kanıtlamaz).
+  - `authenticate() -> SessionStatus`: Uzak sunucuda oturumu doğrular ve model/oturum önbelleklerini sıfırlar.
+  - `forget_session() -> SessionStatus`: Kayıtlı çerezleri (`store().delete()`) ve bellek içi önbellekleri temizler.
 
 [Yukarı dön](#konu-dizini)
 

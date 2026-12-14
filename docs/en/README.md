@@ -1,27 +1,93 @@
-# WebAI Provider Documentation (v2.3.1)
+# WebAI Provider Multi-Language Documentation (v3.0.0)
 
-`webai-provider` is an independent Python client library for working with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. It exposes both blocking synchronous and `asyncio`-native asynchronous interfaces over the same resource model.
+**WebAI Provider (`v3.0.0`)** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by first-class bindings in **Python** (`webai-provider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) for local browser profile discovery and cookie extraction.
 
-> **Note:** Provider websites and private web protocols can change without notice. This library is an independent project and is not affiliated with OpenAI, Anthropic, Google, or xAI.
+> **Disclaimer:** Provider websites, private web protocols, and account limits can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
 ---
 
 ## Contents
 
+- [Architecture at a Glance](#architecture-at-a-glance)
 - [Where Should You Start?](#where-should-you-start)
 - [Documentation Map](#documentation-map)
-- [Provider Comparison](#provider-comparison)
-- [Synchronous or Asynchronous?](#synchronous-or-asynchronous)
+- [Surface Parity Across Languages (C, Python, Rust, Node.js)](#surface-parity-across-languages-c-python-rust-nodejs)
+- [Provider Feature Matrix](#provider-feature-matrix)
+- [Execution Models Across Languages](#execution-models-across-languages)
+
+---
+
+## Architecture at a Glance
+
+```mermaid
+flowchart TB
+    subgraph Apps["1 · Language SDKs & Desktop Add-ons"]
+        direction LR
+        subgraph LangCore["Core Client Bindings"]
+            direction TB
+            C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
+            PY_SDK["Python 3.10+ (webai-provider + _core)"]
+            RS_SDK["Rust (webaiprovider + sys)"]
+            JS_SDK["Node.js 18+ (webaiprovider N-API v8 + TS)"]
+        end
+        subgraph AuthAddons["Optional Desktop Add-ons (WP_BUILD_ADDONS)"]
+            direction TB
+            C_AUTH["C: libwebaiprovider_browser_auth"]
+            PY_AUTH["Python: webaiprovider-browser-auth"]
+            RS_AUTH["Rust: webaiprovider-browser-auth"]
+            JS_AUTH["Node.js: @webaiprovider/browser-auth"]
+        end
+    end
+
+    subgraph ABI["2 · Portable C99 ABI Boundary"]
+        direction LR
+        CORE_ABI["Core C99 ABI: Runtime · CancelToken · Account · Client · Chats · Models · Frames · LZ4"]
+        AUTH_ABI["Browser-Auth C99 ABI (browser_auth.h): Profiles · SQLite Cookies · Loopback CDP"]
+    end
+
+    subgraph Native["3 · Native C++20 & C99 Core (libwebaiprovider)"]
+        direction LR
+        CONC["Runtime, SingleFlight & CancelToken (CURLSH* Pool · 300s BoundedCache)"]
+        TRANS["libcurl HTTP/2 & WebSocket (DNS-Pinned SSRF Guard · yyjson · LZ4)"]
+        ENGINES["Provider Engines & Decoders (ChatGPT Sentinel C99 · Claude · Gemini JSPB · Grok)"]
+    end
+
+    subgraph External["4 · Providers & Local Browser Storage"]
+        direction LR
+        WEB["chatgpt.com · claude.ai · gemini.google.com · grok.com"]
+        BROWSERS["Local Browser Profiles / OS Keyring / Chromium CDP"]
+    end
+
+    C_SDK & PY_SDK & RS_SDK & JS_SDK --> CORE_ABI
+    C_AUTH & PY_AUTH & RS_AUTH & JS_AUTH --> AUTH_ABI
+
+    CORE_ABI --> CONC & TRANS & ENGINES
+    AUTH_ABI --> BROWSERS
+    AUTH_ABI -. "CDP WebSocket reuses wp_ws_*" .-> TRANS
+
+    CONC <--> TRANS
+    TRANS <--> ENGINES
+    ENGINES <--> WEB
+```
+
+> Mobile & server builds configured with `-DWP_BUILD_ADDONS=OFF` exclude `AuthAddons` and SQLite completely while keeping the full `libwebaiprovider` core intact.
+
+See [Native Core & Add-on Architecture](../architecture/native-core.md) for the physical directory layout and design rules.
+
+[Back to top](#contents)
 
 ---
 
 ## Where Should You Start?
 
-- To make your first connection, start with [Getting Started and Accounts](getting-started.md). You will connect a browser session and send your first prompt.
-- If you are wiring live streaming into an application, see [Chats, Responses, and Streaming](chats-and-streaming.md) to track incremental text updates, generation completion, and the final verified result.
-- To use web search, image generation, or multi-step deep research, see [Tools and Deep Research](tools-and-deep-research.md).
-- To transcribe audio files or live streams, see [Audio and Speech-to-Text](audio-and-transcription.md).
-- If you already know the concept and just need a signature or return type, jump straight to the [API Reference](api-reference.md). For platform-specific quirks, check the [Provider Guides](provider-guides.md).
+- **Setting up for the first time?** Follow [01 · Getting Started and Accounts](getting-started.md) to build/install in **C**, **Python**, **Rust**, or **Node.js**, extract browser cookies (via the optional `browser-auth` add-ons) or supply stored cookies, and run your first prompt.
+- **Building a chat stream or UI?** Go to [02 · Chats, Responses, and Streaming](chats-and-streaming.md) to handle live token deltas, reasoning blocks, cooperative cancellation (`wp_cancel_token_t` / `CancelToken` / `operation.cancel()`), and conversation branching/history.
+- **Inspecting available models or notebooks?** Read [03 · Models and Projects](models-and-projects.md) for dynamic model catalogs, caching, effort tiers, and project management.
+- **Debugging provider quirks or auth rules?** Check [04 · Provider-Specific Guides](provider-guides.md) for ChatGPT, Claude, Gemini, and Grok differences.
+- **Wiring custom transport, frame decoders, allocators, or error handling?** Read [05 · Events, Transport, and Errors](events-transport-and-errors.md).
+- **Enabling web search, image generation, or Deep Research?** Continue to [06 · Tools and Deep Research](tools-and-deep-research.md).
+- **Adding dictation or audio transcription?** See [07 · Audio and Speech-to-Text](audio-and-transcription.md).
+- **Looking up exact C signatures, Python classes, Rust structs, or TypeScript types?** Jump to [08 · Quick API Reference](api-reference.md).
 
 [Back to top](#contents)
 
@@ -29,53 +95,82 @@
 
 ## Documentation Map
 
-| Guide | What It Covers |
+Throughout every chapter, shared workflows are presented side-by-side in consistent order: **C (`C99 ABI`) → Python → Rust → Node.js**, followed by language-specific capabilities where applicable.
+
+| Document | Contents |
 | --- | --- |
-| **[01 · Getting Started and Accounts](getting-started.md)** | Installation, creating an `WebAIAccount` from a browser or cookies, `FileCredentialStore` / `MemoryCredentialStore`, `WebAIProvider` lifecycle, and `provider.ask()`. |
-| **[02 · Chats, Responses, and Streaming](chats-and-streaming.md)** | Creating and searching chats, messages and attachments, `Response.parts` (`ThinkingPart`, `TextPart`), live `stream()`, `edit` / `retry` / `branch`, `wait_for()`, cancellation, and `chat.hooks`. |
-| **[03 · Models and Projects](models-and-projects.md)** | Model catalog discovery (`300 s` TTL), `Models` tiers, reasoning effort selection, static catalogs, projects, project instructions, and project file/text attachments. |
-| **[04 · Provider Guides](provider-guides.md)** | ChatGPT (`memory_share`, `move_to(None)`, `BrowserSession`), Claude (organization discovery, web search), Gemini (`OSID` cookies, `GeminiNotebooks`, upload isolation), and Grok (`assets.grok.com`, `RateLimited`). |
-| **[05 · Events, Transport, and Errors](events-transport-and-errors.md)** | `EventBus` subscriptions, `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`), SSE/JSPB frame decoders, error hierarchy, and `SendTiming`. |
-| **[06 · Tools and Deep Research](tools-and-deep-research.md)** | `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `response.research` lifecycle, and `Artifact` helpers. |
-| **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`, `limits`), provider speech options, and streaming errors. |
-| **[08 · Quick API Reference](api-reference.md)** | Everyday constructors, collection methods, stream events, transport types, and exceptions. |
+| **[01 · Getting Started and Accounts](getting-started.md)** | Building/installing across C/CMake, Python, Rust, Node.js; `browser-auth` add-ons (`list_profiles`, `extract_cookies`, `cdp_extract_cookies`); `Account`, `Client`, and Python `CredentialStore` / `from_login()`. |
+| **[02 · Chats, Responses, and Streaming](chats-and-streaming.md)** | Streaming with `wp_chats_send_stream` / `op.stream()` / `chats().send_stream` / `chats.stream()`, cooperative cancellation, CRUD + branching, plus Python `MessageOperation`, `ResponseParts`, `wait_for()`, `chat.hooks`, and `Attachment`. |
+| **[03 · Models and Projects](models-and-projects.md)** | `models.list` + cache refresh and `projects.list_page` across all 4 languages, plus Python `ModelRef`, `Models` tiers, `Projects` CRUD, and `project.attachments`. |
+| **[04 · Provider Guides](provider-guides.md)** | Platform specifics across native engines and Python: ChatGPT (`memory_share`, `move_to(None)`, `Sentinel`, CDP), Claude (org bootstrap, extensions), Gemini (`OSID`, `RotateCookies`, `GeminiNotebooks`), and Grok (`assets.grok.com`, quotas). |
+| **[05 · Events, Transport, and Errors](events-transport-and-errors.md)** | Unified error taxonomy (`wp_status_t` → `WebAIProviderError` → `ErrorKind` → JS subclasses), C native transport & WebSocket, SSE/JSPB decoders, LZ4, `Retry-After`, custom C allocators, Python `EventBus`, and `SendTiming`. |
+| **[06 · Tools and Deep Research](tools-and-deep-research.md)** | Tool selection (`WP_TOOL_*` / `ToolKind` / `Tool`) and `research.cancel` across all 4 languages, plus Python `DeepResearchTool`, interactive plan approval (`start_research()`, `wait_research()`), and `Artifact`. |
+| **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `audio.limits` across all 4 languages, C `wp_audio_open_stream` / transport primitives, and Python's full zero-dependency `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`). |
+| **[08 · Quick API Reference](api-reference.md)** | Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webaiprovider`), Rust (`webaiprovider`), and Node.js (`webaiprovider` & `@webaiprovider/browser-auth`). |
 
 [Back to top](#contents)
 
 ---
 
-## Provider Comparison
+## Surface Parity Across Languages (C, Python, Rust, Node.js)
 
-At runtime, you can inspect supported capabilities on an open or closed provider via `provider.capabilities`, and check attachment rules via `provider.attachment_policy()`.
+The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webai-provider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
+
+| Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
+| --- | --- | --- | --- | --- |
+| **Runtime, Account & Client Lifecycle** | `wp_runtime_t`, `wp_account_t`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` *(sync & runtime-agnostic async)* | `Runtime`, `Account`, `Client` |
+| **Cookie Policy & SHA-256 Fingerprint** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` *(native C fast path)* | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
+| **Streaming Responses & Cancellation** | `wp_chats_send_stream`, `wp_cancel_token_t` | `op.stream()`, `chat.ask()`, `op.cancel()` | `client.chats().send_stream()`, `async_client.chats().stream()` (`ChatStream`), `CancelToken` | `client.chats.stream()` (`async function*`), `sendStream()`, `CancelToken` |
+| **Chat List / Get / Rename / Delete / Branch** | `wp_chats_{list_page,get,rename,delete,branch}` | Full `ChatsCollection` + `chat.move_to()` | `client.chats().{list_page,get,rename,delete,branch}` | `client.chats.{listPage,get,rename,delete,branch}` |
+| **Model Catalog & Cache Refresh** | `wp_models_list(client, force_refresh, ...)` | `provider.models` + `Models` tiers + static catalogs | `client.models().list(force_refresh)` | `client.models.list(forceRefresh)` |
+| **Projects / Workspaces / Notebooks** | `wp_projects_list_page` *(JSON page)* | `list`, `create`, `update`, `delete`, `instruction`, `attachments` | `client.projects().list_page` *(JSON page)* | `client.projects.listPage` *(JSON page)* |
+| **Tools (`WebSearch`, `ImageGen`, `DeepResearch`)** | `wp_tool_kind_t` in `wp_chat_send_options_t` + `wp_research_cancel` | Typed `Tool` classes + `response.research` (`start`/`pause`/`wait`) | `ToolKind` in `ChatSendOptions` + `client.research().cancel` | `ToolKind` in `sendOpts` + `client.research.cancel` |
+| **Audio & Speech-to-Text** | `wp_audio_limits`, `wp_audio_open_stream` | Full `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `inspect`, `validate`, `limits`) | `client.audio().limits()` | `client.audio.limits()` |
+| **SSE / JSPB Frame Decoders & LZ4** | `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `SSEFrameDecoder`, `JSPBFrameDecoder`, `.jsonlz4`, `parse_retry_after` *(uses `_core`)* | `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
+| **Low-Level HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`) | `ClientOptions` *(transport config & proxy)* | `Client` options *(origin, TLS, timeouts)* |
+| **Browser Cookie Add-on (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`browser_auth.h`) | `webaiprovider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()` | `webaiprovider-browser-auth` crate | `@webaiprovider/browser-auth` package |
+
+[Back to top](#contents)
+
+---
+
+## Provider Feature Matrix
+
+At runtime, inspect `wp_client_capabilities` / `wp_client_has_capability` in C, `provider.capabilities` in Python, `client.has_capability` in Rust, or `client.hasCapability` in Node.js:
 
 | Feature | ChatGPT | Claude | Gemini | Grok |
 | --- | :---: | :---: | :---: | :---: |
-| Chats, history, rename, delete, temporary chat | Yes | Yes | Yes | Yes |
-| Model discovery (`Capability.MODELS`) | Yes | Yes | Yes | Yes |
-| Effort selection (`Capability.EFFORT`) | Yes | Yes | Yes | No |
-| Message `edit` and `retry` | Yes | Yes | Yes | Yes |
-| Chat branching (`chat.branch()`) | Yes | No | Yes | No |
-| Projects and project file/text resources | Yes | Yes | Yes *(Notebook)* | Yes *(Workspace)* |
-| Moving chats into a project (`chat.move_to(project)`) | Yes | Yes | No | Yes |
-| Removing chats from a project (`chat.move_to(None)`) | Yes | No | No | No |
-| Web search (`Capability.WEB_SEARCH`) | Yes | Yes | Yes | Yes |
-| Image generation (`Capability.IMAGE_GENERATION`) | Yes | No | Yes | Yes |
-| Deep research (`Capability.DEEP_RESEARCH`) | Yes | No | Yes | No |
-| Speech-to-text (`Capability.TRANSCRIBE`) | Yes *(300 s / 4 MiB)* | Yes *(600 s)* | Yes *(210 s / auto-16 kHz)* | Yes *(no client cap)* |
-| Prompt/chat file limits | 10 files · 512 MiB *(images 20 MiB, spreadsheets 50 MiB)* | 20 files per chat · 30 MiB *(allowed extensions only)* | 10 files · 100 MiB *(video 2 GiB)* | 10 files · 3 MiB *(10 MiB total, docs/code only)* |
+| Chat, history, rename, delete, temporary chat | Yes | Yes | Yes | Yes |
+| Model discovery (`CAP_MODELS`) | Yes | Yes | Yes | Yes |
+| Reasoning effort selection (`CAP_EFFORT`) | Yes | Yes | Yes | No |
+| Edit & retry turns (`MESSAGE_EDIT` / `MESSAGE_RETRY`) | Yes | Yes | Yes | Yes |
+| Chat branching (`CHAT_BRANCH`) | Yes | No | Yes | No |
+| Projects & project attachments *(Python CRUD; native list)* | Yes | Yes | Yes *(Notebook)* | Yes *(Workspace)* |
+| Move chat into project *(Python SDK)* | Yes | Yes | No | Yes |
+| Detach chat from project *(Python SDK)* | Yes | No | No | No |
+| Web search (`WEB_SEARCH`) | Yes | Yes | Yes | Yes |
+| Image generation (`IMAGE_GENERATION`) | Yes | No | Yes | Yes |
+| Deep Research (`DEEP_RESEARCH`) | Yes | No | Yes | No |
+| Speech-to-text (`TRANSCRIBE`) | Yes *(300 s / 4 MiB)* | Yes *(600 s)* | Yes *(210 s / auto-16 kHz)* | Yes *(no client duration cap)* |
+| Prompt / chat file limits | 10 files · 512 MiB *(images 20 MiB, spreadsheets 50 MiB)* | 20 files (chat) · 30 MiB *(strict extensions)* | 10 files · 100 MiB *(video 2 GiB)* | 10 files · 3 MiB *(10 MiB total, docs/code only)* |
 
 [Back to top](#contents)
 
 ---
 
-## Synchronous or Asynchronous?
+## Execution Models Across Languages
 
-Choose based on your caller context—use the async interface inside an event loop, and the blocking interface in synchronous code:
+Pick the binding and concurrency style that fits your host application:
 
-- **Synchronous (`WebAIProvider`, `ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`):**
-  Runs blocking `curl_cffi` calls directly on the calling thread without spawning a hidden `asyncio` event loop. Best suited for CLI tools, traditional web frameworks (Flask, Django), and plain Python scripts.
-- **Asynchronous (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, `AsyncClaudeWebAIProvider`, `AsyncGeminiWebAIProvider`, `AsyncGrokWebAIProvider`):**
-  Built for `async` / `await`. Ideal for FastAPI, `aiohttp`, bots, or applications juggling multiple concurrent chat streams. Overlapping `chat.responses.list()` calls on the same conversation are automatically coalesced into a single network request.
+- **C99 (`libwebaiprovider`) & C++20 (`webaiprovider.hpp`):**
+  Calls such as `wp_chats_send_stream()` drive non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) on the caller thread and invoke your stream callback synchronously as frames decode. Multi-threaded C/C++ services can share one `wp_runtime_t*` (owning the shared `CURLSH*` connection/DNS/cookie pool and thread pool) across worker threads safely while cancelling any inflight transfer immediately from another thread via `wp_cancel_token_cancel()`.
+- **Python (`webai-provider`):**
+  - *Blocking (`WebAIProvider`, `ChatGPTWebAIProvider`, ...):* Runs directly on the calling thread without creating a hidden background event loop. Best for CLIs, scripts, Flask/Django, and worker threads.
+  - *Asynchronous (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...):* Built on `asyncio`. Best for FastAPI, aiohttp, bots, and parallel chat streams (coalesces overlapping `chat.responses.list()` calls automatically). Both sync and async layers transparently offload SSE/JSPB frame parsing, LZ4 decompression, fingerprinting, `Retry-After` parsing, Sentinel math, and optional browser cookie extraction to compiled C99 extensions (`webaiprovider._core`, `webaiprovider_browser_auth`).
+- **Rust (`webaiprovider`):**
+  Provides **both synchronous (`Client`) and runtime-agnostic asynchronous (`AsyncClient`)** thread-safe (`Send + Sync`) wrappers with zero external async-runtime dependencies (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), alongside bundled `webaiprovider::sys` raw ABI access and `Result<T, WebAIError>`. Because `AsyncClient` and `ChatStream` depend only on `std`, `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops without locking your application to any single executor.
+- **Node.js (`webaiprovider`):**
+  All I/O operations (`client.open()`, `client.close()`, `client.chats.stream()`, `sendStream()`, `listPage()`, `models.list()`, `projects.listPage()`, `audio.limits()`, `research.cancel()`) execute asynchronously on Node's **libuv worker pool** via Node-API (`napi_async_work` + `napi_threadsafe_function` for incremental stream events), keeping the V8 event loop completely non-blocking and yielding standard `Promise`s and `async function*` iterators.
 
 [Back to top](#contents)
 
