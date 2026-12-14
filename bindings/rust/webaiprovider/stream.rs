@@ -102,8 +102,9 @@ impl ResearchStatus {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 pub enum ToolKind {
+    #[default]
     None,
     WebSearch,
     ImageGeneration,
@@ -184,7 +185,7 @@ impl SseDecoder {
         max_data_lines: usize,
         strict_utf8: bool,
     ) -> Result<Self> {
-        let mut cfg = sys::wp_sse_config_t {
+        let cfg = sys::wp_sse_config_t {
             struct_size: std::mem::size_of::<sys::wp_sse_config_t>() as u32,
             max_event_bytes,
             max_data_lines,
@@ -192,7 +193,8 @@ impl SseDecoder {
         };
         let mut raw = null_mut();
         let mut err = ErrorGuard::new();
-        let rc = unsafe { sys::wp_sse_decoder_create(&mut cfg, null_mut(), &mut raw, err.as_mut_ptr()) };
+        let rc =
+            unsafe { sys::wp_sse_decoder_create(&cfg, null_mut(), &mut raw, err.as_mut_ptr()) };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
@@ -247,7 +249,11 @@ pub struct JspbDecoder {
 }
 
 impl JspbDecoder {
-    pub fn new(prefix: &str, max_frame_units: usize, length_includes_separator: bool) -> Result<Self> {
+    pub fn new(
+        prefix: &str,
+        max_frame_units: usize,
+        length_includes_separator: bool,
+    ) -> Result<Self> {
         let cfg = sys::wp_jspb_config_t {
             struct_size: std::mem::size_of::<sys::wp_jspb_config_t>() as u32,
             prefix: str_view(prefix),
@@ -256,9 +262,8 @@ impl JspbDecoder {
         };
         let mut raw = null_mut();
         let mut err = ErrorGuard::new();
-        let rc = unsafe {
-            sys::wp_jspb_decoder_create(&cfg, null_mut(), &mut raw, err.as_mut_ptr())
-        };
+        let rc =
+            unsafe { sys::wp_jspb_decoder_create(&cfg, null_mut(), &mut raw, err.as_mut_ptr()) };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }

@@ -289,12 +289,6 @@ pub struct ChatSendOptions<'a> {
     pub cancel_token: Option<&'a CancelToken>,
 }
 
-impl Default for ToolKind {
-    fn default() -> Self {
-        Self::None
-    }
-}
-
 pub struct Client {
     pub(crate) raw: *mut sys::wp_client_t,
 }
@@ -324,16 +318,24 @@ impl<'a> ChatsView<'a> {
         &self,
         prompt: &str,
         options: &ChatSendOptions<'_>,
-        mut on_event: F,
+        on_event: F,
     ) -> Result<TimingSnapshot>
     where
         F: FnMut(StreamEvent) -> bool,
     {
-        unsafe extern "C" fn cb<F>(ev: *const sys::wp_stream_event_t, userdata: *mut c_void) -> c_int
+        // No Rust unwind may cross the C callback boundary.
+        struct Callback<F> {
+            handler: F,
+            panic: Option<Box<dyn std::any::Any + Send>>,
+        }
+        unsafe extern "C" fn cb<F>(
+            ev: *const sys::wp_stream_event_t,
+            userdata: *mut c_void,
+        ) -> c_int
         where
             F: FnMut(StreamEvent) -> bool,
         {
-            let f = &mut *(userdata as *mut F);
+            let state = &mut *(userdata as *mut Callback<F>);
             let e = &*ev;
             let parsed = StreamEvent {
                 kind: StreamEventKind::from_raw(e.kind),
@@ -345,10 +347,13 @@ impl<'a> ChatsView<'a> {
                 metadata_json: view_to_string(e.metadata_json),
                 research_status: ResearchStatus::from_raw(e.research_status),
             };
-            if f(parsed) {
-                0
-            } else {
-                1
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (state.handler)(parsed)))
+            {
+                Ok(keep_going) => i32::from(!keep_going),
+                Err(payload) => {
+                    state.panic = Some(payload);
+                    1
+                }
             }
         }
 
@@ -376,16 +381,23 @@ impl<'a> ChatsView<'a> {
             ..Default::default()
         };
         let mut err = ErrorGuard::new();
+        let mut state = Callback {
+            handler: on_event,
+            panic: None,
+        };
         let rc = unsafe {
             sys::wp_chats_send_stream(
                 self.client.raw,
                 &o,
                 Some(cb::<F>),
-                (&mut on_event as *mut F).cast::<c_void>(),
+                (&mut state as *mut Callback<F>).cast(),
                 &mut timing,
                 err.as_mut_ptr(),
             )
         };
+        if let Some(payload) = state.panic {
+            std::panic::resume_unwind(payload);
+        }
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
@@ -415,7 +427,12 @@ impl<'a> ChatsView<'a> {
         let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
         let mut err = ErrorGuard::new();
         let rc = unsafe {
-            sys::wp_chats_get(self.client.raw, str_view(chat_id), &mut out, err.as_mut_ptr())
+            sys::wp_chats_get(
+                self.client.raw,
+                str_view(chat_id),
+                &mut out,
+                err.as_mut_ptr(),
+            )
         };
         if rc != sys::WP_OK {
             unsafe { sys::wp_owned_str_free(&mut out) };
@@ -442,9 +459,8 @@ impl<'a> ChatsView<'a> {
 
     pub fn delete(&self, chat_id: &str) -> Result<()> {
         let mut err = ErrorGuard::new();
-        let rc = unsafe {
-            sys::wp_chats_delete(self.client.raw, str_view(chat_id), err.as_mut_ptr())
-        };
+        let rc =
+            unsafe { sys::wp_chats_delete(self.client.raw, str_view(chat_id), err.as_mut_ptr()) };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }

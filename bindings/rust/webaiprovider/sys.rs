@@ -259,7 +259,8 @@ pub struct wp_sse_frame_t {
     pub has_retry: u8,
 }
 
-pub type wp_sse_frame_cb = Option<unsafe extern "C" fn(*const wp_sse_frame_t, *mut c_void) -> c_int>;
+pub type wp_sse_frame_cb =
+    Option<unsafe extern "C" fn(*const wp_sse_frame_t, *mut c_void) -> c_int>;
 
 #[repr(C)]
 pub struct wp_jspb_config_t {

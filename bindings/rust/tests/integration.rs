@@ -27,9 +27,15 @@ extern "C" {
 #[test]
 fn abi_primitives_decoders_and_policies() {
     assert_eq!(abi_version(), 1 << 16);
-    assert_eq!(unsafe { webaiprovider::sys::wp_abi_version() }, abi_version());
+    assert_eq!(
+        unsafe { webaiprovider::sys::wp_abi_version() },
+        abi_version()
+    );
     assert_eq!(version_string(), "3.0.0");
-    assert_eq!("gemini".parse::<ProviderType>().unwrap(), ProviderType::Gemini);
+    assert_eq!(
+        "gemini".parse::<ProviderType>().unwrap(),
+        ProviderType::Gemini
+    );
     assert_eq!(ProviderType::ChatGPT.as_str(), "chatgpt");
     assert_eq!(sentinel_fnv1a_utf8("seed-🚀").unwrap(), "91c6ee9b");
 
@@ -48,7 +54,10 @@ fn abi_primitives_decoders_and_policies() {
     assert!(child.is_cancelled());
 
     let mut sse = SseDecoder::new().unwrap();
-    assert!(sse.feed(b"\xEF\xBB\xBFevent: delta\r", false).unwrap().is_empty());
+    assert!(sse
+        .feed(b"\xEF\xBB\xBFevent: delta\r", false)
+        .unwrap()
+        .is_empty());
     let frames = sse.feed(b"\ndata: hello\n\n", true).unwrap();
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].event, "delta");
@@ -103,35 +112,60 @@ fn all_four_providers_loopback_end_to_end() {
             let method = parts.next().unwrap_or("");
             let path = parts.next().unwrap_or("");
 
-            let (status, ctype, body): (&str, &str, Vec<u8>) =
-                if method == "GET" && path == "/api/auth/session" {
-                    ("200 OK", "application/json", br#"{"accessToken":"tok-rs"}"#.to_vec())
-                } else if method == "GET" && path == "/backend-api/models" {
-                    ("200 OK", "application/json", br#"{"models":[{"slug":"gpt-5"}]}"#.to_vec())
-                } else if method == "POST" && path == "/backend-api/f/conversation" {
-                    ("200 OK", "text/event-stream", gpt_sse.clone())
-                } else if method == "GET" && path == "/api/bootstrap" {
-                    let s = format!(
-                        r#"{{"account":{{"memberships":[{{"organization":{{"uuid":"{org}","capabilities":["chat"]}}}}]}}}}"#
-                    );
-                    ("200 OK", "application/json", s.into_bytes())
-                } else if method == "GET" && path == format!("/api/organizations/{org}/model_selector/chat") {
-                    ("200 OK", "application/json", br#"{"models":[{"id":"claude-sonnet-4-6"}]}"#.to_vec())
-                } else if method == "POST" && path == format!("/api/organizations/{org}/chat_conversations") {
-                    ("200 OK", "application/json", br#"{"uuid":"cl-rs-1"}"#.to_vec())
-                } else if method == "POST" && path.ends_with("/completion") {
-                    ("200 OK", "text/event-stream", claude_sse.clone())
-                } else if method == "GET" && path == "/app" {
-                    ("200 OK", "text/html", br#""SNlM0e":"tok-rs","cfb2h":"bl-rs","FdrFJe":"0""#.to_vec())
-                } else if method == "POST" && path.contains("/StreamGenerate") {
-                    ("200 OK", "text/plain", gem_jspb.clone())
-                } else if method == "GET" && path == "/rest/user-settings" {
-                    ("200 OK", "application/json", b"{}".to_vec())
-                } else if method == "POST" && path == "/rest/app-chat/conversations/new" {
-                    ("200 OK", "application/x-ndjson", grok_ndjson.clone())
-                } else {
-                    ("404 Not Found", "application/json", b"{}".to_vec())
-                };
+            let (status, ctype, body): (&str, &str, Vec<u8>) = if method == "GET"
+                && path == "/api/auth/session"
+            {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"accessToken":"tok-rs"}"#.to_vec(),
+                )
+            } else if method == "GET" && path == "/backend-api/models" {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"models":[{"slug":"gpt-5"}]}"#.to_vec(),
+                )
+            } else if method == "POST" && path == "/backend-api/f/conversation" {
+                ("200 OK", "text/event-stream", gpt_sse.clone())
+            } else if method == "GET" && path == "/api/bootstrap" {
+                let s = format!(
+                    r#"{{"account":{{"memberships":[{{"organization":{{"uuid":"{org}","capabilities":["chat"]}}}}]}}}}"#
+                );
+                ("200 OK", "application/json", s.into_bytes())
+            } else if method == "GET"
+                && path == format!("/api/organizations/{org}/model_selector/chat")
+            {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"models":[{"id":"claude-sonnet-4-6"}]}"#.to_vec(),
+                )
+            } else if method == "POST"
+                && path == format!("/api/organizations/{org}/chat_conversations")
+            {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"uuid":"cl-rs-1"}"#.to_vec(),
+                )
+            } else if method == "POST" && path.ends_with("/completion") {
+                ("200 OK", "text/event-stream", claude_sse.clone())
+            } else if method == "GET" && path == "/app" {
+                (
+                    "200 OK",
+                    "text/html",
+                    br#""SNlM0e":"tok-rs","cfb2h":"bl-rs","FdrFJe":"0""#.to_vec(),
+                )
+            } else if method == "POST" && path.contains("/StreamGenerate") {
+                ("200 OK", "text/plain", gem_jspb.clone())
+            } else if method == "GET" && path == "/rest/user-settings" {
+                ("200 OK", "application/json", b"{}".to_vec())
+            } else if method == "POST" && path == "/rest/app-chat/conversations/new" {
+                ("200 OK", "application/x-ndjson", grok_ndjson.clone())
+            } else {
+                ("404 Not Found", "application/json", b"{}".to_vec())
+            };
             let hdr = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
@@ -143,7 +177,7 @@ fn all_four_providers_loopback_end_to_end() {
 
     let rt = Runtime::new().unwrap();
     let origin = format!("http://127.0.0.1:{port}");
-    let cases: Vec<(ProviderType, Vec<(&str, &str)>, &str, &str)> = vec![
+    let cases = [
         (
             ProviderType::ChatGPT,
             vec![("__Secure-next-auth.session-token", "s"), ("oai-did", "d")],
@@ -187,7 +221,11 @@ fn all_four_providers_loopback_end_to_end() {
         client.open().unwrap();
         assert_eq!(client.lifecycle_state(), LifecycleState::Open);
         assert_eq!(client.provider(), Some(prov));
-        assert!(client.models().list(false).unwrap().contains(expected_model));
+        assert!(client
+            .models()
+            .list(false)
+            .unwrap()
+            .contains(expected_model));
         assert!(client.audio().limits().unwrap().contains(prov.as_str()));
 
         let mut output = String::new();
@@ -234,7 +272,10 @@ fn browser_auth_firefox_sqlite_extraction() {
     unsafe {
         let mut db: *mut c_void = null_mut();
         assert_eq!(sqlite3_open(c_path.as_ptr(), &mut db), 0);
-        assert_eq!(sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut()), 0);
+        assert_eq!(
+            sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut()),
+            0
+        );
         sqlite3_close(db);
     }
 
@@ -427,6 +468,28 @@ fn async_client_streaming_cancellation_and_browser_auth() {
         assert!(completed);
         assert!(stream.timing().is_some());
 
+        let err = client
+            .chats()
+            .send_stream("panic", &AsyncChatSendOptions::default(), |_| {
+                panic!("callback panic")
+            })
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("panicked"));
+        let parent = CancelToken::new().unwrap();
+        parent.cancel();
+        let cancelled = AsyncChatSendOptions {
+            cancel_token: Some(parent),
+            ..Default::default()
+        };
+        let err = client
+            .chats()
+            .stream("cancel", &cancelled)
+            .finish()
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, webaiprovider::ErrorKind::Cancelled);
+
         // Dropping an inflight slow stream cancels the socket cleanly.
         let slow_stream = client
             .chats()
@@ -448,7 +511,10 @@ fn async_client_streaming_cancellation_and_browser_auth() {
         unsafe {
             let mut db: *mut c_void = null_mut();
             assert_eq!(sqlite3_open(c_path.as_ptr(), &mut db), 0);
-            assert_eq!(sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut()), 0);
+            assert_eq!(
+                sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut()),
+                0
+            );
             sqlite3_close(db);
         }
         let cookies = extract_cookies_from_profile_async(

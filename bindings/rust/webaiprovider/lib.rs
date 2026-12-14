@@ -17,7 +17,7 @@ pub use async_client::{
 };
 pub use client::{
     Account, AccountOptions, AudioView, CancelToken, ChatSendOptions, ChatsView, Client,
-    ClientOptions, ModelsView, ProjectsView, Runtime, ResearchView,
+    ClientOptions, ModelsView, ProjectsView, ResearchView, Runtime,
 };
 pub use error::{ErrorKind, Result, WebAIError};
 pub use stream::{

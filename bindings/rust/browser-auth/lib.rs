@@ -6,8 +6,8 @@ use std::ptr::{null, null_mut};
 use std::slice;
 
 use webaiprovider::error::{str_view, ErrorGuard};
-use webaiprovider::{spawn_c_task, CancelToken, ProviderType, Result, Runtime};
 use webaiprovider::sys as core_sys;
+use webaiprovider::{spawn_c_task, CancelToken, ProviderType, Result, Runtime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserProfile {
@@ -207,7 +207,12 @@ pub fn extract_cookies_from_profile_async(
     let cookies_owned = cookies_path.to_owned();
     let key_owned = key_file_path.map(str::to_owned);
     spawn_c_task(None, move || {
-        extract_cookies_from_profile(provider, &family_owned, &cookies_owned, key_owned.as_deref())
+        extract_cookies_from_profile(
+            provider,
+            &family_owned,
+            &cookies_owned,
+            key_owned.as_deref(),
+        )
     })
 }
 

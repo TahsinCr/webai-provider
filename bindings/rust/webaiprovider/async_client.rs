@@ -46,7 +46,7 @@ impl ElasticPool {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if st.idle_workers > 0 {
+        if st.idle_workers > st.queue.len() {
             st.queue.push_back(job);
             self.cv.notify_one();
             return Ok(());
@@ -239,6 +239,25 @@ pub struct AsyncChatSendOptions {
     pub cancel_token: Option<CancelToken>,
 }
 
+impl AsyncChatSendOptions {
+    fn stream_token(&self) -> Result<CancelToken> {
+        self.cancel_token
+            .as_ref()
+            .map_or_else(CancelToken::new, CancelToken::child)
+    }
+
+    fn borrowed<'a>(&'a self, token: &'a CancelToken) -> ChatSendOptions<'a> {
+        ChatSendOptions {
+            chat_id: self.chat_id.as_deref(),
+            model: self.model.as_deref(),
+            effort: self.effort.as_deref(),
+            tool: self.tool,
+            temporary: self.temporary,
+            cancel_token: Some(token),
+        }
+    }
+}
+
 impl From<&ChatSendOptions<'_>> for AsyncChatSendOptions {
     fn from(opts: &ChatSendOptions<'_>) -> Self {
         Self {
@@ -331,11 +350,8 @@ impl Future for NextEventFuture<'_> {
 
 impl ChatStream {
     fn start(client: Arc<Client>, prompt: String, options: AsyncChatSendOptions) -> Self {
-        let cancel_token = match &options.cancel_token {
-            Some(parent) => parent.child().ok(),
-            None => CancelToken::new().ok(),
-        };
-
+        let worker_cancel = options.stream_token();
+        let cancel_token = worker_cancel.as_ref().ok().cloned();
         let shared = Arc::new(Mutex::new(StreamShared {
             events: VecDeque::new(),
             terminal: None,
@@ -343,55 +359,46 @@ impl ChatStream {
             waker: None,
         }));
 
-        let worker_cancel = cancel_token.clone();
         let worker_shared = Arc::clone(&shared);
 
-        let spawn_res = thread::Builder::new()
-            .name("wp-async-stream".to_string())
-            .spawn(move || {
-                let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    let send_opts = ChatSendOptions {
-                        chat_id: options.chat_id.as_deref(),
-                        model: options.model.as_deref(),
-                        effort: options.effort.as_deref(),
-                        tool: options.tool,
-                        temporary: options.temporary,
-                        cancel_token: worker_cancel.as_ref(),
-                    };
-                    client.chats().send_stream(&prompt, &send_opts, |ev| {
-                        let (should_continue, waker) = {
-                            let mut st = worker_shared
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            if st.aborted {
-                                (false, st.waker.take())
-                            } else {
-                                st.events.push_back(ev);
-                                (true, st.waker.take())
-                            }
-                        };
-                        if let Some(w) = waker {
-                            w.wake();
+        let spawn_res = ElasticPool::global().spawn(Box::new(move || {
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                let token = worker_cancel?;
+                let send_opts = options.borrowed(&token);
+                client.chats().send_stream(&prompt, &send_opts, |ev| {
+                    let (should_continue, waker) = {
+                        let mut st = worker_shared
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if st.aborted {
+                            (false, st.waker.take())
+                        } else {
+                            st.events.push_back(ev);
+                            (true, st.waker.take())
                         }
-                        should_continue
-                    })
-                }));
+                    };
+                    if let Some(w) = waker {
+                        w.wake();
+                    }
+                    should_continue
+                })
+            }));
 
-                let terminal = match outcome {
-                    Ok(res) => res,
-                    Err(_) => Err(spawn_error("Async stream worker thread panicked")),
-                };
-                let waker = {
-                    let mut st = worker_shared
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    st.terminal = Some(terminal);
-                    st.waker.take()
-                };
-                if let Some(w) = waker {
-                    w.wake();
-                }
-            });
+            let terminal = match outcome {
+                Ok(res) => res,
+                Err(_) => Err(spawn_error("Async stream worker thread panicked")),
+            };
+            let waker = {
+                let mut st = worker_shared
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                st.terminal = Some(terminal);
+                st.waker.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
+        }));
 
         if let Err(io_err) = spawn_res {
             let mut st = shared
@@ -623,7 +630,7 @@ impl AsyncChatsView<'_> {
         &self,
         prompt: impl Into<String>,
         options: &AsyncChatSendOptions,
-        mut on_event: F,
+        on_event: F,
     ) -> impl Future<Output = Result<TimingSnapshot>> + Send + 'static
     where
         F: FnMut(StreamEvent) -> bool + Send + 'static,
@@ -631,25 +638,11 @@ impl AsyncChatsView<'_> {
         let client = Arc::clone(self.client);
         let prompt_owned = prompt.into();
         let options_owned = options.clone();
-        let cancel_on_drop = options_owned
-            .cancel_token
-            .as_ref()
-            .and_then(|parent| parent.child().ok())
-            .or_else(|| CancelToken::new().ok());
-        let worker_cancel = cancel_on_drop.clone();
-
-        spawn_c_task(cancel_on_drop, move || {
-            let sync_opts = ChatSendOptions {
-                chat_id: options_owned.chat_id.as_deref(),
-                model: options_owned.model.as_deref(),
-                effort: options_owned.effort.as_deref(),
-                tool: options_owned.tool,
-                temporary: options_owned.temporary,
-                cancel_token: worker_cancel.as_ref(),
-            };
+        let token = options_owned.stream_token();
+        spawn_c_task(token.as_ref().ok().cloned(), move || {
             client
                 .chats()
-                .send_stream(&prompt_owned, &sync_opts, |ev| on_event(ev))
+                .send_stream(&prompt_owned, &options_owned.borrowed(&token?), on_event)
         })
     }
 
@@ -701,7 +694,10 @@ impl AsyncChatsView<'_> {
 }
 
 impl AsyncModelsView<'_> {
-    pub fn list(&self, force_refresh: bool) -> impl Future<Output = Result<String>> + Send + 'static {
+    pub fn list(
+        &self,
+        force_refresh: bool,
+    ) -> impl Future<Output = Result<String>> + Send + 'static {
         let client = Arc::clone(self.client);
         spawn_c_task(None, move || client.models().list(force_refresh))
     }

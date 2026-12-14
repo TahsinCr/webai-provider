@@ -32,8 +32,16 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WP_CORE_LIB_DIR");
     println!(
         "cargo:rerun-if-changed={}",
-        manifest_dir.join("../../../include/webaiprovider/browser_auth.h").display()
+        manifest_dir
+            .join("../../../include/webaiprovider/browser_auth.h")
+            .display()
     );
+    let name = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        "webaiprovider_browser_auth.lib"
+    } else {
+        "libwebaiprovider_browser_auth.a"
+    };
+    println!("cargo:rerun-if-changed={}", lib_dir.join(name).display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=webaiprovider_browser_auth");
     println!("cargo:rustc-link-lib=static=webaiprovider");

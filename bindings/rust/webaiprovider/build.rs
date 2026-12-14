@@ -34,6 +34,12 @@ fn main() {
         "cargo:rerun-if-changed={}",
         manifest_dir.join("../../../include").display()
     );
+    let name = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        "webaiprovider.lib"
+    } else {
+        "libwebaiprovider.a"
+    };
+    println!("cargo:rerun-if-changed={}", lib_dir.join(name).display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=webaiprovider");
     println!("cargo:rustc-link-lib=dylib=curl");
