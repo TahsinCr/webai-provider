@@ -83,37 +83,41 @@ def _web_search_steps(case):
         yield from _cleanup_tool_chat_steps(case, entry, chat, "tools.web_search.delete_temporary")
 
 
-def _image_generation_steps(case):
-    capabilities = case.context.session.capabilities
-    if Capability.IMAGE_GENERATION not in capabilities:
-        case.skipTest("Provider does not support ImageGenerationTool")
+def _extract_image_artifacts(response):
+    artifacts = response.artifacts.list()
+    images = [
+        artifact
+        for artifact in artifacts
+        if artifact.kind == "image"
+        or (getattr(artifact, "mime_type", None) or "").startswith("image/")
+        or (getattr(artifact, "name", None) or "")
+        .lower()
+        .endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))
+    ]
+    return artifacts, images
 
-    # ChatGPT does not support AI image generation inside temporary chats.
-    allow_temporary = case.context.account.provider != "chatgpt"
+
+def _run_image_attempt(case, base_prompt: str, *, allow_temporary: bool, check_non_empty: bool):
     entry, chat, marker = yield from _create_tool_chat_steps(
         case, label_prefix="img", allow_temporary=allow_temporary
     )
     try:
-        prompt = "Generate a minimal flat red circle on a plain white background."
-        if entry is not None:
-            prompt = f"{marker} {prompt}"
+        prompt = f"{marker} {base_prompt}" if entry is not None else base_prompt
         op = chat.responses.create(prompt, tool=ImageGenerationTool())
         response = yield case.call_or_skip_rate_limit(
             "tools.image_generation", op.start, entry=entry, chat=chat
         )
         if entry is not None:
             case.context.record_chat_id(entry, chat)
-        artifacts = response.artifacts.list()
-        images = [
-            artifact
-            for artifact in artifacts
-            if artifact.kind == "image"
-            or (getattr(artifact, "mime_type", None) or "").startswith("image/")
-            or (getattr(artifact, "name", None) or "")
-            .lower()
-            .endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))
-        ]
-        case.assertTrue(images, "ImageGenerationTool returned no image artifacts")
+        artifacts, images = _extract_image_artifacts(response)
+        if not images:
+            if check_non_empty:
+                text_len = len((response.text or "").strip())
+                case.fail(
+                    f"ImageGenerationTool returned no image artifacts "
+                    f"(artifacts={len(artifacts)}, text_len={text_len})"
+                )
+            return False
         image_bytes = yield case.call_api(
             "tools.image_generation.download",
             lambda: chat.download(images[0]),
@@ -123,9 +127,33 @@ def _image_generation_steps(case):
             image_bytes.startswith(_IMAGE_MAGIC_PREFIXES),
             f"Generated image did not start with a known image header: {image_bytes[:16]!r}",
         )
+        return True
     finally:
         yield from _cleanup_tool_chat_steps(
             case, entry, chat, "tools.image_generation.delete_temporary"
+        )
+
+
+def _image_generation_steps(case):
+    capabilities = case.context.session.capabilities
+    if Capability.IMAGE_GENERATION not in capabilities:
+        case.skipTest("Provider does not support ImageGenerationTool")
+
+    # ChatGPT does not support AI image generation inside temporary chats.
+    allow_temporary = case.context.account.provider != "chatgpt"
+    is_gemini = case.context.account.provider == "gemini"
+    succeeded = yield from _run_image_attempt(
+        case,
+        "Generate a minimal flat red circle on a plain white background.",
+        allow_temporary=allow_temporary,
+        check_non_empty=not is_gemini,
+    )
+    if not succeeded and is_gemini:
+        yield from _run_image_attempt(
+            case,
+            "Use your image generation tool to generate a PNG image of a solid red circle on a plain white background.",
+            allow_temporary=allow_temporary,
+            check_non_empty=True,
         )
 
 
