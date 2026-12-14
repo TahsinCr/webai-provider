@@ -4,20 +4,26 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+
+- The native and Python JSPB decoders process batches without copying the remaining input after each frame. The native SSE decoder also uses fewer temporary buffers.
+- Grok skips markup parsing for plain text and scans only newly received bytes for line breaks in partial NDJSON records.
+
 ### Fixed
 
-- Process batched JSPB frames without copying the remaining input per frame. Reduce SSE allocations, match Python UTF-8 replacement behavior and reset completed Python events before yielding.
-- Keep cancellation linked across dropped intermediate tokens and prevent late wakeups from accessing a released curl handle.
+- **Streaming** — All four native providers report `WP_ERR_CANCELLED` when a callback stops at the final events. Claude preserves errors in the last buffered frame. Claude and Gemini avoid caching incomplete continuation data.
+- **Decoding** — Native SSE decoding matches Python’s handling of malformed UTF-8. The Python decoder resets event state before yielding, so stopping iteration early cannot leak completed fields into the next event.
+- **Cancellation** — Cancelling a parent still reaches its descendants after an intermediate token is dropped. Late cancellation callbacks can no longer wake a curl handle after it returns to the pool.
+- **HTTP** — A GET request with a body keeps its method instead of being sent as POST. Buffered and streaming requests now share header, cookie and buffer validation. Pre-cancelled requests stop before calling a custom transport.
+- **Rate limits** — The transport rounds remaining cooldowns up to the next millisecond and prevents large `Retry-After` values from overflowing the deadline.
 - Reuse the Rust worker pool for incremental streams, propagate token creation failures and contain callback panics at the Rust boundary. Rebuild on native archive changes and package both crates together.
 - Cancel Node.js streams on iterator exit or callback refusal without cancelling siblings. Bound the native event queue, copy each event once and honor `proxyUrl`.
 - Ship TypeScript error declarations and named ES module exports. Resolve the Node.js add-on’s headers and shared errors in installed packages and exclude local build artifacts.
 - Report native capability and content errors correctly in Python. Relink extensions when static libraries change and include the headers needed to build the optional desktop add-on from a source distribution.
-- Return cancellation when a stream callback stops during the final events on any provider. Keep incomplete continuations out of the cache, preserve Claude errors at end of input and skip redundant Grok text scans.
 - Preserve the CMake release libraries during npm installation in a source checkout and document the native build prerequisites.
 - Describe the actual audio support in all four SDKs and report the transcription capability when the reserved C audio stream operation is requested.
 - Share Rust stream polling between `next()` and `try_next()` and release the stream cancellation handle when the terminal result is consumed.
 - Reject invalid Node.js stream options before sending. Settle promises and release native resources when asynchronous work cannot be created or queued.
-- Preserve GET requests with bodies, validate buffered and streaming requests consistently, honor pre-cancellation on custom transports and prevent excessive retry delays from overflowing the cooldown clock.
 
 ## [3.0.0] - 2026-12-14
 
