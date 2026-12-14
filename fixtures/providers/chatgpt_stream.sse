@@ -1,0 +1,14 @@
+data: {"conversation_id":"conv-gpt-1"}
+
+data: {"conversation_id":"conv-gpt-1","message":{"id":"msg-think-1","author":{"role":"assistant"},"channel":"analysis","content":{"content_type":"thoughts","thoughts":[{"content":"Let me inspect "}]}}}
+
+data: {"conversation_id":"conv-gpt-1","message":{"id":"msg-think-1","author":{"role":"assistant"},"channel":"analysis","content":{"content_type":"thoughts","thoughts":[{"content":"Let me inspect the query."}]}}}
+
+data: {"conversation_id":"conv-gpt-1","message":{"id":"msg-tool-1","author":{"role":"tool"},"recipient":"web","content":{"content_type":"text","parts":["Searching web for parity spec"]}}}
+
+data: {"conversation_id":"conv-gpt-1","message":{"id":"msg-final-1","author":{"role":"assistant"},"recipient":"all","content":{"content_type":"text","parts":["Hello "]},"metadata":{"citations":[]}}}
+
+data: {"conversation_id":"conv-gpt-1","message":{"id":"msg-final-1","author":{"role":"assistant"},"recipient":"all","content":{"content_type":"text","parts":["Hello native world!"]},"metadata":{"citations":[{"title":"Example","url":"https://example.com"}]}}}
+
+data: [DONE]
+

@@ -1,0 +1,5 @@
+{"result":{"conversation":{"conversationId":"conv-grok-1"},"response":{"responseId":"resp-grok-1","token":"<xai:tool_usage_card id=\"t1\">search</xai:tool_usage_card>Step ","isThinking":true}}}
+{"result":{"response":{"token":"1.","isThinking":true}}}
+{"result":{"response":{"token":"Ans<grok:render","isThinking":false}}}
+{"result":{"response":{"token":" id=\"r1\">we</grok:render>r!","isThinking":false}}}
+{"result":{"response":{"modelResponse":{"responseId":"resp-grok-1","partial":false,"message":"Answer!","thinkingTrace":"Step 1.","webSearchResults":[{"title":"Grok Ref","url":"https://x.ai/docs"}],"generatedImageUrls":["https://assets.grok.com/img1.png"]}}}}
