@@ -1,0 +1,35 @@
+{
+  "name": "webaiprovider",
+  "version": "2.3.1",
+  "description": "Multi-language native core Node.js SDK for ChatGPT, Claude, Gemini, and Grok web sessions",
+  "license": "GPL-3.0-only",
+  "main": "bindings/nodejs/webaiprovider/index.js",
+  "types": "bindings/nodejs/webaiprovider/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./bindings/nodejs/webaiprovider/index.d.ts",
+      "default": "./bindings/nodejs/webaiprovider/index.js"
+    }
+  },
+  "files": [
+    "binding.gyp",
+    "include/",
+    "src/core/",
+    "cmake/",
+    "CMakeLists.txt",
+    "bindings/nodejs/webaiprovider/*.c",
+    "bindings/nodejs/webaiprovider/*.js",
+    "bindings/nodejs/webaiprovider/*.d.ts"
+  ],
+  "scripts": {
+    "build": "node-gyp configure build",
+    "test": "node --test bindings/nodejs/webaiprovider/test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TahsinCr/webai-provider"
+  }
+}
