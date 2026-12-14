@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "webaiprovider-sys",
+    "webaiprovider",
+]
+resolver = "2"
