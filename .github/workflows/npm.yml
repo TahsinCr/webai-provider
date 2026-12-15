@@ -1,0 +1,164 @@
+name: Node.js & npm Packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: npm-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  prebuild:
+    name: Node.js · ${{ matrix.platform_arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform_arch: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform_arch: linux-arm64
+          - runner: macos-15
+            platform_arch: darwin-arm64
+          - runner: macos-15-intel
+            platform_arch: darwin-x64
+          - runner: windows-latest
+            platform_arch: win32-x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@3872b89029c641bf2e5fd3845142b5b012a4d349 # v6.0.0
+        with:
+          node-version: "22"
+
+      - name: Install native dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev liblz4-dev libssl-dev libsqlite3-dev ninja-build
+
+      - name: Install native dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          if [ ! -d "$(brew --prefix openssl@3 2>/dev/null)" ]; then
+            brew install openssl@3
+          fi
+          if [ ! -d "$(brew --prefix lz4 2>/dev/null)" ]; then
+            brew install lz4
+          fi
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          LZ4_PREFIX="$(brew --prefix lz4)"
+          echo "CMAKE_PREFIX_PATH=${OPENSSL_PREFIX};${LZ4_PREFIX}" >> "$GITHUB_ENV"
+          echo "WP_EXTRA_INCLUDE_DIRS=${OPENSSL_PREFIX}/include:${LZ4_PREFIX}/include" >> "$GITHUB_ENV"
+          echo "WP_EXTRA_LIB_DIRS=${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
+
+      - name: Install native dependencies (Windows vcpkg)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          & "$vcpkg\vcpkg.exe" install curl:x64-windows-static-md lz4:x64-windows-static-md openssl:x64-windows-static-md sqlite3:x64-windows-static-md
+          $inst = "$vcpkg\installed\x64-windows-static-md"
+          "CMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "VCPKG_TARGET_TRIPLET=x64-windows-static-md" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WP_EXTRA_INCLUDE_DIRS=$inst\include" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WP_EXTRA_LIB_DIRS=$inst\lib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build static C++20 core & browser-auth libraries (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build/release \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DWP_BUILD_TESTS=OFF \
+            -DWP_BUILD_BENCHMARKS=OFF \
+            -DWP_BUILD_SHARED=OFF \
+            -DWP_BUILD_ADDONS=ON \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --build build/release --config Release --target webaiprovider_static webaiprovider_browser_auth_static --parallel
+
+      - name: Build static C++20 core & browser-auth libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build/release `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$env:CMAKE_TOOLCHAIN_FILE" `
+            -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TARGET_TRIPLET" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded`$<$<CONFIG:Debug>:Debug>DLL" `
+            -DWP_BUILD_TESTS=OFF `
+            -DWP_BUILD_BENCHMARKS=OFF `
+            -DWP_BUILD_SHARED=OFF `
+            -DWP_BUILD_ADDONS=ON `
+            -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --build build/release --config Release --target webaiprovider_static webaiprovider_browser_auth_static --parallel
+          Copy-Item build\release\_deps\yyjson-build\Release\yyjson.lib build\release\Release\ -Force -ErrorAction SilentlyContinue
+
+      - name: Build & test Node-API addons
+        run: |
+          npm install -g node-gyp
+          node bindings/nodejs/webaiprovider/install.js --build
+          npm test
+          node bindings/nodejs/browser-auth/install.js --build
+          npm --prefix bindings/nodejs/browser-auth test
+
+      - name: Collect prebuilt .node binaries
+        shell: bash
+        run: |
+          mkdir -p "dist-prebuilds/core/${{ matrix.platform_arch }}"
+          mkdir -p "dist-prebuilds/browser-auth/${{ matrix.platform_arch }}"
+          cp build/Release/webaiprovider_native.node "dist-prebuilds/core/${{ matrix.platform_arch }}/"
+          cp bindings/nodejs/browser-auth/build/Release/webaiprovider_browser_auth_native.node "dist-prebuilds/browser-auth/${{ matrix.platform_arch }}/"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-prebuilds-${{ matrix.platform_arch }}
+          path: dist-prebuilds/
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    name: Pack npm tarballs
+    needs: prebuild
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@3872b89029c641bf2e5fd3845142b5b012a4d349 # v6.0.0
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: node-prebuilds-*
+          path: downloaded-prebuilds
+          merge-multiple: true
+
+      - name: Assemble multi-platform prebuilds and pack tarballs
+        run: |
+          mkdir -p prebuilds bindings/nodejs/browser-auth/prebuilds npm-dist
+          cp -R downloaded-prebuilds/core/* prebuilds/
+          cp -R downloaded-prebuilds/browser-auth/* bindings/nodejs/browser-auth/prebuilds/
+          npm pack --pack-destination npm-dist
+          (cd bindings/nodejs/browser-auth && npm pack --pack-destination ../../../npm-dist)
+          ls -lh npm-dist/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-dist
+          path: npm-dist/*.tgz
+          if-no-files-found: error
+          retention-days: 14
