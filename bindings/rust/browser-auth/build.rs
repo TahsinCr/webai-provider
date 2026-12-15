@@ -10,7 +10,10 @@ fn addon_lib_name(target_os: &str) -> &'static str {
     }
 }
 
-fn find_prebuilt_lib_dir(manifest_dir: &Path, lib_name: &str) -> Option<(PathBuf, Option<PathBuf>)> {
+fn find_prebuilt_lib_dir(
+    manifest_dir: &Path,
+    lib_name: &str,
+) -> Option<(PathBuf, Option<PathBuf>)> {
     if let Ok(explicit) = env::var("WP_CORE_LIB_DIR") {
         let p = PathBuf::from(explicit);
         if p.join(lib_name).exists() {
@@ -55,12 +58,17 @@ fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str)
         .arg("-DWP_BUILD_ADDONS=ON")
         .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON");
 
-    if env::var("WP_ALLOW_FETCH_DEPS").as_deref() == Ok("1") || !vendor_dir.join("third_party/yyjson/yyjson.h").is_file() {
+    if env::var("WP_ALLOW_FETCH_DEPS").as_deref() == Ok("1")
+        || !vendor_dir.join("third_party/yyjson/yyjson.h").is_file()
+    {
         cfg.arg("-DWP_ALLOW_FETCH_DEPS=ON");
     }
 
     let status = cfg.status().expect("failed to invoke cmake");
-    assert!(status.success(), "cmake configure failed for webaiprovider-browser-auth");
+    assert!(
+        status.success(),
+        "cmake configure failed for webaiprovider-browser-auth"
+    );
 
     let build_status = Command::new("cmake")
         .arg("--build")
@@ -99,17 +107,28 @@ fn main() {
 
     let (lib_dir, include_dir) = match find_prebuilt_lib_dir(&manifest_dir, lib_name) {
         Some((dir, inc)) => (dir, inc),
-        None => (build_from_vendor_cmake(&manifest_dir, &target_os, lib_name), None),
+        None => (
+            build_from_vendor_cmake(&manifest_dir, &target_os, lib_name),
+            None,
+        ),
     };
 
     let lib_dir = lib_dir.canonicalize().unwrap_or(lib_dir);
-    if let Some(inc) = include_dir.or_else(|| env::var_os("DEP_WEBAIPROVIDER_INCLUDE").map(PathBuf::from)) {
+    if let Some(inc) =
+        include_dir.or_else(|| env::var_os("DEP_WEBAIPROVIDER_INCLUDE").map(PathBuf::from))
+    {
         if inc.join("webaiprovider/browser_auth.h").exists() {
-            println!("cargo:rerun-if-changed={}", inc.join("webaiprovider/browser_auth.h").display());
+            println!(
+                "cargo:rerun-if-changed={}",
+                inc.join("webaiprovider/browser_auth.h").display()
+            );
         }
     }
 
-    println!("cargo:rerun-if-changed={}", lib_dir.join(lib_name).display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        lib_dir.join(lib_name).display()
+    );
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=webaiprovider_browser_auth");
     if let Some(core_dir) = env::var_os("DEP_WEBAIPROVIDER_LIB_DIR").map(PathBuf::from) {

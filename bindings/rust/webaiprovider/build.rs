@@ -10,7 +10,10 @@ fn static_lib_name(target_os: &str) -> &'static str {
     }
 }
 
-fn find_prebuilt_lib_dir(manifest_dir: &Path, lib_name: &str) -> Option<(PathBuf, Option<PathBuf>)> {
+fn find_prebuilt_lib_dir(
+    manifest_dir: &Path,
+    lib_name: &str,
+) -> Option<(PathBuf, Option<PathBuf>)> {
     if let Ok(explicit) = env::var("WP_CORE_LIB_DIR") {
         let p = PathBuf::from(explicit);
         if p.join(lib_name).exists() {
@@ -33,7 +36,11 @@ fn find_prebuilt_lib_dir(manifest_dir: &Path, lib_name: &str) -> Option<(PathBuf
     None
 }
 
-fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str) -> (PathBuf, PathBuf) {
+fn build_from_vendor_cmake(
+    manifest_dir: &Path,
+    target_os: &str,
+    lib_name: &str,
+) -> (PathBuf, PathBuf) {
     let vendor_dir = manifest_dir.join("vendor");
     if !vendor_dir.join("CMakeLists.txt").is_file() {
         panic!(
@@ -56,14 +63,12 @@ fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str)
         .arg("-DWP_BUILD_ADDONS=OFF")
         .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON");
 
-    if env::var("WP_ALLOW_FETCH_DEPS").as_deref() == Ok("1") {
-        cfg.arg("-DWP_ALLOW_FETCH_DEPS=ON");
-    } else if !vendor_dir.join("third_party/yyjson/yyjson.h").is_file() {
+    let vendored_yyjson = vendor_dir.join("third_party/yyjson");
+    let bundled = vendored_yyjson.join("yyjson.h").is_file();
+    if !bundled || env::var("WP_ALLOW_FETCH_DEPS").as_deref() == Ok("1") {
         cfg.arg("-DWP_ALLOW_FETCH_DEPS=ON");
     }
-
-    let vendored_yyjson = vendor_dir.join("third_party/yyjson");
-    if vendored_yyjson.join("yyjson.h").is_file() {
+    if bundled {
         cfg.arg(format!("-DCMAKE_PREFIX_PATH={}", vendored_yyjson.display()));
     }
 
@@ -80,7 +85,10 @@ fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str)
         .arg("--parallel")
         .status()
         .expect("failed to invoke cmake --build");
-    assert!(build_status.success(), "cmake build failed for webaiprovider_static");
+    assert!(
+        build_status.success(),
+        "cmake build failed for webaiprovider_static"
+    );
 
     let lib_dir = if target_os == "windows" && build_dir.join("Release").join(lib_name).exists() {
         build_dir.join("Release")
@@ -90,12 +98,15 @@ fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str)
     (lib_dir, vendor_dir.join("include"))
 }
 
-fn link_yyjson_if_bundled(lib_dir: &Path, target_os: &str) {
+fn link_yyjson_if_bundled(lib_dir: &Path) {
     let candidates = [
         lib_dir.join("_deps/yyjson-build/libyyjson.a"),
         lib_dir.join("_deps/yyjson-build/Release/yyjson.lib"),
         lib_dir.join("_deps/yyjson-build/yyjson.lib"),
-        lib_dir.parent().unwrap_or(lib_dir).join("_deps/yyjson-build/Release/yyjson.lib"),
+        lib_dir
+            .parent()
+            .unwrap_or(lib_dir)
+            .join("_deps/yyjson-build/Release/yyjson.lib"),
     ];
     if let Some(bundled) = candidates.into_iter().find(|p| p.is_file()) {
         if let Some(dir) = bundled.parent() {
@@ -104,11 +115,7 @@ fn link_yyjson_if_bundled(lib_dir: &Path, target_os: &str) {
             return;
         }
     }
-    if target_os == "windows" {
-        println!("cargo:rustc-link-lib=dylib=yyjson");
-    } else {
-        println!("cargo:rustc-link-lib=dylib=yyjson");
-    }
+    println!("cargo:rustc-link-lib=dylib=yyjson");
 }
 
 fn main() {
@@ -125,7 +132,10 @@ fn main() {
     let lib_name = static_lib_name(&target_os);
 
     let (lib_dir, include_dir) = match find_prebuilt_lib_dir(&manifest_dir, lib_name) {
-        Some((dir, inc)) => (dir, inc.unwrap_or_else(|| manifest_dir.join("vendor/include"))),
+        Some((dir, inc)) => (
+            dir,
+            inc.unwrap_or_else(|| manifest_dir.join("vendor/include")),
+        ),
         None => build_from_vendor_cmake(&manifest_dir, &target_os, lib_name),
     };
 
@@ -136,11 +146,14 @@ fn main() {
         println!("cargo:include={}", inc.display());
     }
     println!("cargo:lib_dir={}", lib_dir.display());
-    println!("cargo:rerun-if-changed={}", lib_dir.join(lib_name).display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        lib_dir.join(lib_name).display()
+    );
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=webaiprovider");
-    link_yyjson_if_bundled(&lib_dir, &target_os);
+    link_yyjson_if_bundled(&lib_dir);
 
     if target_os == "windows" {
         println!("cargo:rustc-link-lib=dylib=libcurl");
