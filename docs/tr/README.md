@@ -72,7 +72,7 @@ flowchart TB
 
 > `-DWP_BUILD_ADDONS=OFF` ile yapılandırılan mobil ve sunucu derlemeleri `AuthAddons` ile SQLite bağımlılığını tamamen dışarıda bırakır; tam `libwebaiprovider` çekirdeği eksiksiz çalışır.
 
-Fiziksel dizin yerleşimi ve tasarım kuralları için [Yerel Çekirdek ve Eklenti Mimarisi](../native-core.md) belgesine bakabilirsin.
+Fiziksel dizin yerleşimi, eşzamanlılık garantileri ve tasarım kuralları için [09 · Yerel Çekirdek Mimarisi](native-core.md) belgesine bakabilirsin.
 
 [Yukarı dön](#konu-dizini)
 
@@ -88,6 +88,7 @@ Fiziksel dizin yerleşimi ve tasarım kuralları için [Yerel Çekirdek ve Eklen
 - **Web araması, görsel üretimi veya Derin Araştırma için:** [06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) rehberine geç.
 - **Konuşmayı metne çevirme (STT) için:** [07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) rehberine bak.
 - **Tam C imzaları, Python sınıfları, Rust struct’ları ve TypeScript tipleri için:** [08 · Çok Dilli API Başvuru Kartı](api-reference.md) sayfasını kullan.
+- **Depo dizin yapısı, C99 ABI sınırları ve mobil izolasyonu için:** [09 · Yerel Çekirdek Mimarisi](native-core.md) rehberini incele.
 
 [Yukarı dön](#konu-dizini)
 
@@ -107,6 +108,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 | **[06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md)** | 4 dilde `WP_TOOL_*` / `ToolKind` / `Tool` seçimi ve `research.cancel`; Python `DeepResearchTool`, plan onayı (`start_research()`, `wait_research()`) ve `Artifact` yardımcıları. |
 | **[07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md)** | 4 dilde `audio.limits`, C ile WebSocket iletişimi ve Python’un `provider.audio` işlevleri (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`). |
 | **[08 · Çok Dilli API Başvuru Kartı](api-reference.md)** | C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webaiprovider`), Rust (`webaiprovider`) ve Node.js (`webaiprovider` & `@webaiprovider/browser-auth`) yan yana API özeti. |
+| **[09 · Yerel Çekirdek Mimarisi](native-core.md)** | Depo dizin yapısı, C99 ABI ve `-DWP_BUILD_ADDONS=OFF` mobil izolasyon kuralları, eşzamanlılık denkliği, dil bağlamaları ve çok dilli yayın hedefleri. |
 
 [Yukarı dön](#konu-dizini)
 

@@ -265,7 +265,7 @@ npm test && npm --prefix bindings/nodejs/browser-auth test
 [readme-ru]: README-RU.md
 [docs]: docs/tr/README.md
 [docs-en]: docs/en/README.md
-[arch-docs]: docs/native-core.md
+[arch-docs]: docs/tr/native-core.md
 [events-docs]: docs/tr/events-transport-and-errors.md
 [tools-docs]: docs/tr/tools-and-deep-research.md
 [audio-docs]: docs/tr/audio-and-transcription.md

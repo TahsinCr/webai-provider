@@ -72,7 +72,7 @@ flowchart TB
 
 > Mobile & server builds configured with `-DWP_BUILD_ADDONS=OFF` exclude `AuthAddons` and SQLite completely while keeping the full `libwebaiprovider` core intact.
 
-See [Native Core & Add-on Architecture](../native-core.md) for the physical directory layout and design rules.
+See [09 · Native Core Architecture](native-core.md) for the physical directory layout, concurrency guarantees, and design rules.
 
 [Back to top](#contents)
 
@@ -88,6 +88,7 @@ See [Native Core & Add-on Architecture](../native-core.md) for the physical dire
 - **Enabling web search, image generation, or Deep Research?** Continue to [06 · Tools and Deep Research](tools-and-deep-research.md).
 - **Adding dictation or audio transcription?** See [07 · Audio and Speech-to-Text](audio-and-transcription.md).
 - **Looking up exact C signatures, Python classes, Rust structs, or TypeScript types?** Jump to [08 · Quick API Reference](api-reference.md).
+- **Inspecting repository layout, C99 ABI boundaries, or mobile isolation?** See [09 · Native Core Architecture](native-core.md).
 
 [Back to top](#contents)
 
@@ -107,6 +108,7 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 | **[06 · Tools and Deep Research](tools-and-deep-research.md)** | Tool selection (`WP_TOOL_*` / `ToolKind` / `Tool`) and `research.cancel` across all 4 languages, plus Python `DeepResearchTool`, interactive plan approval (`start_research()`, `wait_research()`), and `Artifact`. |
 | **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `audio.limits` across all 4 languages, low-level WebSockets in C, and Python's `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`). |
 | **[08 · Quick API Reference](api-reference.md)** | Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webaiprovider`), Rust (`webaiprovider`), and Node.js (`webaiprovider` & `@webaiprovider/browser-auth`). |
+| **[09 · Native Core Architecture](native-core.md)** | Physical repository layout, strict C99 ABI & mobile add-on isolation rules, native concurrency parity, language binding layers, and PyPI/crates.io/npm packaging targets. |
 
 [Back to top](#contents)
 

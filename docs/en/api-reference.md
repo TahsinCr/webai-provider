@@ -1,4 +1,4 @@
-[← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md)
+[← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md) · [Next: 09 · Native Core Architecture →](native-core.md)
 
 # 08 · Multi-Language API Reference (v3.0.0)
 
@@ -323,4 +323,4 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ---
 
-[← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md)
+[← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md) · [Next: 09 · Native Core Architecture →](native-core.md)

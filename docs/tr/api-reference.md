@@ -1,4 +1,4 @@
-[← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md)
+[← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md) · [Sonraki: 09 · Yerel Çekirdek Mimarisi →](native-core.md)
 
 # 08 · Çok Dilli API Başvuru Kartı (v3.0.0)
 
@@ -241,4 +241,4 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ---
 
-[← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md)
+[← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md) · [Sonraki: 09 · Yerel Çekirdek Mimarisi →](native-core.md)
