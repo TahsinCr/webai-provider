@@ -95,7 +95,7 @@ static size_t build_after_nonce(
 }
 
 static uint32_t fnv1a_b64_tail_hash(uint32_t h, const uint8_t *data, size_t len) {
-    char quad[4];
+    char quad[4] = {0, 0, 0, 0};
     size_t i = 0;
     while (i + 3U <= len) {
         sentinel_b64_encode_triplet(data[i], data[i + 1U], data[i + 2U], quad);

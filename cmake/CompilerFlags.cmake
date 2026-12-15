@@ -1,5 +1,10 @@
 function(wp_apply_target_flags target)
     if(MSVC)
+        target_compile_definitions(${target} PRIVATE
+            WIN32_LEAN_AND_MEAN
+            NOMINMAX
+            _CRT_SECURE_NO_WARNINGS
+        )
         target_compile_options(${target} PRIVATE
             /W4 /WX /permissive-
             $<$<COMPILE_LANGUAGE:C>:/std:c11>

@@ -20,8 +20,8 @@ wp_status_t classify_claude_stream_error(yyjson_val *root, wp_error_t *err) {
         if (auto m = json::JsonDoc::as_str(yyjson_obj_get(err_v, "message"))) msg.assign(*m);
     } else if (auto s = json::JsonDoc::as_str(err_v)) {
         msg.assign(*s);
-    } else if (auto s = json::JsonDoc::as_str(yyjson_obj_get(root, "message"))) {
-        msg.assign(*s);
+    } else if (auto msg_v = json::JsonDoc::as_str(yyjson_obj_get(root, "message"))) {
+        msg.assign(*msg_v);
     }
     std::string low = ascii_lower(msg);
 
