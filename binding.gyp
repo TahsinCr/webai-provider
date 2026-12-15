@@ -52,22 +52,13 @@
         }],
         ["OS=='win'", {
           "defines": ["CURL_STATICLIB"],
-          "msvs_settings": {
-            "VCLinkerTool": {
-              "AdditionalLibraryDirectories": [
-                "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(';').filter(Boolean).join('\\n'))\")"
-              ]
-            }
-          },
           "libraries": [
             "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.join(process.cwd(),'build','release'),path.join(process.cwd(),'build','Release')].filter(Boolean);const found=cands.flatMap(d=>[path.resolve(d,'_deps','yyjson-build','Release','yyjson.lib'),path.resolve(d,'_deps','yyjson-build','yyjson.lib'),path.resolve(d,'Release','yyjson.lib'),path.resolve(d,'yyjson.lib')]).find(p=>fs.existsSync(p));console.log(found||'yyjson.lib');\")",
-            "libcurl.lib",
-            "lz4.lib",
-            "libcrypto.lib",
-            "zlib.lib",
+            "<!@(node -e \"const fs=require('fs'),path=require('path');const dirs=(process.env.WP_EXTRA_LIB_DIRS||'').split(';').filter(Boolean);if(process.env.VCPKG_INSTALLATION_ROOT)dirs.push(path.join(process.env.VCPKG_INSTALLATION_ROOT,'installed',process.env.VCPKG_TARGET_TRIPLET||'x64-windows-static-md','lib'));for(const l of ['libcurl.lib','lz4.lib','libcrypto.lib','zlib.lib']){const f=dirs.map(d=>path.join(d,l)).find(p=>fs.existsSync(p));console.log((f||l).replace(/\\\\/g,'/'));}\")",
             "ws2_32.lib",
             "wldap32.lib",
             "crypt32.lib",
+            "secur32.lib",
             "advapi32.lib",
             "user32.lib",
             "normaliz.lib",
