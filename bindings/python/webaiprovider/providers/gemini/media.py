@@ -29,13 +29,14 @@ GEMINI_FILE_RULE = FileTargetRule(
 def valid_media_url(url):
     try:
         parsed = urlsplit(url)
+        if parsed.port not in (None, 443):
+            return False
     except ValueError:
         return False
     host = parsed.hostname or ""
     return (
         parsed.scheme == "https"
-        and not parsed.username
-        and not parsed.password
+        and parsed.username is None
         and (
             host.endswith((".googleusercontent.com", ".googlevideo.com"))
             or host in ("storage.googleapis.com", "contribution.usercontent.google.com")

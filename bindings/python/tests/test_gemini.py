@@ -1475,6 +1475,17 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             "fresh-token",
         )
 
+    def test_media_urls_require_standard_https_origin(self):
+        from webaiprovider.providers.gemini.media import valid_media_url
+
+        self.assertTrue(valid_media_url("https://lh3.googleusercontent.com:443/file"))
+        for host in (
+            "@lh3.googleusercontent.com",
+            "lh3.googleusercontent.com:8443",
+            "lh3.googleusercontent.com:bad",
+        ):
+            self.assertFalse(valid_media_url(f"https://{host}/file"))
+
 
 class GeminiOptimizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_session_open_reports_google_sign_in_without_following_redirect(self):

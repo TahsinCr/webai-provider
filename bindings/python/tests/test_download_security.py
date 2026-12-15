@@ -99,6 +99,40 @@ class DownloadSourceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(WebAIProviderError, "HTTP 403"):
             await async_download_source(failure)
 
+    async def test_download_redirect_respects_port_and_hides_signed_url(self):
+        seen = []
+
+        class Client(NativeDownloadClient):
+            def __init__(self):
+                self.client = Mock()
+
+            @contextmanager
+            def stream(self, method, url, *, headers):
+                seen.append(headers)
+                if len(seen) == 1:
+                    yield SimpleNamespace(status_code=302, headers={"location": location})
+                else:
+                    yield SimpleNamespace(status_code=200, iter_bytes=lambda: iter((b"ok",)))
+
+        source = DownloadSource(
+            "https://files.example/a?sig=secret",
+            headers={"Cookie": "a=b", "Authorization": "Bearer token", "Accept": "*/*"},
+            client_factory=Client,
+            cookie_hosts=frozenset(("files.example", "cdn.example")),
+        )
+        public = {"Accept": "*/*"}
+        for location, expected in (
+            ("https://files.example:443/a", source.headers),
+            ("https://files.example:8443/a", public),
+            ("https://cdn.example/a", {**public, "Cookie": "a=b"}),
+            ("https://other.example/a", public),
+        ):
+            with self.subTest(location=location):
+                seen.clear()
+                self.assertEqual(await async_download_source(source, max_bytes=2), b"ok")
+                self.assertEqual(seen, [source.headers, expected])
+        self.assertNotIn("secret", repr(source))
+
     async def test_download_rejects_custom_transport_outside_native_boundary(self):
         source = DownloadSource("https://files.example/test", client_factory=object)
 

@@ -42,11 +42,12 @@ def resolve_network_addresses(address_str: str, allow_private: bool = False) -> 
 
 @dataclass(frozen=True)
 class DownloadSource:
-    url: str
+    url: str = field(repr=False)
     filename: str | None = None
     force_download: bool = False
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     client_factory: Callable | None = field(default=None, repr=False, compare=False)
+    cookie_hosts: frozenset[str] = field(default=frozenset(), kw_only=True, repr=False)
 
 
 def cookie_header(values, names):
@@ -102,7 +103,12 @@ class NativeDownloadClient:
 
         permit_private = self.allow_private if allow_private is None else allow_private
         target = urlsplit(url)
-        if target.scheme != "https" or not target.hostname or target.username or target.password:
+        if (
+            target.scheme != "https"
+            or not target.hostname
+            or target.username is not None
+            or target.port == 0
+        ):
             raise ValueError("Download URL must use HTTPS without credentials")
         pinned_addresses = resolve_network_addresses(target.hostname, allow_private=permit_private)
         if not _is_ip_literal(target.hostname):
@@ -141,15 +147,6 @@ class _NativeDownloadResponse:
         return self.response.iter_content(chunk_size=chunk_size)
 
 
-def _shares_cookie_scope(origin_host: str, target_host: str) -> bool:
-    if not origin_host or not target_host:
-        return False
-    if origin_host == target_host:
-        return True
-    google_suffixes = (".google.com", ".googleusercontent.com")
-    return origin_host.endswith(google_suffixes) and target_host.endswith(google_suffixes)
-
-
 def download_source(
     source: DownloadSource | None, *, max_bytes: int = _MAX_DOWNLOAD_BYTES
 ) -> bytes:
@@ -161,6 +158,7 @@ def download_source(
         )
 
     try:
+        origin = urlsplit(source.url)
         factory = source.client_factory
         client = (
             NativeDownloadClient(allow_private=False)
@@ -169,20 +167,10 @@ def download_source(
         )
         if not isinstance(client, NativeDownloadClient):
             raise WebAIProviderError("Provider returned an unsupported download transport")
-        origin_host = urlsplit(source.url).hostname or ""
         current_url = source.url
-        base_headers = dict(source.headers)
-        stripped_headers = {
-            k: v for k, v in base_headers.items() if k.lower() not in ("authorization", "cookie")
-        }
+        req_headers = dict(source.headers)
         with client:
             for _ in range(4):
-                target_host = urlsplit(current_url).hostname or ""
-                req_headers = (
-                    base_headers
-                    if _shares_cookie_scope(origin_host, target_host)
-                    else stripped_headers
-                )
                 with client.stream("GET", current_url, headers=req_headers) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
@@ -191,6 +179,21 @@ def download_source(
                                 f"File transfer failed with HTTP {response.status_code}"
                             )
                         current_url = urljoin(current_url, location)
+                        target = urlsplit(current_url)
+                        if target.hostname != origin.hostname or (target.port or 443) != (
+                            origin.port or 443
+                        ):
+                            allowed = {"accept", "user-agent", "range"}
+                            if (
+                                origin.hostname in source.cookie_hosts
+                                and target.hostname in source.cookie_hosts
+                                and origin.port in (None, 443)
+                                and target.port in (None, 443)
+                            ):
+                                allowed.update(("cookie", "referer"))
+                            req_headers = {
+                                k: v for k, v in req_headers.items() if k.lower() in allowed
+                            }
                         continue
                     if not 200 <= response.status_code < 300:
                         raise WebAIProviderError(

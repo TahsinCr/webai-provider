@@ -18,7 +18,7 @@ from ...resources.chat.types import Conversation
 from ...resources.message.attachment import Attachment
 from ...resources.message.types import MessageAction
 from ...resources.project.types import ProjectData, ProjectOptions
-from ...transport.downloader import DownloadSource, NativeDownloadClient, cookie_header
+from ...transport.downloader import DownloadSource, cookie_header
 from ...transport.retry import parse_retry_after
 from .errors import GeminiCompatibilityError, GeminiSignInRequired
 from .history import action_turn_index, parse_chat_history
@@ -39,6 +39,13 @@ COOKIE_REFRESH_OPTIONS = {
 GRAPHQL_PATH = "/_/BardChatUi/"
 GRAPHQL_SCHEMA = "GEMINI_WEB_GRAPHQL"
 MODEL_CATALOG_SIGNATURE = "2/3fx8hkya5YwhXIcIHgqPDyS+UZ/xU43IKaBmI1FKsqo="
+_MEDIA_COOKIE_HOSTS = frozenset(
+    (
+        "lh3.googleusercontent.com",
+        "lh3-gg.googleusercontent.com",
+        "contribution.usercontent.google.com",
+    )
+)
 _BOOTSTRAP_FIELDS = ("SNlM0e", "cfb2h", "FdrFJe", "TuX5cc", "qKIAYe", "eptZe", "VVlN6d")
 _BOOTSTRAP_FIELD_RE = re.compile(
     r'"(' + "|".join(_BOOTSTRAP_FIELDS) + r')"\s*:\s*("(?:[^"\\]|\\.)*")'
@@ -679,18 +686,11 @@ class BaseGeminiWebAIProvider(BaseWebAIProvider):
         if not target or not valid_media_url(target["url"]):
             raise ValueError("The provider did not return the file URL; sync the conversation")
         headers = {"Referer": "https://gemini.google.com/"}
-        host = urlsplit(target["url"]).hostname
-        if (
-            host
-            in {
-                "lh3.googleusercontent.com",
-                "lh3-gg.googleusercontent.com",
-                "contribution.usercontent.google.com",
-            }
-            and cookie_values is not None
-        ):
+        if cookie_values is not None and urlsplit(target["url"]).hostname in _MEDIA_COOKIE_HOSTS:
             headers["Cookie"] = cookie_header(cookie_values, ("__Secure-1PSID", "__Secure-1PSIDTS"))
-        return DownloadSource(target["url"], target["name"], True, headers, NativeDownloadClient)
+        return DownloadSource(
+            target["url"], target["name"], True, headers, cookie_hosts=_MEDIA_COOKIE_HOSTS
+        )
 
     def _active_transport(self) -> Any:
         return self._connected_transport
@@ -838,11 +838,7 @@ class BaseGeminiWebAIProvider(BaseWebAIProvider):
     @staticmethod
     def _download_needs_cookies(target: dict[str, Any] | None, url: str) -> bool:
         host = urlsplit(target["url"] if target else url).hostname
-        return host in {
-            "lh3.googleusercontent.com",
-            "lh3-gg.googleusercontent.com",
-            "contribution.usercontent.google.com",
-        }
+        return host in _MEDIA_COOKIE_HOSTS
 
     @staticmethod
     def _deferred_upload_record(
