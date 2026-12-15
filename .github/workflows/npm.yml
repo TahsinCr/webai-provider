@@ -65,13 +65,24 @@ jobs:
           echo "WP_EXTRA_LIB_DIRS=${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib" >> "$GITHUB_ENV"
           echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
 
+      - name: Cache Windows vcpkg packages
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.VCPKG_INSTALLATION_ROOT }}\installed\x64-windows-static-md
+            ~\AppData\Local\vcpkg\archives
+          key: vcpkg-win-x64-v1
+
       - name: Install native dependencies (Windows vcpkg)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vcpkg = $env:VCPKG_INSTALLATION_ROOT
-          & "$vcpkg\vcpkg.exe" install curl:x64-windows-static-md lz4:x64-windows-static-md openssl:x64-windows-static-md sqlite3:x64-windows-static-md
           $inst = "$vcpkg\installed\x64-windows-static-md"
+          if (!(Test-Path "$inst\include\curl\curl.h")) {
+            & "$vcpkg\vcpkg.exe" install curl:x64-windows-static-md lz4:x64-windows-static-md openssl:x64-windows-static-md sqlite3:x64-windows-static-md
+          }
           "CMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "VCPKG_TARGET_TRIPLET=x64-windows-static-md" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "WP_EXTRA_INCLUDE_DIRS=$inst\include" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
