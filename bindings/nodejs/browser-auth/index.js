@@ -6,9 +6,22 @@ const { translateNativeError } = existsSync(path.join(__dirname, "../webaiprovid
   ? require("../webaiprovider/errors")
   : require("webaiprovider/errors");
 
-const native = require(
-  path.resolve(__dirname, "build", "Release", "webaiprovider_browser_auth_native.node")
-);
+const native = (() => {
+  const candidates = [
+    path.join(
+      __dirname,
+      "prebuilds",
+      `${process.platform}-${process.arch}`,
+      "webaiprovider_browser_auth_native.node"
+    ),
+    path.join(__dirname, "build", "Release", "webaiprovider_browser_auth_native.node"),
+    path.join(__dirname, "build", "Debug", "webaiprovider_browser_auth_native.node"),
+  ];
+  for (const cand of candidates) {
+    if (existsSync(cand)) return require(cand);
+  }
+  return require(candidates[1]);
+})();
 
 async function wrapAsync(p) {
   try {

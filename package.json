@@ -13,7 +13,8 @@
     "./errors": {
       "types": "./bindings/nodejs/webaiprovider/errors.d.ts",
       "default": "./bindings/nodejs/webaiprovider/errors.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "binding.gyp",
@@ -21,13 +22,14 @@
     "src/core/",
     "cmake/",
     "CMakeLists.txt",
+    "prebuilds/",
     "bindings/nodejs/webaiprovider/*.c",
     "bindings/nodejs/webaiprovider/*.js",
     "bindings/nodejs/webaiprovider/*.d.ts"
   ],
   "scripts": {
-    "install": "node-gyp configure build",
-    "build": "node-gyp configure build",
+    "install": "node bindings/nodejs/webaiprovider/install.js",
+    "build": "node bindings/nodejs/webaiprovider/install.js --build",
     "test": "node --test bindings/nodejs/tests/webaiprovider.test.mjs"
   },
   "engines": {

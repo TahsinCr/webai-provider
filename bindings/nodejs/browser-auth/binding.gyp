@@ -6,7 +6,8 @@
         "wp_napi.c"
       ],
       "include_dirs": [
-        "<!(node -e \"const fs=require('fs'),path=require('path');console.log(fs.existsSync('../../../include/webaiprovider/abi.h')?'../../../include':path.resolve(path.dirname(require.resolve('webaiprovider')),'../../../include'))\")"
+        "<!(node -e \"const fs=require('fs'),path=require('path');if(fs.existsSync('../../../include/webaiprovider/abi.h')){console.log('../../../include');}else{console.log(path.join(path.dirname(require.resolve('webaiprovider/package.json')),'include'));}\")",
+        "<!@(node -e \"console.log((process.env.WP_EXTRA_INCLUDE_DIRS||'').split(process.platform==='win32'?';':':').filter(Boolean).join('\\n'))\")"
       ],
       "defines": [
         "NAPI_VERSION=8",
@@ -20,22 +21,55 @@
         "-fvisibility=hidden"
       ],
       "libraries": [
-        "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider_browser_auth.lib':'libwebaiprovider_browser_auth.a';const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'..','..','..','build','Release')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")",
-        "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider.lib':'libwebaiprovider.a';const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'..','..','..','build','Release')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")"
+        "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(process.platform==='win32'?';':':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
+        "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider_browser_auth.lib':'libwebaiprovider_browser_auth.a';const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'..','..','..','build','release','Release'),path.resolve(__dirname,'..','..','..','build','Release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")",
+        "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider.lib':'libwebaiprovider.a';const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'..','..','..','build','release','Release'),path.resolve(__dirname,'..','..','..','build','Release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")"
       ],
       "conditions": [
         ["OS=='linux'", {
-          "libraries": ["-lsqlite3", "-lcurl", "-llz4", "-lyyjson", "-lcrypto", "-ldl", "-lstdc++", "-lpthread"]
+          "libraries": [
+            "-lsqlite3",
+            "-lcurl",
+            "-llz4",
+            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.map(d=>path.resolve(d,'_deps','yyjson-build','libyyjson.a')).find(p=>fs.existsSync(p));console.log(found||'-lyyjson');\")",
+            "-lcrypto",
+            "-ldl",
+            "-lstdc++",
+            "-lpthread"
+          ]
         }],
         ["OS=='mac'", {
           "xcode_settings": {
             "OTHER_CFLAGS": ["-std=c99", "-O3"],
-            "OTHER_LDFLAGS": ["-framework Security"]
+            "OTHER_LDFLAGS": ["-framework Security"],
+            "MACOSX_DEPLOYMENT_TARGET": "15.0"
           },
-          "libraries": ["-lsqlite3", "-lcurl", "-llz4", "-lyyjson", "-lcrypto", "-lc++", "-lpthread"]
+          "libraries": [
+            "-lsqlite3",
+            "-lcurl",
+            "<!(node -e \"const fs=require('fs'),path=require('path');const dirs=(process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean);const a=dirs.map(d=>path.join(d,'liblz4.a')).find(p=>fs.existsSync(p));console.log(a||'-llz4');\")",
+            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.map(d=>path.resolve(d,'_deps','yyjson-build','libyyjson.a')).find(p=>fs.existsSync(p));console.log(found||'-lyyjson');\")",
+            "<!(node -e \"const fs=require('fs'),path=require('path');const dirs=(process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean);const a=dirs.map(d=>path.join(d,'libcrypto.a')).find(p=>fs.existsSync(p));console.log(a||'-lcrypto');\")",
+            "-lc++",
+            "-lpthread"
+          ]
         }],
         ["OS=='win'", {
-          "libraries": ["sqlite3.lib", "crypt32.lib", "libcurl.lib", "lz4.lib", "yyjson.lib", "libcrypto.lib", "ws2_32.lib"]
+          "defines": ["CURL_STATICLIB"],
+          "libraries": [
+            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.flatMap(d=>[path.resolve(d,'_deps','yyjson-build','Release','yyjson.lib'),path.resolve(d,'_deps','yyjson-build','yyjson.lib')]).find(p=>fs.existsSync(p));console.log(found||'yyjson.lib');\")",
+            "sqlite3.lib",
+            "libcurl.lib",
+            "lz4.lib",
+            "libcrypto.lib",
+            "zlib.lib",
+            "ws2_32.lib",
+            "wldap32.lib",
+            "crypt32.lib",
+            "normaliz.lib",
+            "iphlpapi.lib",
+            "bcrypt.lib"
+          ]
         }]
       ]
     }

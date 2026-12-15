@@ -3,6 +3,10 @@
   "version": "3.0.0",
   "description": "Optional desktop browser profile and cookie extraction add-on for webaiprovider",
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TahsinCr/webai-provider"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
@@ -12,17 +16,21 @@
     }
   },
   "scripts": {
-    "build": "node-gyp configure build",
+    "install": "node install.js",
+    "build": "node install.js --build",
     "test": "node --test ../tests/browser_auth.test.mjs"
   },
   "engines": {
     "node": ">=18"
   },
   "files": [
+    "README.md",
     "binding.gyp",
     "wp_napi.c",
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "install.js",
+    "prebuilds/"
   ],
   "dependencies": {
     "webaiprovider": "^3.0.0"
