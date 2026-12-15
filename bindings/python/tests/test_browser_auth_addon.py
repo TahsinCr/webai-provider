@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 import sqlite3
 import sys
@@ -14,13 +15,31 @@ from typing import Any
 
 from webaiprovider.errors import ProfileNotFoundError
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "browser-auth"))
-try:
-    import webaiprovider_browser_auth as _browser_auth
-except ModuleNotFoundError:
-    _browser_auth = None
-finally:
-    sys.path.pop(0)
+
+def _load_browser_auth_addon() -> Any:
+    try:
+        import webaiprovider_browser_auth
+
+        return webaiprovider_browser_auth
+    except ModuleNotFoundError:
+        addon_dir = Path(__file__).resolve().parents[1] / "browser-auth"
+        init_py = addon_dir / "__init__.py"
+        if not init_py.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location(
+            "webaiprovider_browser_auth",
+            init_py,
+            submodule_search_locations=[str(addon_dir)],
+        )
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["webaiprovider_browser_auth"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_browser_auth = _load_browser_auth_addon()
 
 
 def _ws_text_frame(payload: bytes) -> bytes:

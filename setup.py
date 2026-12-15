@@ -56,6 +56,10 @@ def _build_static_core_with_cmake(build_temp: Path) -> Path | None:
     ]
     if prefix_path := os.environ.get("CMAKE_PREFIX_PATH"):
         cfg_cmd.append(f"-DCMAKE_PREFIX_PATH={prefix_path}")
+    if toolchain := os.environ.get("CMAKE_TOOLCHAIN_FILE"):
+        cfg_cmd.append(f"-DCMAKE_TOOLCHAIN_FILE={toolchain}")
+    if triplet := os.environ.get("VCPKG_TARGET_TRIPLET"):
+        cfg_cmd.append(f"-DVCPKG_TARGET_TRIPLET={triplet}")
     if os.environ.get("WP_ALLOW_FETCH_DEPS") == "1":
         cfg_cmd.append("-DWP_ALLOW_FETCH_DEPS=ON")
     try:
@@ -100,6 +104,10 @@ class _BuildExt(build_ext):
                 Path(self.build_temp)
             )
             if static_lib is None:
+                if os.environ.get("WP_REQUIRE_NATIVE") == "1":
+                    raise RuntimeError(
+                        "WP_REQUIRE_NATIVE=1 is set but libwebaiprovider could not be built or located."
+                    )
                 self.extensions = [e for e in self.extensions if e is not core_ext]
             else:
                 if extra_inc := os.environ.get("WP_EXTRA_INCLUDE_DIRS"):
@@ -113,10 +121,55 @@ class _BuildExt(build_ext):
                         *[p for p in extra_lib.split(os.pathsep) if p],
                     ]
                 core_ext.extra_objects.append(str(static_lib))
-                bundled = next(static_lib.parent.glob("_deps/yyjson-build/libyyjson*.a"), None)
+                base_dir = (
+                    static_lib.parent.parent
+                    if static_lib.parent.name == "Release"
+                    else static_lib.parent
+                )
                 if sys.platform == "win32":
-                    core_ext.libraries.extend(["libcurl", "lz4", "yyjson", "libcrypto", "ws2_32"])
+                    core_ext.define_macros = [*core_ext.define_macros, ("CURL_STATICLIB", "1")]
+                    bundled = next(
+                        (
+                            p
+                            for root in (static_lib.parent, base_dir)
+                            for pat in (
+                                "_deps/yyjson-build/Release/yyjson.lib",
+                                "_deps/yyjson-build/yyjson.lib",
+                            )
+                            if (p := next(root.glob(pat), None)) is not None
+                        ),
+                        None,
+                    )
+                    if bundled:
+                        core_ext.extra_objects.append(str(bundled))
+                    else:
+                        core_ext.libraries.append("yyjson")
+                    core_ext.libraries.extend(
+                        [
+                            "libcurl",
+                            "lz4",
+                            "libcrypto",
+                            "ws2_32",
+                            "wldap32",
+                            "crypt32",
+                            "secur32",
+                            "advapi32",
+                            "user32",
+                            "normaliz",
+                            "iphlpapi",
+                            "bcrypt",
+                        ]
+                    )
+                    extra_lib_dirs = [
+                        Path(p)
+                        for p in os.environ.get("WP_EXTRA_LIB_DIRS", "").split(os.pathsep)
+                        if p
+                    ]
+                    for opt in ("libssl", "zlib", "zstd", "nghttp2", "brotlidec", "brotlicommon"):
+                        if any((d / f"{opt}.lib").is_file() for d in extra_lib_dirs):
+                            core_ext.libraries.append(opt)
                 else:
+                    bundled = next(static_lib.parent.glob("_deps/yyjson-build/libyyjson*.a"), None)
                     core_ext.libraries.extend(["curl", "lz4"])
                     if bundled:
                         core_ext.extra_objects.append(str(bundled))

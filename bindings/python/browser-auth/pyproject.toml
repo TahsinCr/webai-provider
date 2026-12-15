@@ -13,3 +13,4 @@ dependencies = ["webai-provider>=3.0.1"]
 
 [tool.setuptools]
 packages = ["webaiprovider_browser_auth"]
+package-dir = {"webaiprovider_browser_auth" = "."}
