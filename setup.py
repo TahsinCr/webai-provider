@@ -110,6 +110,8 @@ class _BuildExt(build_ext):
                     )
                 self.extensions = [e for e in self.extensions if e is not core_ext]
             else:
+                if os.environ.get("WP_REQUIRE_NATIVE") == "1":
+                    core_ext.optional = False
                 if extra_inc := os.environ.get("WP_EXTRA_INCLUDE_DIRS"):
                     core_ext.include_dirs = [
                         *core_ext.include_dirs,
@@ -165,7 +167,15 @@ class _BuildExt(build_ext):
                         for p in os.environ.get("WP_EXTRA_LIB_DIRS", "").split(os.pathsep)
                         if p
                     ]
-                    for opt in ("libssl", "zlib", "zstd", "nghttp2", "brotlidec", "brotlicommon"):
+                    for opt in (
+                        "libssl",
+                        "libzs",
+                        "zlib",
+                        "zstd",
+                        "nghttp2",
+                        "brotlidec",
+                        "brotlicommon",
+                    ):
                         if any((d / f"{opt}.lib").is_file() for d in extra_lib_dirs):
                             core_ext.libraries.append(opt)
                 else:

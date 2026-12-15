@@ -177,7 +177,15 @@ class _BuildExt(build_ext):
                 extra_lib_dirs = [
                     Path(p) for p in os.environ.get("WP_EXTRA_LIB_DIRS", "").split(os.pathsep) if p
                 ]
-                for opt in ("libssl", "zlib", "zstd", "nghttp2", "brotlidec", "brotlicommon"):
+                for opt in (
+                    "libssl",
+                    "libzs",
+                    "zlib",
+                    "zstd",
+                    "nghttp2",
+                    "brotlidec",
+                    "brotlicommon",
+                ):
                     if any((d / f"{opt}.lib").is_file() for d in extra_lib_dirs):
                         ext.libraries.append(opt)
             else:
