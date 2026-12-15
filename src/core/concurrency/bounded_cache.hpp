@@ -1,6 +1,7 @@
 #ifndef WEBAIPROVIDER_CORE_CONCURRENCY_BOUNDED_CACHE_HPP
 #define WEBAIPROVIDER_CORE_CONCURRENCY_BOUNDED_CACHE_HPP
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <list>
@@ -49,33 +50,29 @@ public:
             return;
         }
         std::lock_guard<std::mutex> lock(mu_);
-        prune_expired_locked(now);
+        if (ttl_.count() > 0 && now >= next_expiry_) prune_expired_locked(now);
+        const auto expiry = ttl_.count() > 0 ? now + ttl_ : Clock::time_point::max();
+        next_expiry_ = std::min(next_expiry_, expiry);
 
         auto it = index_.find(key);
         if (it != index_.end()) {
             total_bytes_ -= it->second->size_bytes;
             it->second->value = std::move(value);
             it->second->size_bytes = size_bytes;
-            it->second->expires_at = ttl_.count() > 0 ? now + ttl_ : Clock::time_point::max();
-            total_bytes_ += size_bytes;
+            it->second->expires_at = expiry;
             order_.splice(order_.begin(), order_, it->second);
         } else {
-            order_.push_front(Entry{
-                key,
-                std::move(value),
-                size_bytes,
-                ttl_.count() > 0 ? now + ttl_ : Clock::time_point::max(),
-            });
+            order_.push_front(Entry{key, std::move(value), size_bytes, expiry});
             index_.emplace(order_.front().key, order_.begin());
-            total_bytes_ += size_bytes;
         }
 
-        while (order_.size() > max_entries_ || total_bytes_ > max_bytes_) {
+        while (order_.size() > max_entries_ || total_bytes_ > max_bytes_ - size_bytes) {
             const Key &victim = order_.back().key;
             total_bytes_ -= order_.back().size_bytes;
             index_.erase(victim);
             order_.pop_back();
         }
+        total_bytes_ += size_bytes;
     }
 
     void invalidate(const Key &key) {
@@ -91,6 +88,7 @@ public:
         order_.clear();
         index_.clear();
         total_bytes_ = 0;
+        next_expiry_ = Clock::time_point::max();
     }
 
     [[nodiscard]] size_t size() const {
@@ -120,13 +118,14 @@ private:
     }
 
     void prune_expired_locked(Clock::time_point now) {
-        if (ttl_.count() <= 0) return;
+        next_expiry_ = Clock::time_point::max();
         for (auto it = order_.begin(); it != order_.end();) {
             if (now >= it->expires_at) {
                 total_bytes_ -= it->size_bytes;
                 index_.erase(it->key);
                 it = order_.erase(it);
             } else {
+                next_expiry_ = std::min(next_expiry_, it->expires_at);
                 ++it;
             }
         }
@@ -139,6 +138,8 @@ private:
     std::list<Entry> order_;
     std::unordered_map<Key, ListIt> index_;
     size_t total_bytes_ = 0;
+    // A stale lower bound after eviction can only trigger an early sweep.
+    Clock::time_point next_expiry_ = Clock::time_point::max();
 };
 
 }  // namespace wp::core::concurrency

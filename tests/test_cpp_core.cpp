@@ -228,7 +228,17 @@ void test_latest_coordinator_limiter_cache_and_pipeline() {
     assert(!cache.get("b", t0).has_value());
     assert(cache.get("a", t0) == "1234");
     assert(cache.get("c", t0) == "90");
-    assert(!cache.get("a", t0 + std::chrono::milliseconds(150)).has_value());
+    cache.put("c", "new", 3, t0 + std::chrono::milliseconds(50));
+    assert(cache.get("a", t0 + std::chrono::milliseconds(99)));
+    cache.put("d", "fresh", 5, t0 + std::chrono::milliseconds(100));
+    assert(cache.size() == 2 && cache.bytes() == 8);
+    assert(cache.get("c", t0 + std::chrono::milliseconds(149)) == "new");
+    assert(!cache.get("c", t0 + std::chrono::milliseconds(150)));
+
+    BoundedCache<int, int> large(2, SIZE_MAX);
+    large.put(1, 1, SIZE_MAX);
+    large.put(2, 2, 1);
+    assert(large.bytes() == 1 && !large.get(1));
 
     struct Ctx {
         int steps = 0;

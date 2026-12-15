@@ -362,7 +362,7 @@ wp_status_t GeminiProviderEngine::send_stream(
     std::array<std::string, 3> meta_ctx{};
     if (!chat_id.empty()) {
         if (auto cached = metadata_.get(std::string(chat_id))) {
-            meta_ctx = *cached;
+            meta_ctx = std::move(*cached);
         } else {
             meta_ctx[0] = std::string(chat_id);
         }
@@ -606,7 +606,9 @@ wp_status_t GeminiProviderEngine::send_stream(
         return set_error(err, WP_ERR_STREAM, "Gemini stream ended before completion", "gemini");
     }
     if (sctx.completed && !sctx.meta[0].empty()) {
-        metadata_.put(sctx.meta[0], sctx.meta, 256);
+        const auto &meta = sctx.meta;
+        const size_t bytes = sizeof(meta) + meta[0].size() + meta[1].size() + meta[2].size();
+        metadata_.put(meta[0], meta, bytes);
     }
     if (!emitter.aborted()) {
         std::string complete_meta =
