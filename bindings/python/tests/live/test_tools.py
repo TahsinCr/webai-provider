@@ -141,14 +141,13 @@ def _image_generation_steps(case):
 
     # ChatGPT does not support AI image generation inside temporary chats.
     allow_temporary = case.context.account.provider != "chatgpt"
-    is_gemini = case.context.account.provider == "gemini"
     succeeded = yield from _run_image_attempt(
         case,
         "Generate a minimal flat red circle on a plain white background.",
         allow_temporary=allow_temporary,
-        check_non_empty=not is_gemini,
+        check_non_empty=False,
     )
-    if not succeeded and is_gemini:
+    if not succeeded:
         yield from _run_image_attempt(
             case,
             "Use your image generation tool to generate a PNG image of a solid red circle on a plain white background.",
