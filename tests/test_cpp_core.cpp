@@ -174,26 +174,15 @@ void test_single_flight_and_partial_waiter_cancellation() {
 
     // Cancelling ALL waiters must propagate cancellation into the shared flight.
     auto only_cancel = CancelTokenState::create();
-    std::atomic<bool> saw_cancel{false};
-    std::atomic<bool> started_solo{false};
-    SingleFlight<std::string, int>::FlightResult r3;
-    std::thread solo([&]() {
-        r3 = sf.execute("key-solo", only_cancel, [&](const std::shared_ptr<CancelTokenState> &sc) {
-            started_solo.store(true);
-            while (!sc->is_cancelled()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            saw_cancel.store(true);
-            return std::optional<int>{};
-        });
+    auto cancelled = sf.execute("key-solo", only_cancel, [&](const auto &shared) {
+        only_cancel->cancel();
+        assert(shared->is_cancelled());
+        // A new caller must not join the cancelled flight while its leader unwinds.
+        auto retry = sf.execute("key-solo", nullptr, [](const auto &) { return 7; });
+        assert(!retry.shared && retry.value == 7);
+        return std::optional<int>{};
     });
-    while (!started_solo.load()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    only_cancel->cancel();
-    solo.join();
-    assert(saw_cancel.load());
-    assert(r3.outcome == FlightOutcome::CANCELLED);
+    assert(cancelled.outcome == FlightOutcome::CANCELLED);
     assert(sf.in_flight_count() == 0);
 }
 

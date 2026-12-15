@@ -12,6 +12,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Flattened `bindings/python/browser-auth/` by removing the extra `webaiprovider_browser_auth/` nesting (`__init__.py` mapped via `package-dir`), added CMake auto-build + `WP_REQUIRE_NATIVE` + Windows/macOS library handling in `bindings/python/browser-auth/setup.py` and `setup.py`, and refreshed `README*.md` badges and install guides.
 
+### Fixed
+
+- Start a fresh request when all previous callers have cancelled, even while the old request is still unwinding. Avoid per-waiter tracking allocations and move the result to its last reader.
+
 ## [3.0.1] - 2026-12-15
 
 ### Added

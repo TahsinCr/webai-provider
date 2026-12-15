@@ -1,7 +1,6 @@
 #ifndef WEBAIPROVIDER_CORE_CONCURRENCY_SINGLE_FLIGHT_HPP
 #define WEBAIPROVIDER_CORE_CONCURRENCY_SINGLE_FLIGHT_HPP
 
-#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <memory>
@@ -44,51 +43,39 @@ public:
         {
             std::lock_guard<std::mutex> lock(mu_);
             auto it = flights_.find(key);
-            if (it == flights_.end()) {
+            if (it != flights_.end()) {
+                std::lock_guard<std::mutex> flock(it->second->mu);
+                if (it->second->active_waiters != 0) {
+                    flight = it->second;
+                    ++flight->active_waiters;
+                }
+            }
+            if (!flight) {
                 flight = std::make_shared<InFlight>();
-                flight->shared_cancel = CancelTokenState::create();
-                flight->active_waiters = 1;
-                flights_.emplace(key, flight);
+                flights_.insert_or_assign(key, flight);
                 is_leader = true;
-            } else {
-                flight = it->second;
-                std::lock_guard<std::mutex> flock(flight->mu);
-                ++flight->active_waiters;
             }
         }
 
-        auto waiter_cancelled = std::make_shared<std::atomic<bool>>(false);
         uint64_t sub_id = 0;
         if (waiter_cancel) {
             std::weak_ptr<InFlight> weak_flight = flight;
-            sub_id = waiter_cancel->subscribe([weak_flight, waiter_cancelled]() {
-                if (waiter_cancelled->exchange(true, std::memory_order_acq_rel)) {
-                    return;
-                }
+            sub_id = waiter_cancel->subscribe([weak_flight]() {
                 if (auto f = weak_flight.lock()) {
-                    bool cancel_shared = false;
+                    bool last;
                     {
-                        std::lock_guard<std::mutex> flock(f->mu);
-                        if (f->active_waiters > 0) {
-                            --f->active_waiters;
-                            if (!f->done && f->active_waiters == 0) {
-                                cancel_shared = true;
-                            }
-                        }
+                        std::lock_guard<std::mutex> lock(f->mu);
+                        if (f->done) return;
+                        last = --f->active_waiters == 0;
                     }
-                    if (cancel_shared) {
-                        f->shared_cancel->cancel();
-                    }
+                    if (last) f->shared_cancel->cancel();
                     f->cv.notify_all();
                 }
             });
         }
 
-        if (is_leader) {
-            run_leader(key, flight, std::forward<Fn>(fn));
-            return await_flight(flight, waiter_cancel, waiter_cancelled, sub_id, /*shared=*/false);
-        }
-        return await_flight(flight, waiter_cancel, waiter_cancelled, sub_id, /*shared=*/true);
+        if (is_leader) run_leader(key, flight, std::forward<Fn>(fn));
+        return await_flight(flight, waiter_cancel, sub_id, !is_leader);
     }
 
     [[nodiscard]] size_t in_flight_count() const {
@@ -100,8 +87,8 @@ private:
     struct InFlight {
         std::mutex mu;
         std::condition_variable cv;
-        std::shared_ptr<CancelTokenState> shared_cancel;
-        size_t active_waiters = 0;
+        std::shared_ptr<CancelTokenState> shared_cancel = CancelTokenState::create();
+        size_t active_waiters = 1;
         bool done = false;
         bool failed = false;
         bool cancelled = false;
@@ -152,7 +139,6 @@ private:
     static FlightResult await_flight(
         const std::shared_ptr<InFlight> &flight,
         const std::shared_ptr<CancelTokenState> &waiter_cancel,
-        const std::shared_ptr<std::atomic<bool>> &waiter_cancelled,
         uint64_t sub_id,
         bool shared
     ) {
@@ -169,34 +155,14 @@ private:
             return flight->done || (waiter_cancel && waiter_cancel->is_cancelled());
         });
 
-        bool caller_cancelled =
-            waiter_cancelled->load(std::memory_order_acquire) ||
-            (waiter_cancel && waiter_cancel->is_cancelled());
-        if (caller_cancelled) {
-            bool cancel_shared = false;
-            if (!waiter_cancelled->exchange(true, std::memory_order_acq_rel)) {
-                if (flight->active_waiters > 0) {
-                    --flight->active_waiters;
-                    if (!flight->done && flight->active_waiters == 0) {
-                        cancel_shared = true;
-                    }
-                }
-            }
-            flock.unlock();
-            if (cancel_shared) {
-                flight->shared_cancel->cancel();
-            }
-            return FlightResult{FlightOutcome::CANCELLED, shared, std::nullopt};
-        }
-
-        if (flight->active_waiters > 0) {
-            --flight->active_waiters;
-        }
-        if (flight->cancelled) {
+        if (flight->cancelled || (waiter_cancel && waiter_cancel->is_cancelled())) {
             return FlightResult{FlightOutcome::CANCELLED, shared, std::nullopt};
         }
         if (flight->failed || !flight->value.has_value()) {
             return FlightResult{FlightOutcome::FAILED, shared, std::nullopt};
+        }
+        if (--flight->active_waiters == 0) {
+            return FlightResult{FlightOutcome::COMPLETED, shared, std::move(flight->value)};
         }
         return FlightResult{FlightOutcome::COMPLETED, shared, flight->value};
     }
