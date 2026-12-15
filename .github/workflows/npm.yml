@@ -173,3 +173,42 @@ jobs:
           path: npm-dist/*.tgz
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish to npm
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-dist
+          path: npm-dist
+
+      - name: Verify tarball names match release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          EXPECTED="${RELEASE_TAG#v}"
+          test -f "npm-dist/webaiprovider-${EXPECTED}.tgz"
+          test -f "npm-dist/webaiprovider-browser-auth-${EXPECTED}.tgz"
+
+      - name: Upgrade npm CLI for OIDC trusted publishing
+        run: npm install -g npm@latest
+
+      - name: Publish packages to npm with OIDC provenance
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          EXPECTED="${RELEASE_TAG#v}"
+          npm publish "npm-dist/webaiprovider-${EXPECTED}.tgz" --access public
+          npm publish "npm-dist/webaiprovider-browser-auth-${EXPECTED}.tgz" --access public
