@@ -21,12 +21,12 @@
         "-fvisibility=hidden"
       ],
       "libraries": [
-        "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(process.platform==='win32'?';':':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
         "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider.lib':'libwebaiprovider.a';const cands=[process.env.WP_CORE_LIB_DIR,path.join(process.cwd(),'build','release'),path.join(process.cwd(),'build','release','Release'),path.join(process.cwd(),'build','Release')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")"
       ],
       "conditions": [
         ["OS=='linux'", {
           "libraries": [
+            "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
             "-lcurl",
             "-llz4",
             "<!(node -e \"const fs=require('fs'),path=require('path');const base=process.env.WP_CORE_LIB_DIR||path.join(process.cwd(),'build','release');const a=path.resolve(base,'_deps','yyjson-build','libyyjson.a');console.log(fs.existsSync(a)?a:'-lyyjson');\")",
@@ -41,6 +41,7 @@
             "MACOSX_DEPLOYMENT_TARGET": "15.0"
           },
           "libraries": [
+            "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
             "-lcurl",
             "<!(node -e \"const fs=require('fs'),path=require('path');const dirs=(process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean);const a=dirs.map(d=>path.join(d,'liblz4.a')).find(p=>fs.existsSync(p));console.log(a||'-llz4');\")",
             "<!(node -e \"const fs=require('fs'),path=require('path');const base=process.env.WP_CORE_LIB_DIR||path.join(process.cwd(),'build','release');const a=path.resolve(base,'_deps','yyjson-build','libyyjson.a');console.log(fs.existsSync(a)?a:'-lyyjson');\")",
@@ -51,8 +52,15 @@
         }],
         ["OS=='win'", {
           "defines": ["CURL_STATICLIB"],
+          "msvs_settings": {
+            "VCLinkerTool": {
+              "AdditionalLibraryDirectories": [
+                "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(';').filter(Boolean).join('\\n'))\")"
+              ]
+            }
+          },
           "libraries": [
-            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.join(process.cwd(),'build','release'),path.join(process.cwd(),'build','Release')].filter(Boolean);const found=cands.flatMap(d=>[path.resolve(d,'_deps','yyjson-build','Release','yyjson.lib'),path.resolve(d,'_deps','yyjson-build','yyjson.lib')]).find(p=>fs.existsSync(p));console.log(found||'yyjson.lib');\")",
+            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.join(process.cwd(),'build','release'),path.join(process.cwd(),'build','Release')].filter(Boolean);const found=cands.flatMap(d=>[path.resolve(d,'_deps','yyjson-build','Release','yyjson.lib'),path.resolve(d,'_deps','yyjson-build','yyjson.lib'),path.resolve(d,'Release','yyjson.lib'),path.resolve(d,'yyjson.lib')]).find(p=>fs.existsSync(p));console.log(found||'yyjson.lib');\")",
             "libcurl.lib",
             "lz4.lib",
             "libcrypto.lib",
@@ -60,6 +68,8 @@
             "ws2_32.lib",
             "wldap32.lib",
             "crypt32.lib",
+            "advapi32.lib",
+            "user32.lib",
             "normaliz.lib",
             "iphlpapi.lib",
             "bcrypt.lib"

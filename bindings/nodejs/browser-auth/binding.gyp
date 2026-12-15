@@ -21,13 +21,13 @@
         "-fvisibility=hidden"
       ],
       "libraries": [
-        "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(process.platform==='win32'?';':':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
         "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider_browser_auth.lib':'libwebaiprovider_browser_auth.a';const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'..','..','..','build','release','Release'),path.resolve(__dirname,'..','..','..','build','Release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")",
         "<!(node -e \"const fs=require('fs'),path=require('path');const name=process.platform==='win32'?'webaiprovider.lib':'libwebaiprovider.a';const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'..','..','..','build','release','Release'),path.resolve(__dirname,'..','..','..','build','Release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.map(d=>path.resolve(d,name)).find(p=>fs.existsSync(p));if(!found){console.error('Could not find '+name);process.exit(1);}console.log(found);\")"
       ],
       "conditions": [
         ["OS=='linux'", {
           "libraries": [
+            "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
             "-lsqlite3",
             "-lcurl",
             "-llz4",
@@ -45,6 +45,7 @@
             "MACOSX_DEPLOYMENT_TARGET": "15.0"
           },
           "libraries": [
+            "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean).map(d=>'-L'+d).join('\\n'))\")",
             "-lsqlite3",
             "-lcurl",
             "<!(node -e \"const fs=require('fs'),path=require('path');const dirs=(process.env.WP_EXTRA_LIB_DIRS||'').split(':').filter(Boolean);const a=dirs.map(d=>path.join(d,'liblz4.a')).find(p=>fs.existsSync(p));console.log(a||'-llz4');\")",
@@ -56,8 +57,15 @@
         }],
         ["OS=='win'", {
           "defines": ["CURL_STATICLIB"],
+          "msvs_settings": {
+            "VCLinkerTool": {
+              "AdditionalLibraryDirectories": [
+                "<!@(node -e \"console.log((process.env.WP_EXTRA_LIB_DIRS||'').split(';').filter(Boolean).join('\\n'))\")"
+              ]
+            }
+          },
           "libraries": [
-            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.flatMap(d=>[path.resolve(d,'_deps','yyjson-build','Release','yyjson.lib'),path.resolve(d,'_deps','yyjson-build','yyjson.lib')]).find(p=>fs.existsSync(p));console.log(found||'yyjson.lib');\")",
+            "<!(node -e \"const fs=require('fs'),path=require('path');const cands=[process.env.WP_CORE_LIB_DIR,path.resolve(__dirname,'..','..','..','build','release'),path.resolve(__dirname,'build','cmake_core')].filter(Boolean);const found=cands.flatMap(d=>[path.resolve(d,'_deps','yyjson-build','Release','yyjson.lib'),path.resolve(d,'_deps','yyjson-build','yyjson.lib'),path.resolve(d,'Release','yyjson.lib'),path.resolve(d,'yyjson.lib')]).find(p=>fs.existsSync(p));console.log(found||'yyjson.lib');\")",
             "sqlite3.lib",
             "libcurl.lib",
             "lz4.lib",
@@ -66,6 +74,8 @@
             "ws2_32.lib",
             "wldap32.lib",
             "crypt32.lib",
+            "advapi32.lib",
+            "user32.lib",
             "normaliz.lib",
             "iphlpapi.lib",
             "bcrypt.lib"

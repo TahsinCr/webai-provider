@@ -63,6 +63,12 @@ if (!hasAddonLib && existsSync(path.join(repoRoot, "CMakeLists.txt"))) {
   if (process.env.CMAKE_PREFIX_PATH) {
     cfgArgs.push(`-DCMAKE_PREFIX_PATH=${process.env.CMAKE_PREFIX_PATH}`);
   }
+  if (process.env.CMAKE_TOOLCHAIN_FILE) {
+    cfgArgs.push(`-DCMAKE_TOOLCHAIN_FILE=${process.env.CMAKE_TOOLCHAIN_FILE}`);
+  }
+  if (process.env.VCPKG_TARGET_TRIPLET) {
+    cfgArgs.push(`-DVCPKG_TARGET_TRIPLET=${process.env.VCPKG_TARGET_TRIPLET}`);
+  }
   execFileSync("cmake", cfgArgs, { cwd: repoRoot, stdio: "inherit" });
   execFileSync(
     "cmake",
