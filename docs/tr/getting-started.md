@@ -55,7 +55,7 @@ Uygulamanı `libwebaiprovider` (`include/webaiprovider/webaiprovider.h` veya hea
 python -m pip install webai-provider
 
 # İsteğe bağlı yerel masaüstü tarayıcı profili ve SQLite/CDP çerez eklentisi
-python -m pip install -e ./bindings/python/browser-auth
+python -m pip install "webai-provider[browser-auth]"
 
 # Depo kökünden geliştirme kurulumu
 python -m pip install -e '.[dev]'

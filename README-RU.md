@@ -33,7 +33,7 @@
 | Язык | Основной пакет | Десктопный модуль `browser-auth` | Среда / стандарт |
 | --- | --- | --- | --- |
 | **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
-| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | `bindings/python/browser-auth` | Python 3.10+ (sync и `asyncio`) |
+| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync и `asyncio`) |
 | **Rust** | [`webaiprovider`][cargo-url] *(crates.io)* | [`webaiprovider-browser-auth`][cargo-auth-url] | Rust 2021 (sync и runtime-agnostic async) |
 | **Node.js** | [`webaiprovider`][npm-url] *(npm)* | [`@webaiprovider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
@@ -58,7 +58,7 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 ```bash
 pip install webai-provider
 # Опциональный десктопный модуль извлечения профилей и cookies:
-pip install -e ./bindings/python/browser-auth
+pip install "webai-provider[browser-auth]"
 ```
 
 ### 3. Rust
@@ -286,6 +286,7 @@ npm test && npm --prefix bindings/nodejs/browser-auth test
 [cargo-url]: https://crates.io/crates/webaiprovider
 [cargo-auth-url]: https://crates.io/crates/webaiprovider-browser-auth
 [pypi-url]: https://pypi.org/project/webai-provider/
+[pypi-auth-url]: https://pypi.org/project/webaiprovider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webaiprovider
 [npm-auth-url]: https://www.npmjs.com/package/@webaiprovider/browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr

@@ -55,7 +55,7 @@ Requires **Python 3.10+**. Installing from PyPI or source compiles the optional 
 python -m pip install webai-provider
 
 # Optional native desktop browser profile & SQLite/CDP cookie extraction add-on
-python -m pip install -e ./bindings/python/browser-auth
+python -m pip install "webai-provider[browser-auth]"
 
 # Development installation from repository root
 python -m pip install -e '.[dev]'
