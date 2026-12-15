@@ -1,7 +1,6 @@
 #include "core/transport/retry.hpp"
 
 #include <cctype>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -125,6 +124,62 @@ std::optional<std::int64_t> parse_http_date_unix(std::string_view sv) noexcept {
     return std::nullopt;
 }
 
+// Locale-independent ASCII decimal/float parser so macOS deployment targets
+// without floating-point std::from_chars compile cleanly everywhere.
+bool parse_nonneg_seconds(std::string_view sv, double &out) noexcept {
+    if (sv.empty()) return false;
+    size_t pos = 0;
+    if (sv[pos] == '+') ++pos;
+    if (pos >= sv.size()) return false;
+
+    double value = 0.0;
+    bool has_digits = false;
+    while (pos < sv.size() && sv[pos] >= '0' && sv[pos] <= '9') {
+        has_digits = true;
+        value = value * 10.0 + static_cast<double>(sv[pos] - '0');
+        if (value > 1e13) return false;
+        ++pos;
+    }
+    if (pos < sv.size() && sv[pos] == '.') {
+        ++pos;
+        double scale = 0.1;
+        while (pos < sv.size() && sv[pos] >= '0' && sv[pos] <= '9') {
+            has_digits = true;
+            if (scale >= 1e-12) {
+                value += static_cast<double>(sv[pos] - '0') * scale;
+                scale *= 0.1;
+            }
+            ++pos;
+        }
+    }
+    if (!has_digits) return false;
+
+    if (pos < sv.size() && (sv[pos] == 'e' || sv[pos] == 'E')) {
+        ++pos;
+        if (pos >= sv.size()) return false;
+        bool neg_exp = false;
+        if (sv[pos] == '+' || sv[pos] == '-') {
+            neg_exp = (sv[pos] == '-');
+            ++pos;
+        }
+        if (pos >= sv.size() || sv[pos] < '0' || sv[pos] > '9') return false;
+        int exp = 0;
+        while (pos < sv.size() && sv[pos] >= '0' && sv[pos] <= '9') {
+            if (exp < 1000) exp = exp * 10 + (sv[pos] - '0');
+            ++pos;
+        }
+        if (neg_exp) exp = -exp;
+        if (exp > 30 || exp < -30) {
+            value = (value == 0.0 || exp < 0) ? 0.0 : HUGE_VAL;
+        } else if (exp != 0) {
+            value *= std::pow(10.0, exp);
+        }
+    }
+    if (pos != sv.size() || !std::isfinite(value)) return false;
+    out = value;
+    return true;
+}
+
 }  // namespace
 
 std::optional<std::int64_t> parse_retry_after_ms(
@@ -137,8 +192,7 @@ std::optional<std::int64_t> parse_retry_after_ms(
     // Numeric seconds (integer or floating-point).
     {
         double sec = 0.0;
-        auto [ptr, ec] = std::from_chars(stripped.data(), stripped.data() + stripped.size(), sec);
-        if (ec == std::errc{} && ptr == stripped.data() + stripped.size()) {
+        if (parse_nonneg_seconds(stripped, sec)) {
             if (!std::isfinite(sec) || sec < 0.0 || sec > 1e12) {
                 return std::nullopt;
             }
