@@ -71,7 +71,31 @@
             "bcrypt.lib"
           ]
         }]
-      ]
+      ],
+      "configurations": {
+        "Release": {
+          "conditions": [
+            ["OS=='win'", {
+              "msvs_settings": {
+                "VCCLCompilerTool": {
+                  "RuntimeLibrary": 2
+                }
+              }
+            }]
+          ]
+        },
+        "Debug": {
+          "conditions": [
+            ["OS=='win'", {
+              "msvs_settings": {
+                "VCCLCompilerTool": {
+                  "RuntimeLibrary": 3
+                }
+              }
+            }]
+          ]
+        }
+      }
     }
   ]
 }
