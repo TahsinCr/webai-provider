@@ -47,7 +47,7 @@ typedef enum wp_capability {
 typedef uint64_t wp_capability_mask_t;
 
 #define WP_CAP_BIT(cap) \
-    (((cap) > 0 && (cap) < 64) ? (UINT64_C(1) << (unsigned)((cap) - 1)) : UINT64_C(0))
+    (((long long)(cap) > 0 && (long long)(cap) < 64) ? (UINT64_C(1) << (unsigned)((long long)(cap) - 1)) : UINT64_C(0))
 
 typedef enum wp_lifecycle_state {
     WP_LIFECYCLE_CREATED = 0,

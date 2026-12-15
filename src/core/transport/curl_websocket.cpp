@@ -24,6 +24,7 @@
 #  define WP_HAS_CURL_WEBSOCKETS 0
 #endif
 
+#if WP_HAS_CURL_WEBSOCKETS
 namespace {
 
 int ws_progress_cb(void *clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
@@ -46,6 +47,7 @@ bool wait_socket_ready(curl_socket_t sock, bool for_write, int timeout_ms) {
 }
 
 }  // namespace
+#endif
 
 extern "C" {
 
