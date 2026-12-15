@@ -1,5 +1,6 @@
 #include "core/frames/jspb_decoder.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstring>
 
@@ -13,8 +14,20 @@ bool is_ascii_ws(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
 }
 
+// In ASCII runs every byte is exactly one UTF-16 unit. memcpy permits unaligned reads.
+size_t ascii_run(const uint8_t *data, size_t size) noexcept {
+    size_t pos = 0;
+    while (size - pos >= sizeof(uint64_t)) {
+        uint64_t block;
+        std::memcpy(&block, data + pos, sizeof(block));
+        if (block & 0x8080808080808080ULL) break;
+        pos += sizeof(block);
+    }
+    while (pos < size && data[pos] < 0x80) ++pos;
+    return pos;
+}
+
 size_t expected_utf8_len(unsigned char b0) noexcept {
-    if (b0 <= 0x7F) return 1;
     if ((b0 & 0xE0) == 0xC0) return 2;
     if ((b0 & 0xF0) == 0xE0) return 3;
     if ((b0 & 0xF8) == 0xF0) return 4;
@@ -87,7 +100,7 @@ wp_status_t JspbDecoder::decode_utf8_incremental(
     size_t i = 0;
     while (i < total) {
         if (ptr[i] < 0x80) {
-            ++i;
+            i += ascii_run(ptr + i, total - i);
             continue;
         }
         size_t seq_len = expected_utf8_len(ptr[i]);
@@ -195,6 +208,13 @@ int JspbDecoder::scan_payload(std::string_view pending, wp_error_t *err) {
 
     while (scanned_units_ < expected && pos < end) {
         const auto b0 = static_cast<unsigned char>(pending[pos]);
+        if (b0 < 0x80) {
+            const auto run = ascii_run(reinterpret_cast<const uint8_t *>(pending.data() + pos),
+                                       std::min(end - pos, expected - scanned_units_));
+            pos += run;
+            scanned_units_ += run;
+            continue;
+        }
         size_t seq_len = expected_utf8_len(b0);
         if (seq_len == 0 || pos + seq_len > end) {
             set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream contains invalid UTF-8");
