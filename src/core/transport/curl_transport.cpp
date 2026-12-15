@@ -1,9 +1,11 @@
 #include "core/transport/curl_transport.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 #include "core/concurrency/cancel_token.hpp"
@@ -461,6 +463,7 @@ wp_status_t execute_curl_transfer(
         }
         multi_guard.attached = easy;
 
+#if LIBCURL_VERSION_NUM >= 0x074400
         // Cancellation can already have taken a callback out of the token's
         // list. Disarm its target before the multi handle returns to the pool.
         struct WakeTarget {
@@ -486,6 +489,7 @@ wp_status_t execute_curl_transfer(
                 if (target->handle) curl_multi_wakeup(target->handle);
             });
         }
+#endif
 
         CURLcode easy_rc = CURLE_OK;
         int still_running = 1;
@@ -509,7 +513,15 @@ wp_status_t execute_curl_transfer(
                 if (cancel_state && cancel_state->is_cancelled()) {
                     break;
                 }
+#if LIBCURL_VERSION_NUM >= 0x074200
                 curl_multi_poll(multi, nullptr, 0, 50, nullptr);
+#else
+                int numfds = 0;
+                curl_multi_wait(multi, nullptr, 0, 50, &numfds);
+                if (numfds == 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+#endif
             }
         }
 
