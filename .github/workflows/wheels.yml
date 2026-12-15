@@ -75,7 +75,7 @@ jobs:
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
           LZ4_PREFIX="$(brew --prefix lz4)"
           YYJSON_PREFIX="$(brew --prefix yyjson)"
-          PREFIX_PATHS="${OPENSSL_PREFIX};${LZ4_PREFIX};${YYJSON_PREFIX}"
+          PREFIX_PATHS="${OPENSSL_PREFIX}:${LZ4_PREFIX}:${YYJSON_PREFIX}"
           INC_DIRS="${OPENSSL_PREFIX}/include:${LZ4_PREFIX}/include:${YYJSON_PREFIX}/include"
           LIB_DIRS="${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib:${YYJSON_PREFIX}/lib"
           echo "CIBW_ENVIRONMENT_MACOS=WP_ALLOW_FETCH_DEPS=1 CMAKE_PREFIX_PATH=${PREFIX_PATHS} WP_EXTRA_INCLUDE_DIRS=${INC_DIRS} WP_EXTRA_LIB_DIRS=${LIB_DIRS}" >> "$GITHUB_ENV"

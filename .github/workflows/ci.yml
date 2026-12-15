@@ -60,7 +60,7 @@ jobs:
           (cd bindings/nodejs/browser-auth && WP_CORE_LIB_DIR="$PWD/../../../build/release" node-gyp configure build && npm test)
       - name: Build and test CPython _core and browser-auth extensions
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools
           python -m pip install -e ".[dev]"
           WP_CORE_LIB_DIR="$PWD/build/release" python setup.py build_ext --inplace
           (cd bindings/python/browser-auth && WP_CORE_LIB_DIR="$PWD/../../../build/release" python setup.py build_ext --inplace)
