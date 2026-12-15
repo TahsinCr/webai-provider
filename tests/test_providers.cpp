@@ -247,6 +247,18 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
                    req.headers.at("authorization") == "Bearer tok-gpt");
             assert(req.headers.count("oai-device-id") && !req.headers.at("oai-device-id").empty());
             std::lock_guard<std::mutex> lk(mode_mu);
+            if (stream_mode == "web_search") {
+                assert(req.body.find("\"system_hints\"") != std::string::npos);
+                assert(req.body.find("\"search\"") != std::string::npos);
+                return {200, "text/event-stream", sse_fixture};
+            }
+            if (stream_mode == "context_limit") {
+                return {
+                    200,
+                    "text/event-stream",
+                    "data: {\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"Maximum context length exceeded\"}}\n\ndata: [DONE]\n\n"
+                };
+            }
             if (stream_mode == "prompt_too_long") {
                 return {
                     200,
@@ -275,6 +287,12 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
     auto cli = wp::Client::create(rt, acc, &opts).value();
+    assert(cli.has_capability(WP_CAP_CHAT));
+    assert(cli.has_capability(WP_CAP_CHAT_BRANCH));
+    assert(cli.has_capability(WP_CAP_WEB_SEARCH));
+    assert(cli.has_capability(WP_CAP_IMAGE_GENERATION));
+    assert(cli.has_capability(WP_CAP_DEEP_RESEARCH));
+    assert(cli.has_capability(WP_CAP_TRANSCRIBE));
     assert(cli.open().has_value());
 
     // Cache + SingleFlight
@@ -333,7 +351,35 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(got_tool && got_source && got_complete);
     assert(timing.total_ms >= 0.0);
 
+    // Web search tool payload verification
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "web_search";
+    }
+    std::string ws_out;
+    auto ws_res = cli.chats().send_stream(
+        "Search query",
+        [&](const wp::StreamEvent &ev) {
+            if (ev.kind == WP_EVENT_OUTPUT_DELTA) ws_out += ev.text;
+            return true;
+        },
+        {},
+        "gpt-5",
+        {},
+        WP_TOOL_WEB_SEARCH
+    );
+    assert(ws_res.has_value());
+    assert(ws_out == "Hello native world!");
+
     // Error classification checks
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "context_limit";
+    }
+    auto e_ctx = cli.chats().send_stream("Context overflow", [](const wp::StreamEvent &) { return true; });
+    assert(!e_ctx.has_value());
+    assert(e_ctx.error().status == WP_ERR_CHAT_RATE_LIMIT);
+
     {
         std::lock_guard<std::mutex> lk(mode_mu);
         stream_mode = "prompt_too_long";
@@ -418,6 +464,13 @@ void test_claude_provider(const wp::Runtime &rt) {
                     "data: {\"type\":\"error\",\"error\":{\"type\":\"prompt_too_long\",\"message\":\"Prompt is too long\"}}\n\n"
                 };
             }
+            if (stream_mode == "chat_limit") {
+                return {
+                    200,
+                    "text/event-stream",
+                    "data: {\"type\":\"error\",\"error\":{\"message\":\"You have reached the length limit for this chat.\"}}\n\n"
+                };
+            }
             return {200, "text/event-stream", sse_fixture};
         }
         return {404, "application/json", R"({"error":"not found"})"};
@@ -430,6 +483,8 @@ void test_claude_provider(const wp::Runtime &rt) {
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
     auto cli = wp::Client::create(rt, acc, &opts).value();
+    assert(cli.has_capability(WP_CAP_WEB_SEARCH));
+    assert(!cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.open().has_value());
 
     assert(cli.models().list(false).value().find("claude-sonnet-4-6") != std::string::npos);
@@ -480,6 +535,16 @@ void test_claude_provider(const wp::Runtime &rt) {
     auto e_ptl = cli.chats().send_stream("Long", [](const wp::StreamEvent &) { return true; }, "cl-c1");
     assert(!e_ptl.has_value() && e_ptl.error().status == WP_ERR_PROMPT_TOO_LONG);
 
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "chat_limit";
+    }
+    auto e_crl = cli.chats().send_stream("Long chat", [](const wp::StreamEvent &) { return true; }, "cl-c1");
+    assert(!e_crl.has_value() && e_crl.error().status == WP_ERR_CHAT_RATE_LIMIT);
+
+    auto e_br = cli.chats().branch("cl-c1", "m-1");
+    assert(!e_br.has_value() && e_br.error().status == WP_ERR_FEATURE_UNAVAILABLE);
+
     assert(cli.close().has_value());
 }
 
@@ -487,9 +552,13 @@ void test_gemini_provider(const wp::Runtime &rt) {
     const std::string jspb_fixture = read_fixture("providers/gemini_stream.jspb");
     std::mutex mode_mu;
     std::string stream_mode = "normal";
+    std::atomic<bool> fail_app_token{false};
 
     LoopbackServer srv([&](const MockRequest &req) -> MockResponse {
         if (req.method == "GET" && req.path == "/app") {
+            if (fail_app_token.load()) {
+                return {200, "text/html", "<html>missing token</html>"};
+            }
             return {
                 200,
                 "text/html",
@@ -532,7 +601,22 @@ void test_gemini_provider(const wp::Runtime &rt) {
                    .value();
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
+
+    // Missing SNlM0e bootstrap token must surface WP_ERR_ACCOUNT_PAUSED.
+    fail_app_token.store(true);
+    {
+        auto bad_cli = wp::Client::create(rt, acc, &opts).value();
+        auto bad_open = bad_cli.open();
+        assert(!bad_open.has_value() && bad_open.error().status == WP_ERR_ACCOUNT_PAUSED);
+    }
+    fail_app_token.store(false);
+
     auto cli = wp::Client::create(rt, acc, &opts).value();
+    assert(cli.has_capability(WP_CAP_CHAT_BRANCH));
+    assert(cli.has_capability(WP_CAP_DEEP_RESEARCH));
+    assert(cli.has_capability(WP_CAP_IMAGE_GENERATION));
+    assert(cli.has_capability(WP_CAP_WEB_SEARCH));
+    assert(cli.has_capability(WP_CAP_TRANSCRIBE));
     assert(cli.open().has_value());
 
     assert(cli.models().list(false).value().find("gemini-2.5-flash") != std::string::npos);
@@ -606,6 +690,27 @@ void test_grok_provider(const wp::Runtime &rt) {
                     "{\"result\":{\"response\":{\"error\":{\"code\":\"RATE_LIMIT\",\"message\":\"Rate limit reached\",\"retryAfter\":12.5}}}}\n"
                 };
             }
+            if (stream_mode == "prompt_too_long") {
+                return {
+                    200,
+                    "application/x-ndjson",
+                    "{\"result\":{\"response\":{\"error\":{\"code\":\"PROMPT_TOO_LONG\",\"message\":\"Prompt is too long\"}}}}\n"
+                };
+            }
+            if (stream_mode == "chat_limit") {
+                return {
+                    200,
+                    "application/x-ndjson",
+                    "{\"result\":{\"response\":{\"error\":{\"code\":\"CONTEXT_LENGTH\",\"message\":\"Conversation is too long\"}}}}\n"
+                };
+            }
+            if (stream_mode == "unauthorized") {
+                return {
+                    200,
+                    "application/x-ndjson",
+                    "{\"result\":{\"response\":{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Session expired\"}}}}\n"
+                };
+            }
             return {200, "application/x-ndjson", ndjson_fixture};
         }
         return {404, "application/json", R"({"error":"not found"})"};
@@ -618,6 +723,9 @@ void test_grok_provider(const wp::Runtime &rt) {
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
     auto cli = wp::Client::create(rt, acc, &opts).value();
+    assert(cli.has_capability(WP_CAP_WEB_SEARCH));
+    assert(cli.has_capability(WP_CAP_IMAGE_GENERATION));
+    assert(!cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.open().has_value());
 
     assert(cli.models().list(false).value().find("grok-3") != std::string::npos);
@@ -659,6 +767,27 @@ void test_grok_provider(const wp::Runtime &rt) {
     assert(!e_rl.has_value());
     assert(e_rl.error().status == WP_ERR_RATE_LIMITED);
     assert(e_rl.error().retry_after_ms == 12500);
+
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "prompt_too_long";
+    }
+    auto e_ptl = cli.chats().send_stream("Long prompt", [](const wp::StreamEvent &) { return true; });
+    assert(!e_ptl.has_value() && e_ptl.error().status == WP_ERR_PROMPT_TOO_LONG);
+
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "chat_limit";
+    }
+    auto e_crl = cli.chats().send_stream("Chat limit", [](const wp::StreamEvent &) { return true; });
+    assert(!e_crl.has_value() && e_crl.error().status == WP_ERR_CHAT_RATE_LIMIT);
+
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "unauthorized";
+    }
+    auto e_auth = cli.chats().send_stream("Auth expired", [](const wp::StreamEvent &) { return true; });
+    assert(!e_auth.has_value() && e_auth.error().status == WP_ERR_ACCOUNT_PAUSED);
 
     assert(cli.close().has_value());
 }
