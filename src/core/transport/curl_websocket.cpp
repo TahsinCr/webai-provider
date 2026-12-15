@@ -301,27 +301,29 @@ wp_status_t raw_ws_send_frame(
         return wp::core::set_error(err, WP_ERR_PROVIDER, "Failed to generate WebSocket mask");
     }
 
-    std::vector<uint8_t> wire;
-    wire.reserve(14 + payload.len);
-    const uint8_t fin_bit = (flags & WP_WS_CONT) ? 0x00 : 0x80;
-    wire.push_back(static_cast<uint8_t>(fin_bit | opcode));
-
     const uint64_t plen = static_cast<uint64_t>(payload.len);
+    const size_t ext_len = (plen < 126) ? 0u : ((plen <= 0xFFFFu) ? 2u : 8u);
+    const size_t hdr_len = 2u + ext_len + 4u;
+    std::vector<uint8_t> wire(hdr_len + payload.len);
+    size_t pos = 0;
+    const uint8_t fin_bit = (flags & WP_WS_CONT) ? 0x00 : 0x80;
+    wire[pos++] = static_cast<uint8_t>(fin_bit | opcode);
     if (plen < 126) {
-        wire.push_back(static_cast<uint8_t>(0x80 | plen));
+        wire[pos++] = static_cast<uint8_t>(0x80u | plen);
     } else if (plen <= 0xFFFFu) {
-        wire.push_back(static_cast<uint8_t>(0x80 | 126));
-        wire.push_back(static_cast<uint8_t>((plen >> 8) & 0xFFu));
-        wire.push_back(static_cast<uint8_t>(plen & 0xFFu));
+        wire[pos++] = static_cast<uint8_t>(0x80u | 126u);
+        wire[pos++] = static_cast<uint8_t>((plen >> 8) & 0xFFu);
+        wire[pos++] = static_cast<uint8_t>(plen & 0xFFu);
     } else {
-        wire.push_back(static_cast<uint8_t>(0x80 | 127));
+        wire[pos++] = static_cast<uint8_t>(0x80u | 127u);
         for (int shift = 56; shift >= 0; shift -= 8) {
-            wire.push_back(static_cast<uint8_t>((plen >> shift) & 0xFFu));
+            wire[pos++] = static_cast<uint8_t>((plen >> shift) & 0xFFu);
         }
     }
-    wire.insert(wire.end(), mask, mask + 4);
+    std::memcpy(wire.data() + pos, mask, 4);
+    pos += 4;
     for (size_t i = 0; i < payload.len; ++i) {
-        wire.push_back(static_cast<uint8_t>(payload.data[i] ^ mask[i % 4]));
+        wire[pos + i] = static_cast<uint8_t>(payload.data[i] ^ mask[i % 4]);
     }
 
     curl_socket_t sock = CURL_SOCKET_BAD;
