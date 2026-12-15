@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 from webaiprovider.errors import FrameDecodeError
 from webaiprovider.transport.frames import (
@@ -28,6 +29,19 @@ class FrameTests(unittest.TestCase):
                 frames = list(decoder.feed(wire[:split]))
                 frames.extend(decoder.feed(wire[split:], final=True))
                 self.assertEqual(frames, [[], packet, {}])
+
+    def test_fragmented_jspb_fallback_limits_and_mixed_frames(self):
+        with patch("webaiprovider.transport.frames.jspb._core", None):
+            parser = JSPBFrameDecoder()
+            text = "🚀abc" * 4096
+            wire = f'{5 * 4096 + 2}\n"{text}"2\n[]'.encode()
+            rows = []
+            for start in range(0, len(wire), 31):
+                rows.extend(parser.feed(wire[start : start + 31]))
+            self.assertEqual(rows, [text, []])
+            for data in (b"00000000002\n[]", "٢\n[]".encode(), b"4\n  "):
+                with self.subTest(data=data), self.assertRaises(FrameDecodeError):
+                    list(JSPBFrameDecoder().feed(data, final=True))
 
     def test_sse_fields_and_utf8_survive_every_chunk_boundary(self):
         wire = (

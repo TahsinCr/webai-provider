@@ -3,6 +3,7 @@
 import codecs
 import re
 from collections.abc import Iterator
+from io import StringIO
 from typing import Any
 
 from ..._native_bridge import _core
@@ -13,7 +14,7 @@ from ...errors import FrameDecodeError
 class JSPBFrameDecoder:
     """Decode length-prefixed JSON/JSPB frames incrementally."""
 
-    _LENGTH_MARKER = re.compile(r"(\d+)\n")
+    _LENGTH_MARKER = re.compile(r"([0-9]{1,10})\n")
     _SCAN_CHARS = 64 * 1024
 
     def __init__(
@@ -44,6 +45,7 @@ class JSPBFrameDecoder:
         self.payload_start = 0
         self.scanned_chars = 0
         self.scanned_units = 0
+        self._partial: StringIO | None = None
         self.prefix_checked = False
 
     def feed(self, data: bytes, final: bool = False) -> Iterator[Any]:
@@ -52,13 +54,16 @@ class JSPBFrameDecoder:
                 raw_frames = self._native.feed(bytes(data), final=final)
             except _core.CoreError as error:
                 raise FrameDecodeError(str(getattr(error, "message", None) or error)) from None
-            for payload in raw_frames:
-                try:
-                    rows = json_loads(payload)
-                except ValueError as error:
-                    raise FrameDecodeError("JSPB stream format has changed") from error
-                yield rows
-            return
+        else:
+            raw_frames = self._feed_text(data, final)
+        for payload in raw_frames:
+            try:
+                rows = json_loads(payload)
+            except ValueError as error:
+                raise FrameDecodeError("JSPB stream format has changed") from error
+            yield rows
+
+    def _feed_text(self, data: bytes, final: bool) -> Iterator[str]:
         try:
             self.pending += self.decoder.decode(data, final=final)
         except UnicodeDecodeError as error:
@@ -66,28 +71,30 @@ class JSPBFrameDecoder:
 
         self._strip_prefix()
         while self.expected_units is not None or self._read_length_marker():
-            if not self._scan_payload():
+            complete = self._scan_payload()
+            self._offset = self.payload_start + self.scanned_chars
+            payload = self.pending[self.payload_start : self._offset]
+            if not complete:
+                if self._partial is None:
+                    self._partial = StringIO()
+                self._partial.write(payload)
+                self.payload_start = self.scanned_chars = 0
                 break
-
-            end = self.payload_start + self.scanned_chars
-            payload = self.pending[self.payload_start : end]
-            self._offset = end
-            self._reset_frame()
-            try:
-                rows = json_loads(payload)
-            except ValueError as error:
-                raise FrameDecodeError("JSPB stream format has changed") from error
-            yield rows
+            if self._partial is not None:
+                self._partial.write(payload)
+                payload = self._partial.getvalue()
+                self._partial = None
+            self.expected_units = None
+            self.payload_start = self.scanned_chars = self.scanned_units = 0
+            yield payload
 
         # Discard consumed frames once, even when a chunk contains thousands.
         if self._offset:
             self.pending = self.pending[self._offset :]
-            if self.expected_units is not None:
-                self.payload_start -= self._offset
             self._offset = 0
         if len(self.pending) > self.max_frame_units + 16:
             raise FrameDecodeError("JSPB stream frame exceeds the size limit")
-        if final and self.pending.strip():
+        if final and (self.expected_units is not None or self.pending.strip()):
             raise FrameDecodeError("JSPB stream ended with an incomplete frame")
 
     def _strip_prefix(self):
@@ -108,37 +115,32 @@ class JSPBFrameDecoder:
             return False
         match = self._LENGTH_MARKER.match(self.pending, self._offset)
         if match is None:
-            tail = self.pending[self._offset :]
-            if len(tail) <= 10 and tail.isdecimal():
+            tail = self.pending[self._offset : self._offset + 11]
+            if len(tail) <= 10 and tail.isascii() and tail.isdecimal():
                 return False
             if tail[0].isdigit() and "\n" not in tail:
                 raise FrameDecodeError("JSPB stream frame length is invalid")
             raise FrameDecodeError("JSPB stream frame length field is invalid")
 
-        try:
-            length = int(match.group(1))
-        except ValueError as error:
-            raise FrameDecodeError("JSPB stream frame length is invalid") from error
+        length = int(match.group(1))
         if not 1 <= length <= self.max_frame_units:
             raise FrameDecodeError("JSPB stream frame exceeds the size limit")
         self.expected_units = length
         # Some protocols include the separator in their UTF-16 frame length.
         self.payload_start = match.end() - int(self.length_includes_separator)
-        self.scanned_chars = 0
-        self.scanned_units = 0
         return True
 
     def _scan_payload(self) -> bool:
         expected = self.expected_units
         if expected is None:
             raise FrameDecodeError("JSPB frame length is missing")
-        index = self.payload_start + self.scanned_chars
+        index = self.payload_start
         needed_units = expected - self.scanned_units
         pending = self.pending
         end = len(pending)
         if pending.isascii():
             size = min(needed_units, end - index)
-            self.scanned_chars += size
+            self.scanned_chars = size
             self.scanned_units += size
             return size == needed_units
         while needed_units and index < end:
@@ -164,9 +166,3 @@ class JSPBFrameDecoder:
         self.scanned_chars = index - self.payload_start
         self.scanned_units = expected - needed_units
         return needed_units == 0
-
-    def _reset_frame(self):
-        self.expected_units = None
-        self.payload_start = 0
-        self.scanned_chars = 0
-        self.scanned_units = 0

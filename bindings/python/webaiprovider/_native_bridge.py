@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Mapping
+from importlib import import_module
 from typing import Any
 
 from .base import Capability
@@ -30,9 +31,9 @@ from .errors import (
 )
 
 try:
-    from . import _core
+    _core = import_module("._core", __package__)
 except ImportError:  # pragma: no cover - optional compiled extension fallback
-    _core = None  # type: ignore[assignment]
+    _core = None
 
 _CAPABILITIES = (
     {getattr(_core, f"WP_CAP_{cap.name}"): cap for cap in Capability} if _core is not None else {}
