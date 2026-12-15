@@ -18,6 +18,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Skip full cache sweeps until an entry can expire, prevent byte-counter overflow and account for the size of Gemini continuation metadata.
 - Share model responses and error details between concurrent ChatGPT and Claude readers. Keep a valid catalog on a failed refresh, isolate reopened sessions and avoid redundant caching of built-in Gemini and Grok catalogs.
 - Buffer fragmented JSPB payloads without repeatedly copying prior chunks in the Python fallback. Enforce the native decoder's ten-digit ASCII length limit and report truncated frames.
+- Prevent native SSE and JSPB decoders from rejecting small frames when configured with near-maximum size limits.
 
 ## [3.0.1] - 2026-12-15
 

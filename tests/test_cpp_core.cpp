@@ -270,6 +270,14 @@ void test_frame_decoder_edge_cases() {
     wp_error_t err;
     wp_error_init(&err);
 
+    // An effectively unlimited size must not wrap when adding framing overhead.
+    wp::core::frames::SseDecoder large_sse(SIZE_MAX, 8, true);
+    wp::core::frames::JspbDecoder large_jspb("", SIZE_MAX, false);
+    const uint8_t line[] = "data: ok";
+    const uint8_t part[] = "30\n12345678901234567890";
+    assert(large_sse.feed(line, sizeof(line) - 1, true, {}, &err) == WP_OK);
+    assert(large_jspb.feed(part, sizeof(part) - 1, false, {}, &err) == WP_OK);
+
     // SSE invalid UTF-8 strict failure & payload bound
     wp::core::frames::SseDecoder strict_sse(10, 8, true);
     const std::string bad_utf8 = "data: \xFF\xFE\n\n";

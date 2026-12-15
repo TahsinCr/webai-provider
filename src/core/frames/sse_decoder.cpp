@@ -77,7 +77,7 @@ wp_status_t SseDecoder::append_pending(const uint8_t *piece, size_t len, wp_erro
         }
     }
     const size_t overhead = first_line_ ? 9 : 6;
-    if (cur_len + len > max_event_bytes_ + overhead) {
+    if (cur_len + len > overhead && cur_len + len - overhead > max_event_bytes_) {
         return set_error(err, WP_ERR_FRAME_DECODE, "SSE line exceeds the size limit");
     }
     line_.append(reinterpret_cast<const char *>(piece), len);
@@ -100,7 +100,7 @@ wp_status_t SseDecoder::feed_line(
         }
         first_line_ = false;
     }
-    if (raw.size() > max_event_bytes_ + 6) {
+    if (raw.size() > 6 && raw.size() - 6 > max_event_bytes_) {
         return set_error(err, WP_ERR_FRAME_DECODE, "SSE line exceeds the size limit");
     }
 
@@ -158,19 +158,10 @@ wp_status_t SseDecoder::feed_line(
         }
     } else if (field == "retry") {
         if (!value.empty() && value.size() <= 10) {
-            bool all_digits = true;
-            for (unsigned char c : value) {
-                if (c < '0' || c > '9') {
-                    all_digits = false;
-                    break;
-                }
-            }
-            if (all_digits) {
-                std::int64_t parsed = 0;
-                auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
-                if (ec == std::errc{} && ptr == value.data() + value.size()) {
-                    retry_ms_ = parsed;
-                }
+            uint64_t parsed = 0;
+            auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+            if (ec == std::errc{} && ptr == value.data() + value.size()) {
+                retry_ms_ = static_cast<int64_t>(parsed);
             }
         }
     }

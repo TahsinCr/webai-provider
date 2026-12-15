@@ -257,7 +257,7 @@ wp_status_t JspbDecoder::feed(
     }
 
     pending_.erase(0, pending_.size() - pending.size());
-    if (pending_.size() > max_frame_units_ * 4u + 16u) {
+    if (max_frame_units_ <= (SIZE_MAX - 16) / 4 && pending_.size() > max_frame_units_ * 4 + 16) {
         return set_error(err, WP_ERR_FRAME_DECODE, "JSPB stream frame exceeds the size limit");
     }
     if (final_chunk && !stopped && contains_non_ws(pending_)) {
