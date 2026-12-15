@@ -6,6 +6,7 @@ import socket
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from io import BytesIO
 from urllib.parse import urljoin, urlsplit
 
 from .network import _format_resolve_entry, _has_ipv6_connectivity, _is_ip_literal
@@ -199,16 +200,14 @@ def download_source(
                         raise WebAIProviderError(
                             f"File transfer failed with HTTP {response.status_code}"
                         )
-                    chunks: list[bytes] = []
-                    total = 0
-                    for chunk in response.iter_bytes():
-                        if not chunk:
-                            continue
-                        total += len(chunk)
-                        if total > max_bytes:
-                            raise WebAIProviderError("Downloaded file exceeds size limit")
-                        chunks.append(chunk)
-                    return b"".join(chunks)
+                    with BytesIO() as output:
+                        for chunk in response.iter_bytes():
+                            if not chunk:
+                                continue
+                            if output.tell() + len(chunk) > max_bytes:
+                                raise WebAIProviderError("Downloaded file exceeds size limit")
+                            output.write(chunk)
+                        return output.getvalue()
             raise WebAIProviderError("File transfer exceeded redirect limit")
     except WebAIProviderError:
         raise

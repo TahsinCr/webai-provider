@@ -20,6 +20,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Buffer fragmented JSPB payloads without repeatedly copying prior chunks in the Python fallback. Enforce the native decoder's ten-digit ASCII length limit and report truncated frames.
 - Prevent native SSE and JSPB decoders from rejecting small frames when configured with near-maximum size limits.
 - Restrict download credentials across redirects and ports, limit Gemini cookie sharing to approved HTTPS media hosts and hide signed URLs from download source representations.
+- Assemble Python downloads in a bounded buffer without retaining all input chunks until the final join.
 
 ## [3.0.1] - 2026-12-15
 
