@@ -7,7 +7,7 @@
 
 **English** | [Türkçe][readme-tr] | [Русский][readme-ru]
 
-# WebAI Provider (`v3.0.0`)
+# WebAI Provider (`v3.0.1`)
 
 [Repository][repository] · [Changelog][changelog] · [Latest release][releases] · [Native Core Architecture][arch-docs] · [GPL-3.0 License][license]
 
@@ -21,7 +21,7 @@ Multi-language clients for **ChatGPT**, **Claude**, **Gemini**, and **Grok** web
 
 ## Install & Build
 
-All four language targets share `libwebaiprovider` (`v3.0.0`). Optional desktop **browser-auth** libraries live separately so mobile/server targets (`WP_BUILD_ADDONS=OFF`) have zero SQLite or browser dependencies.
+All four language targets share `libwebaiprovider` (`v3.0.1`). Optional desktop **browser-auth** libraries live separately so mobile/server targets (`WP_BUILD_ADDONS=OFF`) have zero SQLite or browser dependencies.
 
 ### 1. C (`C99 ABI` / `C++20` via CMake)
 

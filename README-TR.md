@@ -7,7 +7,7 @@
 
 [English][readme-en] | **Türkçe** | [Русский][readme-ru]
 
-# WebAI Provider (`v3.0.0`)
+# WebAI Provider (`v3.0.1`)
 
 [Depo][repository] · [Değişiklik Günlüğü][changelog] · [Son Sürüm][releases] · [Yerel Çekirdek Mimarisi][arch-docs] · [GPL-3.0 Lisansı][license]
 
@@ -21,7 +21,7 @@
 
 ## Kurulum ve Derleme
 
-Dört dil hedefi de ortak `libwebaiprovider` (`v3.0.0`) tabanını kullanır. Masaüstü **browser-auth** eklentileri ayrı tutulur; mobil/sunucu derlemelerinde (`WP_BUILD_ADDONS=OFF`) SQLite veya tarayıcı bağımlılığı gerekmez.
+Dört dil hedefi de ortak `libwebaiprovider` (`v3.0.1`) tabanını kullanır. Masaüstü **browser-auth** eklentileri ayrı tutulur; mobil/sunucu derlemelerinde (`WP_BUILD_ADDONS=OFF`) SQLite veya tarayıcı bağımlılığı gerekmez.
 
 ### 1. C (`C99 ABI` / `C++20` — CMake)
 

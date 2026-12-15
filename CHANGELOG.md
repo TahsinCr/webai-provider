@@ -4,6 +4,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-15
+
+### Added
+
+- Multi-platform prebuild loader and CMake source fallback installers (`bindings/nodejs/{webaiprovider,browser-auth}/install.js`, `binding.gyp`) plus 5-platform Node-API CI packaging (`.github/workflows/npm.yml`) for `webaiprovider` and `@webaiprovider/browser-auth`.
+- Standalone CMake vendor packaging (`scripts/package_rust_crates.py`, updated `bindings/rust/*/build.rs` and `Cargo.toml`) so `webaiprovider` and `webaiprovider-browser-auth` build cleanly from published `crates.io` archives.
+- RFC 6455 raw WebSocket fallback (`src/core/transport/curl_websocket.{hpp,cpp}`) over OpenSSL + `curl_easy_send`/`curl_easy_recv` when `libcurl` lacks `ws://` protocol support (such as macOS system `libcurl`).
+
+### Fixed
+
+- **CMake / SQLite3 (`cmake/Dependencies.cmake`)** — Support `SQLite::SQLite3` imported target alongside `SQLite3::SQLite3` and fallback variables when building desktop addons across CMake versions (`Ubuntu 24.04 ARM64`).
+- **Windows MSVC builds (`cmake/CompilerFlags.cmake`, `CMakeLists.txt`, `src/core/providers/claude_provider.cpp`, `binding.gyp`)** — Define `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, and `_CRT_SECURE_NO_WARNINGS` for `/W4 /WX`, link `crypt32`/`ws2_32` for Windows targets, resolve `claude_provider.cpp` variable shadowing warning (`C4456`), and pass MSVC `AdditionalLibraryDirectories` / system `.lib` dependencies cleanly in `binding.gyp`.
+- **Linux ARM64 GCC 13 (`src/core/sentinel/pow.c`)** — Zero-initialize `quad[4]` in `fnv1a_b64_tail_hash` to satisfy `-Werror=maybe-uninitialized`.
+
 ## [3.0.0] - 2026-12-15
 
 ### Added
