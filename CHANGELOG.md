@@ -6,10 +6,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- Unified cross-language test runners (`./run_tests.sh`, `./run_live_tests.sh`, `scripts/run_tests_c.sh`, `scripts/run_tests_rust.sh`, `scripts/run_tests_node.sh`) and expanded C/C++ native contract test coverage across `tests/test_sentinel.c`, `tests/test_cpp_core.cpp`, and `tests/test_transport.cpp` (reading `fixtures/` directly).
 - OIDC Trusted Publishing automation for npm (`publish` job in `.github/workflows/npm.yml`) and crates.io (`.github/workflows/crates.yml`), plus PyPI `browser-auth` extra (`webai-provider[browser-auth]`) and 5-platform `webaiprovider-browser-auth` wheel/sdist publishing in `wheels.yml` and `release.yml`.
 
 ### Changed
 
+- Moved `run_tests.py` and `run_live_tests.py` into `scripts/` (with updated `.github/workflows/ci.yml` and `README*.md` commands) and removed migrated C-core/native-duplicative and bloated Python tests from `bindings/python/tests/`, leaving focused Python interface, integration, typing, and live tests.
 - Flattened `bindings/python/browser-auth/` by removing the extra `webaiprovider_browser_auth/` nesting (`__init__.py` mapped via `package-dir`), added CMake auto-build + `WP_REQUIRE_NATIVE` + Windows/macOS library handling in `bindings/python/browser-auth/setup.py` and `setup.py`, and refreshed `README*.md` badges and install guides.
 
 ### Fixed

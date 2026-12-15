@@ -27,7 +27,7 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: python run_tests.py
+      - run: python scripts/run_tests.py
 
   native:
     name: Native C/C++, Rust, Node.js, and CPython Bridges
@@ -91,7 +91,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/package-tests/bindings/python"
           cp -R bindings/python/tests "$RUNNER_TEMP/package-tests/bindings/python/tests"
-          cp run_tests.py run_live_tests.py "$RUNNER_TEMP/package-tests/"
       - name: Test installed wheel
         working-directory: ${{ runner.temp }}/package-tests
         run: python -m unittest discover -s bindings/python/tests -t bindings/python -p 'test_*.py' -v

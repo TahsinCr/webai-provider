@@ -240,20 +240,20 @@ await client.close();
 ## Разработка и проверка
 
 ```bash
-# Сборка нативного ядра C99 / C++20, тесты и офлайн-бенчмарки C99
-cmake --preset release && cmake --build --preset release
-ctest --preset release --output-on-failure
+# Запуск всех тестовых наборов (C/C++, Python, Rust, Node.js)
+./run_tests.sh
+
+# Отдельные языковые наборы, ASan или живая матрица провайдеров
+./scripts/run_tests_c.sh
+python scripts/run_tests.py
+./scripts/run_tests_rust.sh
+./scripts/run_tests_node.sh
+./run_live_tests.sh
+
+# Линтер, форматирование, бенчмарки C99 и проверка сборки пакетов
+ruff check . && ruff format --check .
 ./build/release/wp_benchmarks --quick
-
-# Линтер, форматирование, модульные тесты и сборка Python
-ruff check .
-ruff format --check .
-python run_tests.py
 python -m build --sdist --wheel && twine check dist/*
-
-# Тесты Rust и Node.js
-cargo test --workspace
-npm test && npm --prefix bindings/nodejs/browser-auth test
 ```
 
 Офлайн-бенчмарки и проверки инвариантов на чистом C99 описаны в [benchmarks/README.md][benchmarks-guide].

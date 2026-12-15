@@ -240,20 +240,20 @@ Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma 
 ## Geliştirme ve Doğrulama
 
 ```bash
-# Yerel C99 / C++20 derleme, testler ve çevrimdışı C99 benchmark'lar
-cmake --preset release && cmake --build --preset release
-ctest --preset release --output-on-failure
+# Tüm dil test paketlerini çalıştırın (C/C++, Python, Rust, Node.js)
+./run_tests.sh
+
+# Tekil dil paketleri, ASan veya canlı sağlayıcı API matrisi
+./scripts/run_tests_c.sh
+python scripts/run_tests.py
+./scripts/run_tests_rust.sh
+./scripts/run_tests_node.sh
+./run_live_tests.sh
+
+# Lint, biçimlendirme, C99 benchmark'lar ve paketleme kontrolleri
+ruff check . && ruff format --check .
 ./build/release/wp_benchmarks --quick
-
-# Python lint, biçimlendirme, birim testleri ve paketleme kontrolleri
-ruff check .
-ruff format --check .
-python run_tests.py
 python -m build --sdist --wheel && twine check dist/*
-
-# Rust ve Node.js test paketleri
-cargo test --workspace
-npm test && npm --prefix bindings/nodejs/browser-auth test
 ```
 
 Çevrimdışı saf C99 performans ve doğruluk paketi için [benchmarks/README.md][benchmarks-guide] kılavuzuna bakın.

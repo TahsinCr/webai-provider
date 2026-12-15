@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parent
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _PYTHON_BINDING_ROOT = _PROJECT_ROOT / "bindings" / "python"
 if _PYTHON_BINDING_ROOT.is_dir() and str(_PYTHON_BINDING_ROOT) not in sys.path:
     sys.path.insert(0, str(_PYTHON_BINDING_ROOT))
@@ -246,11 +246,11 @@ def _skip_offline() -> bool:
 
 
 def main() -> int:
-    project_root = Path(__file__).resolve().parent
+    project_root = Path(__file__).resolve().parent.parent
     ran_offline = not _skip_offline()
     if ran_offline:
         normal = subprocess.run(
-            [sys.executable, str(project_root / "run_tests.py")],
+            [sys.executable, str(project_root / "scripts" / "run_tests.py")],
             cwd=project_root,
             env=_offline_env(),
             check=False,

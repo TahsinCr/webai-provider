@@ -240,20 +240,20 @@ See [Native Core Architecture][arch-docs] and [Events, Transport, and Errors][ev
 ## Development & Verification
 
 ```bash
-# Native C99 / C++20 build, tests & offline C99 benchmarks
-cmake --preset release && cmake --build --preset release
-ctest --preset release --output-on-failure
+# Run all language suites (C/C++, Python, Rust, Node.js)
+./run_tests.sh
+
+# Individual suites, ASan, or live provider API matrix
+./scripts/run_tests_c.sh
+python scripts/run_tests.py
+./scripts/run_tests_rust.sh
+./scripts/run_tests_node.sh
+./run_live_tests.sh
+
+# Lint, formatting, C99 benchmarks & packaging checks
+ruff check . && ruff format --check .
 ./build/release/wp_benchmarks --quick
-
-# Python lint, formatting, unit tests & packaging checks
-ruff check .
-ruff format --check .
-python run_tests.py
 python -m build --sdist --wheel && twine check dist/*
-
-# Rust & Node.js test suites
-cargo test --workspace
-npm test && npm --prefix bindings/nodejs/browser-auth test
 ```
 
 For the offline pure-C99 performance & invariant suite, see [benchmarks/README.md][benchmarks-guide].
