@@ -22,6 +22,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Restrict download credentials across redirects and ports, limit Gemini cookie sharing to approved HTTPS media hosts and hide signed URLs from download source representations.
 - Assemble Python downloads in a bounded buffer without retaining all input chunks until the final join.
 - Scan ASCII runs in native JSPB streams in blocks while preserving UTF-8 validation and UTF-16 frame boundaries.
+- Decode fragmented UTF-8 lines directly from the shared buffer in synchronous and asynchronous Python streams.
 
 ## [3.0.1] - 2026-12-15
 

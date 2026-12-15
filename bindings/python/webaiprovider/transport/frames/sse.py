@@ -178,11 +178,16 @@ class _BoundedLineDecoder:
         self.buffer = bytearray()
         self.total = 0
 
-    def decode(self, line: bytes) -> str:
+    def decode(self, line: bytes | bytearray) -> str:
         try:
             return line.decode("utf-8")
         except UnicodeDecodeError:
             raise FrameDecodeError(f"{self.error_label} response format has changed") from None
+
+    def flush(self) -> str:
+        line = self.decode(self.buffer)
+        self.buffer.clear()
+        return line
 
     def feed(self, chunk: bytes) -> Iterator[str]:
         self.total += len(chunk)
@@ -196,14 +201,12 @@ class _BoundedLineDecoder:
                 raise FrameDecodeError(f"{self.error_label} response exceeds the size limit")
             if not buffer:
                 stop = end - 1 if end > start and chunk[end - 1] == 13 else end
-                line = chunk[start:stop]
+                yield self.decode(chunk[start:stop])
             else:
                 buffer.extend(chunk[start:end])
-                line = bytes(buffer)
-                buffer.clear()
-                if line.endswith(b"\r"):
-                    line = line[:-1]
-            yield self.decode(line)
+                if buffer[-1] == 13:
+                    buffer.pop()
+                yield self.flush()
             start = end + 1
         if len(buffer) + len(chunk) - start > max_line_bytes:
             raise FrameDecodeError(f"{self.error_label} response exceeds the size limit")
@@ -226,7 +229,7 @@ def iter_bounded_lines(
         else:
             yield from decoder.feed(chunk)
     if decoder.buffer:
-        yield decoder.decode(bytes(decoder.buffer))
+        yield decoder.flush()
 
 
 async def aiter_bounded_lines(
@@ -242,4 +245,4 @@ async def aiter_bounded_lines(
         for line in decoder.feed(chunk):
             yield line
     if decoder.buffer:
-        yield decoder.decode(bytes(decoder.buffer))
+        yield decoder.flush()
