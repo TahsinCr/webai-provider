@@ -10,6 +10,19 @@ static void test_fnv1a_and_utf16(void) {
     /* Known UTF-16 code-unit vector: ASCII + BMP + astral emoji (surrogate pair). */
     const char *text = "seed-\xF0\x9F\x9A\x80"; /* seed-🚀 */
     assert(sentinel_fnv1a_avalanche_utf8(text, strlen(text), hex) == SENTINEL_OK);
+    assert(strcmp(hex, "91c6ee9b") == 0);
+
+    FILE *fp = fopen(WP_FIXTURES_DIR "/sentinel/pow_vectors.json", "rb");
+    assert(fp != NULL);
+    char vec_buf[512];
+    size_t nread = fread(vec_buf, 1U, sizeof(vec_buf) - 1U, fp);
+    fclose(fp);
+    vec_buf[nread] = '\0';
+    assert(strstr(vec_buf, "91c6ee9b") != NULL);
+
+    char empty_hex[9];
+    assert(sentinel_fnv1a_avalanche_utf8("", 0U, empty_hex) == SENTINEL_OK);
+    assert(strlen(empty_hex) == 8U);
 
     uint16_t utf16_units[] = {'s', 'e', 'e', 'd', '-', 0xD83D, 0xDE80};
     uint32_t h_u16 = sentinel_fnv1a_step_utf16(SENTINEL_FNV1A_OFFSET_BASIS, utf16_units, 7);
@@ -50,6 +63,7 @@ static void test_xor_helpers(void) {
     const uint8_t key[] = "k3y";
     uint8_t enc[sizeof(msg)];
     uint8_t dec[sizeof(msg)];
+    assert(sentinel_xor_bytes(msg, 0U, key, sizeof(key) - 1U, enc) == SENTINEL_OK);
     assert(sentinel_xor_bytes(msg, sizeof(msg) - 1U, key, sizeof(key) - 1U, enc) == SENTINEL_OK);
     assert(sentinel_xor_bytes(enc, sizeof(msg) - 1U, key, sizeof(key) - 1U, dec) == SENTINEL_OK);
     assert(memcmp(msg, dec, sizeof(msg) - 1U) == 0);
@@ -128,6 +142,21 @@ static void test_pow_solver(void) {
     sentinel_pow_full_result_reset(&res);
     assert(res.token == NULL);
     assert(res.token_len == 0);
+
+    /* Invalid or empty difficulty is rejected cleanly. */
+    assert(sentinel_parse_difficulty("", 0U, &target_int, &shift) != SENTINEL_OK);
+    assert(sentinel_parse_difficulty("zzzz", 4U, &target_int, &shift) != SENTINEL_OK);
+
+    /* Unreachable attempt budget returns found == 0 cleanly without error. */
+    SentinelPowRequest tight = req;
+    tight.difficulty = "000000";
+    tight.difficulty_len = 6U;
+    tight.max_attempts = 1U;
+    SentinelPowFullResult unfound;
+    assert(sentinel_solve_pow(&tight, &unfound) == SENTINEL_OK);
+    assert(unfound.found == 0);
+    assert(unfound.token == NULL);
+    sentinel_pow_full_result_reset(&unfound);
 }
 
 int main(void) {

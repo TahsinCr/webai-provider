@@ -460,14 +460,22 @@ void test_policies_errors_rate_limit_and_ssrf(LocalTestServer &srv) {
     assert(!gated.has_value() && gated.error().status == WP_ERR_RATE_LIMITED);
     assert(srv.hits() == hits_before_429 + 1);
 
-    // SSRF IP blocking when allow_private_ips == 0.
+    // SSRF IP blocking when allow_private_ips == 0 (link-local, RFC1918, loopback v4/v6).
     wp_transport_config_t strict_cfg{};
     wp_transport_config_init(&strict_cfg);
     strict_cfg.allow_private_ips = 0;
-    auto ssrf_meta = wp::Transport::create(rt, "http://169.254.169.254", &strict_cfg).value();
-    assert(!ssrf_meta.send("GET", "/latest/meta-data/").has_value());
-    auto ssrf_priv = wp::Transport::create(rt, "http://10.0.0.1", &strict_cfg).value();
-    assert(!ssrf_priv.send("GET", "/").has_value());
+    const char *blocked_origins[] = {
+        "http://169.254.169.254",
+        "http://10.0.0.1",
+        "http://192.168.1.1",
+        "http://172.16.0.1",
+        "http://127.0.0.1",
+        "http://[::1]",
+    };
+    for (const char *origin : blocked_origins) {
+        auto ssrf = wp::Transport::create(rt, origin, &strict_cfg).value();
+        assert(!ssrf.send("GET", "/").has_value());
+    }
 }
 
 void test_websocket_retry_after_and_lz4(LocalTestServer &srv) {

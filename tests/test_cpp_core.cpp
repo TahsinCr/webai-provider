@@ -4,7 +4,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <map>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,11 +21,28 @@
 #include "core/cookie_policy.hpp"
 #include "core/frames/jspb_decoder.hpp"
 #include "core/frames/sse_decoder.hpp"
+#include "core/json/json.hpp"
 #include "core/state_machine.hpp"
 #include "core/timing.hpp"
 #include "webaiprovider/webaiprovider.hpp"
 
 namespace {
+
+std::string read_fixture_file(const std::string &rel) {
+    std::string full = std::string(WP_FIXTURES_DIR) + "/" + rel;
+    std::ifstream in(full, std::ios::binary);
+    assert(in.is_open());
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+std::string sv_to_str(wp_str_view_t sv) {
+    if (!sv.data || sv.len == 0) {
+        return {};
+    }
+    return std::string(sv.data, sv.len);
+}
 
 void test_cpp_raii_wrapper() {
     auto rt_res = wp::Runtime::create();
@@ -327,6 +347,317 @@ void test_frame_decoder_edge_cases() {
         ) == WP_ERR_FRAME_DECODE
     );
 
+    // Non-strict SSE UTF-8 replaces invalid sequences with U+FFFD (\xEF\xBF\xBD)
+    {
+        wp::core::frames::SseDecoder lenient_sse(1024, 64, false);
+        std::vector<wp::core::frames::SseEvent> events;
+        const std::string bad_seq = "data: a\xFF\xFE" "b\n\n";
+        assert(
+            lenient_sse.feed(
+                reinterpret_cast<const uint8_t *>(bad_seq.data()),
+                bad_seq.size(),
+                true,
+                [&](const wp::core::frames::SseEvent &ev) {
+                    events.push_back(ev);
+                    return 0;
+                },
+                &err
+            ) == WP_OK
+        );
+        assert(events.size() == 1);
+        assert(events[0].data == "a\xEF\xBF\xBD\xEF\xBF\xBD" "b");
+    }
+
+    // SSE payload exceeding max_event_bytes returns WP_ERR_FRAME_DECODE
+    {
+        wp::core::frames::SseDecoder tiny_sse(8, 8, false);
+        const std::string big = "data: 1234567890\n\n";
+        assert(
+            tiny_sse.feed(
+                reinterpret_cast<const uint8_t *>(big.data()),
+                big.size(),
+                true,
+                [](const wp::core::frames::SseEvent &) { return 0; },
+                &err
+            ) == WP_ERR_FRAME_DECODE
+        );
+    }
+
+    // JSPB length_includes_separator=true with astral emoji + oversized rejection + surrogate split
+    {
+        wp::core::frames::JspbDecoder sep_jspb(")]}'", 1024, true);
+        std::vector<std::string> sep_frames;
+        // "\n[[\"test\",\"Merhaba dünya! 🚀\"]]" is 29 UTF-16 code units (rocket = 2 units)
+        const std::string payload = "[[\"test\",\"Merhaba d\xC3\xBCnya! \xF0\x9F\x9A\x80\"]]";
+        const std::string wire = ")]}'\n\n31\n" + payload + "\n";
+        assert(
+            sep_jspb.feed(
+                reinterpret_cast<const uint8_t *>(wire.data()),
+                wire.size(),
+                true,
+                [&](std::string_view f) {
+                    sep_frames.emplace_back(f);
+                    return 0;
+                },
+                &err
+            ) == WP_OK
+        );
+        assert(sep_frames.size() == 1);
+        assert(sep_frames[0] == "\n" + payload);
+
+        wp::core::frames::JspbDecoder surr_jspb("", 1024, false);
+        const std::string split_surr = "2\n\"\xF0\x9F\x9A\x80\"";  // ends inside surrogate pair!
+        assert(
+            surr_jspb.feed(
+                reinterpret_cast<const uint8_t *>(split_surr.data()),
+                split_surr.size(),
+                true,
+                [](std::string_view) { return 0; },
+                &err
+            ) == WP_ERR_FRAME_DECODE
+        );
+
+        wp::core::frames::JspbDecoder small_jspb("", 8, false);
+        const std::string big_len = "32\n[]";
+        assert(
+            small_jspb.feed(
+                reinterpret_cast<const uint8_t *>(big_len.data()),
+                big_len.size(),
+                true,
+                [](std::string_view) { return 0; },
+                &err
+            ) == WP_ERR_FRAME_DECODE
+        );
+    }
+
+    wp_error_reset(&err);
+}
+
+void test_contract_fixtures() {
+    using wp::core::json::JsonDoc;
+    wp_error_t err;
+    wp_error_init(&err);
+
+    // 1. SSE contract fixtures (specified chunks AND byte-by-byte)
+    {
+        auto doc = JsonDoc::parse(read_fixture_file("frames/sse_contract.json"), &err);
+        assert(doc.has_value());
+        yyjson_val *cases = yyjson_obj_get(doc->root(), "cases");
+        assert(cases && yyjson_is_arr(cases));
+        size_t idx = 0, max = 0;
+        yyjson_val *item = nullptr;
+        yyjson_arr_foreach(cases, idx, max, item) {
+            yyjson_val *chunks_arr = yyjson_obj_get(item, "chunks");
+            yyjson_val *expected_arr = yyjson_obj_get(item, "expected");
+            assert(chunks_arr && expected_arr);
+
+            std::vector<std::string> chunks;
+            std::string combined;
+            size_t c_idx = 0, c_max = 0;
+            yyjson_val *c_val = nullptr;
+            yyjson_arr_foreach(chunks_arr, c_idx, c_max, c_val) {
+                auto sv = JsonDoc::as_str(c_val);
+                assert(sv.has_value());
+                chunks.emplace_back(*sv);
+                combined.append(*sv);
+            }
+
+            auto verify_events = [&](const std::vector<wp::core::frames::SseEvent> &actual) {
+                assert(actual.size() == yyjson_arr_size(expected_arr));
+                for (size_t i = 0; i < actual.size(); ++i) {
+                    yyjson_val *exp = yyjson_arr_get(expected_arr, i);
+                    assert(actual[i].event == *JsonDoc::as_str(yyjson_obj_get(exp, "event")));
+                    assert(actual[i].data == *JsonDoc::as_str(yyjson_obj_get(exp, "data")));
+                    yyjson_val *exp_id = yyjson_obj_get(exp, "id");
+                    if (yyjson_is_null(exp_id)) {
+                        assert(!actual[i].id.has_value());
+                    } else {
+                        assert(actual[i].id == *JsonDoc::as_str(exp_id));
+                    }
+                    yyjson_val *exp_retry = yyjson_obj_get(exp, "retry");
+                    if (yyjson_is_null(exp_retry)) {
+                        assert(!actual[i].retry_ms.has_value());
+                    } else {
+                        assert(actual[i].retry_ms == JsonDoc::as_i64(exp_retry));
+                    }
+                }
+            };
+
+            wp::core::frames::SseDecoder dec_chunks;
+            std::vector<wp::core::frames::SseEvent> ev_chunks;
+            for (size_t i = 0; i < chunks.size(); ++i) {
+                assert(
+                    dec_chunks.feed(
+                        reinterpret_cast<const uint8_t *>(chunks[i].data()),
+                        chunks[i].size(),
+                        i + 1 == chunks.size(),
+                        [&](const wp::core::frames::SseEvent &ev) {
+                            ev_chunks.push_back(ev);
+                            return 0;
+                        },
+                        &err
+                    ) == WP_OK
+                );
+            }
+            verify_events(ev_chunks);
+
+            wp::core::frames::SseDecoder dec_bytes;
+            std::vector<wp::core::frames::SseEvent> ev_bytes;
+            for (size_t i = 0; i < combined.size(); ++i) {
+                auto b = static_cast<uint8_t>(combined[i]);
+                assert(
+                    dec_bytes.feed(
+                        &b,
+                        1,
+                        i + 1 == combined.size(),
+                        [&](const wp::core::frames::SseEvent &ev) {
+                            ev_bytes.push_back(ev);
+                            return 0;
+                        },
+                        &err
+                    ) == WP_OK
+                );
+            }
+            verify_events(ev_bytes);
+        }
+    }
+
+    // 2. JSPB contract fixtures (specified chunks AND byte-by-byte)
+    {
+        auto doc = JsonDoc::parse(read_fixture_file("frames/jspb_contract.json"), &err);
+        assert(doc.has_value());
+        yyjson_val *cases = yyjson_obj_get(doc->root(), "cases");
+        assert(cases && yyjson_is_arr(cases));
+        size_t idx = 0, max = 0;
+        yyjson_val *item = nullptr;
+        yyjson_arr_foreach(cases, idx, max, item) {
+            std::string prefix(*JsonDoc::as_str(yyjson_obj_get(item, "prefix")));
+            yyjson_val *chunks_arr = yyjson_obj_get(item, "chunks");
+            yyjson_val *expected_arr = yyjson_obj_get(item, "expected");
+            assert(chunks_arr && expected_arr);
+
+            std::vector<std::string> chunks;
+            std::string combined;
+            size_t c_idx = 0, c_max = 0;
+            yyjson_val *c_val = nullptr;
+            yyjson_arr_foreach(chunks_arr, c_idx, c_max, c_val) {
+                auto sv = JsonDoc::as_str(c_val);
+                assert(sv.has_value());
+                chunks.emplace_back(*sv);
+                combined.append(*sv);
+            }
+
+            auto verify_frames = [&](const std::vector<std::string> &actual) {
+                assert(actual.size() == yyjson_arr_size(expected_arr));
+                for (size_t i = 0; i < actual.size(); ++i) {
+                    assert(actual[i] == *JsonDoc::as_str(yyjson_arr_get(expected_arr, i)));
+                }
+            };
+
+            wp::core::frames::JspbDecoder dec_chunks(prefix);
+            std::vector<std::string> fr_chunks;
+            for (size_t i = 0; i < chunks.size(); ++i) {
+                assert(
+                    dec_chunks.feed(
+                        reinterpret_cast<const uint8_t *>(chunks[i].data()),
+                        chunks[i].size(),
+                        i + 1 == chunks.size(),
+                        [&](std::string_view f) {
+                            fr_chunks.emplace_back(f);
+                            return 0;
+                        },
+                        &err
+                    ) == WP_OK
+                );
+            }
+            verify_frames(fr_chunks);
+
+            wp::core::frames::JspbDecoder dec_bytes(prefix);
+            std::vector<std::string> fr_bytes;
+            for (size_t i = 0; i < combined.size(); ++i) {
+                auto b = static_cast<uint8_t>(combined[i]);
+                assert(
+                    dec_bytes.feed(
+                        &b,
+                        1,
+                        i + 1 == combined.size(),
+                        [&](std::string_view f) {
+                            fr_bytes.emplace_back(f);
+                            return 0;
+                        },
+                        &err
+                    ) == WP_OK
+                );
+            }
+            verify_frames(fr_bytes);
+        }
+    }
+
+    // 3. Cookie policy & SHA-256 fingerprint contract fixtures
+    {
+        auto doc = JsonDoc::parse(read_fixture_file("auth/cookie_policy_contract.json"), &err);
+        assert(doc.has_value());
+        yyjson_val *policies = yyjson_obj_get(doc->root(), "policies");
+        assert(policies && yyjson_is_arr(policies));
+
+        auto read_cookie_map = [](yyjson_val *obj) {
+            std::map<std::string, std::string> out;
+            size_t k_idx = 0, k_max = 0;
+            yyjson_val *k = nullptr, *v = nullptr;
+            yyjson_obj_foreach(obj, k_idx, k_max, k, v) {
+                out.emplace(*JsonDoc::as_str(k), *JsonDoc::as_str(v));
+            }
+            return out;
+        };
+
+        size_t idx = 0, max = 0;
+        yyjson_val *entry = nullptr;
+        yyjson_arr_foreach(policies, idx, max, entry) {
+            std::string pname(*JsonDoc::as_str(yyjson_obj_get(entry, "provider")));
+            wp_provider_type_t provider = wp_provider_type_parse(wp_str_view_t{pname.data(), pname.size()});
+            assert(provider != WP_PROVIDER_UNKNOWN);
+
+            wp_cookie_policy_info_t info{};
+            info.struct_size = sizeof(info);
+            assert(wp_cookie_policy_get(provider, &info, &err) == WP_OK);
+            assert(sv_to_str(info.origin) == *JsonDoc::as_str(yyjson_obj_get(entry, "origin")));
+            assert(sv_to_str(info.host) == *JsonDoc::as_str(yyjson_obj_get(entry, "host")));
+            assert(sv_to_str(info.required_cookie) == *JsonDoc::as_str(yyjson_obj_get(entry, "required_cookie")));
+            assert(static_cast<bool>(info.allow_chunks) == *JsonDoc::as_bool(yyjson_obj_get(entry, "allow_chunks")));
+            yyjson_val *bdom = yyjson_obj_get(entry, "browser_domain");
+            if (yyjson_is_null(bdom)) {
+                assert(info.browser_domain.len == 0);
+            } else {
+                assert(sv_to_str(info.browser_domain) == *JsonDoc::as_str(bdom));
+            }
+
+            auto valid_map = read_cookie_map(yyjson_obj_get(entry, "valid_cookies"));
+            auto invalid_map = read_cookie_map(yyjson_obj_get(entry, "invalid_cookies"));
+
+            std::vector<wp_kv_t> valid_kv;
+            for (const auto &[k, v] : valid_map) {
+                valid_kv.push_back(wp_kv_t{
+                    wp_str_view_t{k.data(), k.size()},
+                    wp_str_view_t{v.data(), v.size()},
+                });
+            }
+            assert(wp_cookie_policy_validate(provider, wp_kv_list_t{valid_kv.data(), valid_kv.size()}, &err) == WP_OK);
+
+            std::vector<wp_kv_t> invalid_kv;
+            for (const auto &[k, v] : invalid_map) {
+                invalid_kv.push_back(wp_kv_t{
+                    wp_str_view_t{k.data(), k.size()},
+                    wp_str_view_t{v.data(), v.size()},
+                });
+            }
+            assert(wp_cookie_policy_validate(provider, wp_kv_list_t{invalid_kv.data(), invalid_kv.size()}, &err) != WP_OK);
+
+            auto fp = wp::core::compute_session_fingerprint(provider, valid_map);
+            assert(fp.has_value());
+            assert(*fp == *JsonDoc::as_str(yyjson_obj_get(entry, "expected_fingerprint_sha256")));
+        }
+    }
+
     wp_error_reset(&err);
 }
 
@@ -383,6 +714,7 @@ int main() {
     test_single_flight_and_partial_waiter_cancellation();
     test_latest_coordinator_limiter_cache_and_pipeline();
     test_frame_decoder_edge_cases();
+    test_contract_fixtures();
     test_timing_and_cookie_fingerprints();
     std::cout << "All C++20 core tests passed." << std::endl;
     return 0;

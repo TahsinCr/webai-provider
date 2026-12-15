@@ -136,7 +136,10 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
         tests/test_sentinel.c
         ${WP_SENTINEL_SOURCES}
     )
-    target_compile_definitions(test_sentinel PRIVATE SENTINEL_STATIC=1)
+    target_compile_definitions(test_sentinel PRIVATE
+        SENTINEL_STATIC=1
+        WP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    )
     target_include_directories(test_sentinel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core/sentinel)
     wp_apply_target_flags(test_sentinel)
     target_compile_options(test_sentinel PRIVATE ${WP_TEST_UNDEF_NDEBUG})
@@ -151,6 +154,7 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
 
     add_executable(test_cpp_core tests/test_cpp_core.cpp)
     target_include_directories(test_cpp_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(test_cpp_core PRIVATE WP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
     wp_apply_target_flags(test_cpp_core)
     target_compile_options(test_cpp_core PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_cpp_core PRIVATE webaiprovider_static)
