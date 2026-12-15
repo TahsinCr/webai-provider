@@ -5,6 +5,9 @@ edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/TahsinCr/webai-provider"
 description = "Idiomatic Rust SDK and raw C99 FFI bindings backed by libwebaiprovider"
+keywords = ["chatgpt", "claude", "gemini", "grok", "ai"]
+categories = ["api-bindings", "asynchronous"]
+links = "webaiprovider"
 build = "build.rs"
 
 [lib]
