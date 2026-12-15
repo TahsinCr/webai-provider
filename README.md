@@ -265,7 +265,7 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [readme-ru]: README-RU.md
 [docs]: docs/en/README.md
 [docs-tr]: docs/tr/README.md
-[arch-docs]: docs/architecture/native-core.md
+[arch-docs]: docs/native-core.md
 [events-docs]: docs/en/events-transport-and-errors.md
 [tools-docs]: docs/en/tools-and-deep-research.md
 [audio-docs]: docs/en/audio-and-transcription.md

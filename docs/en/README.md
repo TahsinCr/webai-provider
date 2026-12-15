@@ -72,7 +72,7 @@ flowchart TB
 
 > Mobile & server builds configured with `-DWP_BUILD_ADDONS=OFF` exclude `AuthAddons` and SQLite completely while keeping the full `libwebaiprovider` core intact.
 
-See [Native Core & Add-on Architecture](../architecture/native-core.md) for the physical directory layout and design rules.
+See [Native Core & Add-on Architecture](../native-core.md) for the physical directory layout and design rules.
 
 [Back to top](#contents)
 

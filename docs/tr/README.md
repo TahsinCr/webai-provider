@@ -72,7 +72,7 @@ flowchart TB
 
 > `-DWP_BUILD_ADDONS=OFF` ile yapılandırılan mobil ve sunucu derlemeleri `AuthAddons` ile SQLite bağımlılığını tamamen dışarıda bırakır; tam `libwebaiprovider` çekirdeği eksiksiz çalışır.
 
-Fiziksel dizin yerleşimi ve tasarım kuralları için [Yerel Çekirdek ve Eklenti Mimarisi](../architecture/native-core.md) belgesine bakabilirsin.
+Fiziksel dizin yerleşimi ve tasarım kuralları için [Yerel Çekirdek ve Eklenti Mimarisi](../native-core.md) belgesine bakabilirsin.
 
 [Yukarı dön](#konu-dizini)
 

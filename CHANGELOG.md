@@ -19,7 +19,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **CPython native bridge & add-on:** Pure-C99 CPython extension `webaiprovider._core` (`bindings/python/webaiprovider/_core.c`) + `_native_bridge.py` and optional desktop `webaiprovider-browser-auth` extension (`bindings/python/browser-auth/`).
 - **Multi-language documentation (`README*.md`, `docs/en/*`, `docs/tr/*`):** Unified English and Turkish guides plus EN/TR/RU root READMEs presenting shared workflows in **C (`C99 ABI`) → Python → Rust → Node.js** order alongside Mermaid architecture diagrams, surface-parity matrices, and full per-language API references.
 - Per-language test directories: C99/C++20 tests under `tests/` (`sentinel_c99`, `core_c99_abi`, `core_cpp20`, `core_transport`, `core_providers`, `addon_browser_auth`), comprehensive Python unit & opt-in live suites under `bindings/python/tests/`, Node.js suites under `bindings/nodejs/tests/`, and Rust integration tests under `bindings/rust/tests/`.
-- Cross-compilation CMake presets (`cmake/toolchains/{android-ndk,ios}.cmake`), architecture guide (`docs/architecture/native-core.md`), multi-language CI checks (`ci.yml` covering Python, C/C++ ASan/Release, Rust, Node.js, and Pyright), and native `webaiprovider._core` wheel compilation in `wheels.yml` (Linux & macOS).
+- Cross-compilation CMake presets (`cmake/toolchains/{android-ndk,ios}.cmake`), architecture guide (`docs/native-core.md`), multi-language CI checks (`ci.yml` covering Python, C/C++ ASan/Release, Rust, Node.js, and Pyright), and native `webaiprovider._core` wheel compilation in `wheels.yml` (Linux & macOS).
 
 ### Changed
 
