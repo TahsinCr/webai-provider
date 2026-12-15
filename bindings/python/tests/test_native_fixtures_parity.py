@@ -127,7 +127,7 @@ class NativeFixturesParityTests(unittest.TestCase):
         self.assertTrue(claude_proc.raw_source_roots)
 
         # 3. Gemini golden JSPB replay
-        gem_raw = (providers_dir / "gemini_stream.jspb").read_bytes()
+        gem_raw = (providers_dir / "gemini_stream.jspb").read_bytes().replace(b"\r\n", b"\n")
         gem_dec = JSPBFrameDecoder(prefix=")]}'\n\n", length_includes_separator=True)
         gem_proc = _GeminiFrameProcessor(ProviderRequest(prompt="Hi"), [], None)
         for packet in gem_dec.feed(gem_raw, final=True):

@@ -1,0 +1,4 @@
+tests/fixtures/** text eol=lf
+*.jspb text eol=lf
+*.sse text eol=lf
+*.ndjson text eol=lf
