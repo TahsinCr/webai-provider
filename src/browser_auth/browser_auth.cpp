@@ -413,6 +413,7 @@ std::optional<std::string> lookup_linux_secret_password(std::string_view app_nam
 }
 #endif
 
+#if !defined(_WIN32)
 std::optional<std::vector<uint8_t>> derive_chromium_posix_key(
     std::string_view password,
     int iterations
@@ -456,6 +457,7 @@ std::optional<std::string> aes128_cbc_decrypt_chromium(
     plain.resize(static_cast<size_t>(len1 + len2));
     return std::string(reinterpret_cast<const char *>(plain.data()), plain.size());
 }
+#endif
 
 #if defined(_WIN32)
 std::optional<std::string> base64_decode_raw(std::string_view b64) {
@@ -619,8 +621,10 @@ wp_status_t extract_from_chromium_db(
     }
 
     std::optional<std::vector<uint8_t>> key_v10;
+#if !defined(_WIN32)
     std::optional<std::vector<uint8_t>> key_v11;
     bool tried_v11 = false;
+#endif
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         auto col_str = [&](int idx) -> std::string {
