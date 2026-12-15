@@ -60,10 +60,12 @@ jobs:
           (cd bindings/nodejs/browser-auth && WP_CORE_LIB_DIR="$PWD/../../../build/release" node-gyp configure build && npm test)
       - name: Build and test CPython _core and browser-auth extensions
         run: |
-          python -m pip install --upgrade pip setuptools
+          python -m pip install --upgrade pip setuptools build twine
           python -m pip install -e ".[dev]"
-          WP_CORE_LIB_DIR="$PWD/build/release" python setup.py build_ext --inplace
-          (cd bindings/python/browser-auth && WP_CORE_LIB_DIR="$PWD/../../../build/release" python setup.py build_ext --inplace)
+          WP_CORE_LIB_DIR="$PWD/build/release" WP_REQUIRE_NATIVE=1 python setup.py build_ext --inplace
+          WP_CORE_LIB_DIR="$PWD/build/release" WP_REQUIRE_NATIVE=1 python -m pip install --no-build-isolation --no-deps ./bindings/python/browser-auth
+          python -m build --sdist --outdir dist-browser-auth bindings/python/browser-auth
+          python -m twine check dist-browser-auth/*
           PYTHONPATH="$PWD/bindings/python${PYTHONPATH:+:$PYTHONPATH}" python -m unittest discover -s bindings/python/tests -t bindings/python -p 'test_native_*.py' -v
           PYTHONPATH="$PWD/bindings/python${PYTHONPATH:+:$PYTHONPATH}" python -m unittest bindings/python/tests/test_browser_auth_addon.py -v
       - name: Run Pyright type contract check

@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   source:
-    name: Build source distribution
+    name: Build source distributions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,12 +24,20 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m pip install --upgrade build twine
-      - run: python -m build --sdist --outdir dist
-      - run: python -m twine check dist/*
+      - run: |
+          python -m build --sdist --outdir dist
+          python -m build --sdist --outdir dist-browser-auth bindings/python/browser-auth
+      - run: python -m twine check dist/* dist-browser-auth/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: webai-provider-sdist
           path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webaiprovider-browser-auth-sdist
+          path: dist-browser-auth/*.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -55,23 +63,23 @@ jobs:
       CIBW_ARCHS: auto64
       CIBW_BEFORE_ALL_LINUX: >-
         if command -v dnf >/dev/null 2>&1; then
-          dnf install -y cmake git libcurl-devel lz4-devel openssl-devel;
+          dnf install -y cmake git libcurl-devel lz4-devel openssl-devel sqlite-devel;
         elif command -v yum >/dev/null 2>&1; then
-          yum install -y cmake git libcurl-devel lz4-devel openssl-devel;
+          yum install -y cmake git libcurl-devel lz4-devel openssl-devel sqlite-devel;
         elif command -v apk >/dev/null 2>&1; then
-          apk add --no-cache cmake git curl-dev lz4-dev openssl-dev;
+          apk add --no-cache cmake git curl-dev lz4-dev openssl-dev sqlite-dev;
         elif command -v apt-get >/dev/null 2>&1; then
-          apt-get update && apt-get install -y cmake git libcurl4-openssl-dev liblz4-dev libssl-dev;
+          apt-get update && apt-get install -y cmake git libcurl4-openssl-dev liblz4-dev libssl-dev libsqlite3-dev;
         fi &&
-        cmake -S . -B /tmp/wp_core -DCMAKE_BUILD_TYPE=Release -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWP_ALLOW_FETCH_DEPS=ON &&
-        cmake --build /tmp/wp_core --target webaiprovider_static --parallel
-      CIBW_ENVIRONMENT_LINUX: WP_ALLOW_FETCH_DEPS=1 WP_CORE_LIB_DIR=/tmp/wp_core
+        cmake -S . -B /tmp/wp_core -DCMAKE_BUILD_TYPE=Release -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWP_ALLOW_FETCH_DEPS=ON &&
+        cmake --build /tmp/wp_core --target webaiprovider_static webaiprovider_browser_auth_static --parallel
+      CIBW_ENVIRONMENT_LINUX: WP_ALLOW_FETCH_DEPS=1 WP_REQUIRE_NATIVE=1 WP_CORE_LIB_DIR=/tmp/wp_core
       CIBW_TEST_COMMAND_LINUX: >-
         python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
       CIBW_TEST_COMMAND_MACOS: >-
         python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
       CIBW_TEST_COMMAND_WINDOWS: >-
-        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; assert proof._native is not None"
+        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install native core build dependencies (macOS)
@@ -101,17 +109,70 @@ jobs:
             -DWP_BUILD_TESTS=OFF \
             -DWP_BUILD_BENCHMARKS=OFF \
             -DWP_BUILD_SHARED=OFF \
-            -DWP_BUILD_ADDONS=OFF \
+            -DWP_BUILD_ADDONS=ON \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DWP_ALLOW_FETCH_DEPS=ON \
             -DCMAKE_PREFIX_PATH="$PREFIX_PATHS"
-          cmake --build "$RUNNER_TEMP/wp_core" --target webaiprovider_static --parallel
-          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 WP_ALLOW_FETCH_DEPS=1 WP_CORE_LIB_DIR=${RUNNER_TEMP}/wp_core WP_EXTRA_INCLUDE_DIRS=${INC_DIRS} WP_EXTRA_LIB_DIRS=${LIB_DIRS}" >> "$GITHUB_ENV"
-      - name: Build and test platform wheels
+          cmake --build "$RUNNER_TEMP/wp_core" --target webaiprovider_static webaiprovider_browser_auth_static --parallel
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 WP_ALLOW_FETCH_DEPS=1 WP_REQUIRE_NATIVE=1 WP_CORE_LIB_DIR=${RUNNER_TEMP}/wp_core WP_EXTRA_INCLUDE_DIRS=${INC_DIRS} WP_EXTRA_LIB_DIRS=${LIB_DIRS}" >> "$GITHUB_ENV"
+
+      - name: Cache Windows vcpkg packages
+        if: startsWith(matrix.target, 'windows-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.VCPKG_INSTALLATION_ROOT }}\installed\x64-windows-static-md
+            ~\AppData\Local\vcpkg\archives
+          key: vcpkg-win-x64-v1
+
+      - name: Build native core and browser-auth static libraries (Windows)
+        if: startsWith(matrix.target, 'windows-')
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          $inst = "$vcpkg\installed\x64-windows-static-md"
+          if (!(Test-Path "$inst\include\curl\curl.h")) {
+            & "$vcpkg\vcpkg.exe" install curl:x64-windows-static-md lz4:x64-windows-static-md openssl:x64-windows-static-md sqlite3:x64-windows-static-md
+          }
+          $wpCore = "$env:RUNNER_TEMP\wp_core"
+          cmake -S . -B "$wpCore" `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkg\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
+            -DWP_BUILD_TESTS=OFF `
+            -DWP_BUILD_BENCHMARKS=OFF `
+            -DWP_BUILD_SHARED=OFF `
+            -DWP_BUILD_ADDONS=ON `
+            -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --build "$wpCore" --config Release --target webaiprovider_static webaiprovider_browser_auth_static --parallel
+          $coreDir = "$wpCore\Release".Replace("\", "/")
+          $incDir = "$inst\include".Replace("\", "/")
+          $libDir = "$inst\lib".Replace("\", "/")
+          "CIBW_ENVIRONMENT_WINDOWS=WP_ALLOW_FETCH_DEPS=1 WP_REQUIRE_NATIVE=1 WP_CORE_LIB_DIR=$coreDir WP_EXTRA_INCLUDE_DIRS=$incDir WP_EXTRA_LIB_DIRS=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build and test webai-provider wheels
         run: pipx run cibuildwheel==4.3.5 --output-dir wheelhouse
+
+      - name: Build and test webaiprovider-browser-auth wheels
+        env:
+          CIBW_TEST_COMMAND_LINUX: >-
+            python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
+          CIBW_TEST_COMMAND_MACOS: >-
+            python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
+          CIBW_TEST_COMMAND_WINDOWS: >-
+            python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
+        run: pipx run cibuildwheel==4.3.5 bindings/python/browser-auth --output-dir wheelhouse-browser-auth
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: webai-provider-${{ matrix.target }}
           path: wheelhouse/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webaiprovider-browser-auth-${{ matrix.target }}
+          path: wheelhouse-browser-auth/*.whl
           if-no-files-found: error
           retention-days: 14
