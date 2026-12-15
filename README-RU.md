@@ -1,69 +1,89 @@
 [![CI][ci-shield]][ci-url]
-[![PyPI][pypi-shield]][pypi-url]
-[![C99 ABI / C++20][native-shield]][arch-docs]
+[![Native C99 / C++20][native-shield]][arch-docs]
+[![Rust 2021][rust-shield]][rust-url]
 [![Python 3.10+][python-shield]][python-url]
+[![Node.js 18+][node-shield]][node-url]
+[![Cargo][cargo-shield]][cargo-url]
+[![PyPI][pypi-shield]][pypi-url]
+[![npm][npm-shield]][npm-url]
+[![TypeScript Types][ts-shield]][npm-url]
 [![GPL-3.0-only][license-shield]][license]
 [![Sponsor][sponsor-shield]][sponsor-url]
 
 [English][readme-en] | [Türkçe][readme-tr] | **Русский**
 
-# WebAI Provider (`v3.0.1`)
+# WebAI Provider
 
-[Репозиторий][repository] · [История изменений][changelog] · [Последний релиз][releases] · [Архитектура нативного ядра][arch-docs] · [Лицензия GPL-3.0][license]
+[Репозиторий][repository] · [История изменений][changelog] · [Последний релиз][releases] · [Документация][docs] · [Архитектура][arch-docs] · [Лицензия GPL-3.0][license]
 
-Мультиязычные клиенты для веб-сессий **ChatGPT**, **Claude**, **Gemini** и **Grok**, построенные на общем **нативном ядре C++20 с чистым C99 ABI (`libwebaiprovider`)**, с официальными SDK для **C/C++20**, **Python** (`webai-provider`, async и blocking), **Rust** (`webaiprovider`) и **Node.js** (`webaiprovider`, N-API v8 + TypeScript), а также опциональными модулями **`browser-auth`** для локального чтения cookies и CDP-захвата на десктопе.
+**Единое нативное ядро (`libwebaiprovider`) для веб-сессий ChatGPT, Claude, Gemini и Grok на C/C++20, Python, Rust и Node.js.**
 
-> **[Документация на английском][docs]** · **[Документация на турецком][docs-tr]** — установка и сборка, потоковая передача чата, управление моделями и проектами, [инструменты и Deep Research][tools-docs], [распознавание речи][audio-docs] и справочник API с примерами в порядке **C → Python → Rust → Node.js**.
+Не переписывайте хрупкие веб-протоколы отдельно под каждый язык. WebAI Provider объединяет высокопроизводительное **нативное ядро C++20 с чистым C99 ABI** и согласованные SDK для **C/C++20**, **Python** (async и blocking), **Rust** (sync и независимый от рантайма async) и **Node.js** (N-API v8 + TypeScript), а также опциональные десктопные модули **`browser-auth`** для локального чтения cookies и CDP.
 
-> **Примечание:** Доступные модели, функции и лимиты использования зависят от вашей веб-подписки и уровня аккаунта у провайдера. Веб-сайты и закрытые протоколы провайдеров могут меняться без предупреждения. Проект независимый и не связан с OpenAI, Anthropic, Google или xAI.
+> **Примечание:** WebAI Provider — независимая клиентская библиотека для веб-чатов ИИ. Доступные модели, функции и лимиты использования зависят от вашей веб-подписки и уровня аккаунта у провайдера. Веб-сайты и закрытые протоколы провайдеров могут меняться без предупреждения. Проект не связан с OpenAI, Anthropic, Google или xAI.
+
+[Пакеты и SDK][packages] · [Установка и сборка][install] · [Быстрый старт][quick-start] · [Архитектура][architecture] · [Безопасность][security] · [Разработка][development] · [Зависимости][dependencies]
+
+---
+
+## Пакеты и SDK
+
+Все четыре языка опираются на единый C99 ABI и ядро `libwebaiprovider`. Десктопные модули **browser-auth** поставляются отдельно, поэтому мобильные и серверные сборки (`WP_BUILD_ADDONS=OFF`) не зависят от SQLite и браузеров.
+
+| Язык | Основной пакет | Десктопный модуль `browser-auth` | Среда / стандарт |
+| --- | --- | --- | --- |
+| **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
+| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | `bindings/python/browser-auth` | Python 3.10+ (sync и `asyncio`) |
+| **Rust** | [`webaiprovider`][cargo-url] *(crates.io)* | [`webaiprovider-browser-auth`][cargo-auth-url] | Rust 2021 (sync и runtime-agnostic async) |
+| **Node.js** | [`webaiprovider`][npm-url] *(npm)* | [`@webaiprovider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
+
+> **[Документация (EN)][docs]** · **[Документация (TR)][docs-tr]** — установка и сборка, стриминг, модели, проекты, [инструменты и Deep Research][tools-docs], [распознавание речи][audio-docs] и справочник API в порядке **C → Python → Rust → Node.js**.
 
 ---
 
 ## Установка и сборка
 
-Все четыре языка опираются на единое ядро `libwebaiprovider` (`v3.0.1`). Десктопные аддоны **browser-auth** вынесены отдельно, поэтому мобильные и серверные сборки (`WP_BUILD_ADDONS=OFF`) не зависят от SQLite и браузеров.
-
-### 1. C (`C99 ABI` / `C++20` через CMake)
+### 1. C / C++20 (CMake)
 
 ```bash
 cmake --preset release
 cmake --build --preset release
-# Для Android/iOS или серверов без SQLite и десктопных аддонов:
+
+# Исключить десктопные аддоны и SQLite для Android/iOS или серверов:
 cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_TESTS=OFF
 ```
 
-### 2. Python (`webai-provider` — Python 3.10+)
+### 2. Python
 
 ```bash
 pip install webai-provider
-# Опциональный нативный модуль для профилей браузера и чтения cookies:
+# Опциональный десктопный модуль извлечения профилей и cookies:
 pip install -e ./bindings/python/browser-auth
 ```
 
-### 3. Rust (`webaiprovider`)
-
-Единый crate, включающий эргономичные безопасные обёртки и низкоуровневый FFI `webaiprovider::sys`, плюс опциональный `webaiprovider-browser-auth`:
-
-```toml
-[dependencies]
-webaiprovider = { path = "bindings/rust/webaiprovider" }
-webaiprovider-browser-auth = { path = "bindings/rust/browser-auth" }
-```
-
-### 4. Node.js (`webaiprovider` — Node 18+)
-
-Чистый C99 Node-API (`napi_async_work` + `napi_threadsafe_function`), типы TypeScript и опциональный пакет `@webaiprovider/browser-auth`:
+### 3. Rust
 
 ```bash
-npm run build
-npm --prefix bindings/nodejs/browser-auth run build
+cargo add webaiprovider
+# Опциональный крейт для чтения cookies и CDP на десктопе:
+cargo add webaiprovider-browser-auth
+```
+
+### 4. Node.js
+
+Поставляется с готовыми N-API сборками для `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` и `win32-x64` (с автоматическим откатом на сборку CMake из исходников):
+
+```bash
+npm install webaiprovider
+# Опциональный десктопный модуль чтения cookies и CDP:
+npm install @webaiprovider/browser-auth
 ```
 
 ---
 
-## Быстрый старт (`C` → `Python` → `Rust` → `Node.js`)
+## Быстрый старт
 
-### 1. C (`C99 ABI`)
+### C (`C99 ABI`)
 
 ```c
 #include <stdio.h>
@@ -75,7 +95,7 @@ static int on_event(const wp_stream_event_t *ev, void *userdata) {
         fwrite(ev->text.data, 1, ev->text.len, stdout);
         fflush(stdout);
     }
-    return 0; /* 0 = продолжить; ненулевое значение = отмена (WP_ERR_CANCELLED) */
+    return 0; /* 0 = продолжить; не 0 = прервать (WP_ERR_CANCELLED) */
 }
 
 int main(void) {
@@ -104,7 +124,7 @@ int main(void) {
 
     wp_chat_send_options_t send_opts;
     wp_chat_send_options_init(&send_opts);
-    send_opts.prompt = WP_STR_LIT("Здравствуйте!");
+    send_opts.prompt = WP_STR_LIT("Привет!");
     wp_timing_snapshot_t timing = {.struct_size = sizeof(timing)};
     wp_chats_send_stream(client, &send_opts, on_event, NULL, &timing, &err);
 
@@ -117,7 +137,7 @@ int main(void) {
 }
 ```
 
-### 2. Python (`AsyncWebAIProvider` и `WebAIProvider`)
+### Python (`AsyncWebAIProvider` и `WebAIProvider`)
 
 ```python
 import asyncio
@@ -130,7 +150,7 @@ async def main() -> None:
     async with AsyncChatGPTWebAIProvider(account) as provider:
         models = await provider.models.list()
         chat = await provider.chats.create("Быстрый старт")
-        operation = chat.responses.create("Здравствуйте!", model=models[0])
+        operation = chat.responses.create("Привет!", model=models[0])
 
         async for event in operation.stream():
             if isinstance(event, OutputDelta):
@@ -140,9 +160,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Для блокирующего кода используйте `ChatGPTWebAIProvider(account)` — вызовы выполняются напрямую в вызывающем потоке без фонового цикла событий. Если расшифровка cookies с диска заблокирована (например, Windows v20 App-Bound Encryption), используйте `WebAIAccount.from_login(provider)` или CDP-захват через `browser-auth`.
+В блокирующем режиме `ChatGPTWebAIProvider(account)` выполняется напрямую в вызывающем потоке без фонового цикла событий. Если расшифровка cookies с диска заблокирована (например, Windows `v20` App-Bound Encryption), используйте `WebAIAccount.from_login(provider)` или CDP через `browser-auth`.
 
-### 3. Rust (`webaiprovider`)
+### Rust (`webaiprovider`)
 
 ```rust
 use webaiprovider::{
@@ -150,22 +170,22 @@ use webaiprovider::{
     StreamEventKind,
 };
 
-// Блокирующий режим (ноль зависимостей, вызывающий поток):
+// Синхронный режим (без зависимостей, вызывающий поток):
 let rt = Runtime::new()?;
 let account = Account::from_cookies(&rt, ProviderType::ChatGPT, &[("__Secure-next-auth.session-token", "<token>")])?;
 let mut client = Client::create(&rt, &account)?;
 client.open()?;
 
-client.chats().send_stream("Здравствуйте!", &ChatSendOptions::default(), |ev| {
+client.chats().send_stream("Привет!", &ChatSendOptions::default(), |ev| {
     if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
     true
 })?;
 client.close()?;
 
-// Асинхронный режим (не зависит от runtime: работает с tokio, smol, async-std, tauri и др.):
+// Асинхронный режим (независим от рантайма: tokio, smol, async-std, tauri и др.):
 let async_client = AsyncClient::create(&rt, &account)?;
 async_client.open().await?;
-let mut stream = async_client.chats().stream("Здравствуйте!", &AsyncChatSendOptions::default());
+let mut stream = async_client.chats().stream("Привет!", &AsyncChatSendOptions::default());
 while let Some(item) = stream.next().await {
     let ev = item?;
     if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
@@ -173,17 +193,19 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### 4. Node.js (`webaiprovider`)
+### Node.js (`webaiprovider`)
 
-```js
+```ts
 import { Account, Client, ProviderType, Runtime, StreamEventKind } from "webaiprovider";
 
 const runtime = new Runtime(0);
-const account = new Account(runtime, ProviderType.ChatGPT, { "__Secure-next-auth.session-token": "<token>" });
+const account = new Account(runtime, ProviderType.ChatGPT, {
+  "__Secure-next-auth.session-token": "<token>",
+});
 const client = new Client(runtime, account);
 
 await client.open();
-for await (const ev of client.chats.stream("Здравствуйте!")) {
+for await (const ev of client.chats.stream("Привет!")) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
 }
 await client.close();
@@ -191,52 +213,46 @@ await client.close();
 
 ---
 
-## Архитектура и ключевые возможности
+## Архитектура
 
 - **Общая основа C99 / C++20 (`libwebaiprovider`):**
-  - Нативный `Runtime` (общий пул соединений/DNS/cookies `CURLSH*`), иерархический `CancelToken` (мгновенная отмена через `curl_multi_wakeup()`), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` и жизненный цикл `Client` с привязкой к origin.
-  - Нативные движки C++20 для **ChatGPT** (SSE + C99 Sentinel PoW/FNV-1a/XOR), **Claude** (SSE + выбор организации), **Gemini** (UTF-16 JSPB + anti-XSSI-префикс) и **Grok** (NDJSON), общий каталог моделей (`300 с` TTL + `SingleFlight`), пагинация/CRUD/ветвление чатов, `projects.list_page`, `audio.limits` и `research.cancel`.
-  - Независимые от HTTP инкрементальные декодеры `SseDecoder` и `JspbDecoder`, ограниченный `lz4_compress` / `lz4_decompress`, парсер `parse_retry_after_ms`, HTTP/WebSocket-транспорт (`wp_transport_*`, `wp_ws_*`), а также кастомный аллокатор `wp_allocator_t` и `wp_transport_vtable_t`.
+  - Нативный `Runtime` (`CURLSH*` пул соединений/DNS/cookies), иерархический `CancelToken` (мгновенная отмена через `curl_multi_wakeup()`), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` и жизненный цикл `Client` (`Created` → `Opening` → `Open` → `Closing` → `Closed`).
+  - Нативные движки C++20 для **ChatGPT** (SSE + C99 Sentinel PoW/FNV-1a/XOR), **Claude** (SSE + определение организации), **Gemini** (UTF-16 JSPB + anti-XSSI) и **Grok** (NDJSON) с общими `BoundedCache` + `SingleFlight` каталогами моделей, пагинацией `chats` CRUD и ветвлением, `projects.list_page`, `audio.limits` и `research.cancel`.
+  - Автономные потоковые `SseDecoder` и `JspbDecoder`, ограниченные `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, привязанный к origin HTTP и WebSocket транспорт (`wp_transport_*`, `wp_ws_*` с RFC 6455 fallback), а также подключаемые `wp_allocator_t` / `wp_transport_vtable_t`.
 - **Опциональные модули `browser-auth`:**
-  - Поиск профилей (`list_profiles`), чтение SQLite/хранилищ браузера (`extract_cookies`, `extract_cookies_from_profile`) и извлечение cookies через локальный CDP WebSocket (`cdp_extract_cookies`) доступны в C, Python, Rust и Node.js.
+  - Поиск профилей (`list_profiles`), извлечение cookies из `Local State` Chromium и снимков SQLite Firefox (`extract_cookies`, `extract_cookies_from_profile`) и захват cookies через локальный CDP (`cdp_extract_cookies`) в C, Python, Rust и Node.js.
 - **Высокоуровневый Python SDK (`webai-provider`):**
-  - Согласованные асинхронный (`AsyncWebAIProvider`) и блокирующий (`WebAIProvider`) API, прозрачно ускоряемые через `webaiprovider._core`: `Chat` / `Message` / `Response` / `ResponseParts` (`ThinkingPart`, `ToolPart`, `TextPart`), `MessageOperation` (`wait_for()`, `OperationHooks`), `chat.move_to()`, `get_with_responses()`, полный CRUD по проектам и вложениям, шина событий на базе `flowevent`, инструменты (`WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool` с `start_research()`, `wait_research()` и `Artifact`), а также распознавание речи `provider.audio` для всех четырёх провайдеров ([Документация по аудио][audio-docs]).
+  - Двойной sync (`WebAIProvider`) и async (`AsyncWebAIProvider`) ООП-интерфейс поверх `webaiprovider._core`, включающий `Chat` / `Message` / `Response` / `ResponseParts`, `MessageOperation`, полный CRUD для `Project` и `project.attachments`, шину событий `EventBus` / `AsyncEventBus` (`flowevent`), `WebSearchTool` / `ImageGenerationTool` / `DeepResearchTool` и `provider.audio` без внешних зависимостей ([Документация по аудио][audio-docs]).
 
----
-
-## Низкоуровневый транспорт и декодеры кадров
-
-Все привязки поддерживают конфигурацию транспорта (`verify_tls`, `allow_private_ips`, тайм-ауты, прокси) и потоковые декодеры (`SseDecoder` / `SSEFrameDecoder`, `JspbDecoder` / `JSPBFrameDecoder`). В Python `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`) обеспечивает проверку путей, закрепление DNS, запрет перенаправлений и изоляцию лимитов на аккаунт; в C заголовок `include/webaiprovider/transport.h` дополнительно открывает `wp_transport_*`, `wp_ws_*` и `wp_transport_vtable_t`.
-
-Подробности приведены в [05 · События, транспорт и ошибки][events-docs].
+Подробности см. в [Архитектуре нативного ядра][arch-docs] и [Событиях, транспорте и ошибках][events-docs].
 
 ---
 
 ## Безопасность и поведение
 
-- Cookies браузера считываются локально; библиотека не отправляет учетные данные на сторонние серверы SiopeChat.
-- Храните файлы cookies (`FileCredentialStore` атомарно создаёт их с правами `0o600`) вне журналов и систем контроля версий.
-- Загрузчики проверяют публичные адреса, закрепляют IP после DNS и блокируют перенаправления (`3xx`).
-- Ошибки `HTTP 429` (`RateLimited`) и мутации `POST` не повторяются автоматически; перед повторной попыткой проверяйте `message_submitted == false` / `RequestNotSentError`.
+- Учетные данные браузера читаются строго локально и не передаются на сторонние серверы.
+- Храните файлы cookies (`FileCredentialStore` записывает их атомарно с правами `0o600`) и токены вне логов и систем контроля версий.
+- Загрузчики и транспорт проверяют публичные адреса назначения, закрепляют DNS и отклоняют редиректы (`3xx`).
+- Ни `libwebaiprovider`, ни `webai-provider` не повторяют слепо `HTTP 429` (`RateLimited`) или `POST`-мутации; проверяйте `message_submitted == false` / `RequestNotSentError` перед повтором.
 
 ---
 
 ## Разработка и проверка
 
 ```bash
-# Нативная сборка C99 / C++20, тесты и офлайн-бенчмарки на C99
+# Сборка нативного ядра C99 / C++20, тесты и офлайн-бенчмарки C99
 cmake --preset release && cmake --build --preset release
 ctest --preset release --output-on-failure
 ./build/release/wp_benchmarks --quick
 
-# Проверка Python: линтер, форматирование, тесты и пакеты
+# Линтер, форматирование, модульные тесты и сборка Python
 ruff check .
 ruff format --check .
 python run_tests.py
 python -m build --sdist --wheel && twine check dist/*
 
 # Тесты Rust и Node.js
-cargo test
+cargo test --workspace
 npm test && npm --prefix bindings/nodejs/browser-auth test
 ```
 
@@ -246,23 +262,43 @@ npm test && npm --prefix bindings/nodejs/browser-auth test
 
 ## Зависимости и лицензия
 
-- **Нативное ядро (`libwebaiprovider`):** C99/C++20, `libcurl` (curl-impersonate), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(только при включении десктопного модуля `browser_auth`)*.
+- **Нативное ядро (`libwebaiprovider`):** C99/C++20, `libcurl` (или `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(только при включении десктопного модуля `browser_auth`)*.
 - **Python (`webai-provider`):** `curl-cffi`, `orjson`, `lz4`, `browser-cookie3`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo].
 
 Лицензия **GPL-3.0-only**. Подробности см. в [LICENSE][license] и [COPYRIGHT][copyright].
 
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/TahsinCr/webai-provider/ci.yml?branch=main&event=push&label=CI&style=for-the-badge&logo=github&logoColor=white
-[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
-[native-shield]: https://img.shields.io/badge/Core-C99%20%2F%20C%2B%2B20-00599C.svg?style=for-the-badge&logo=c&logoColor=white
-[python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?style=for-the-badge&logo=python&logoColor=white
-[license-shield]: https://img.shields.io/badge/license-GPL--3.0--only-blue.svg?style=for-the-badge
+[native-shield]: https://img.shields.io/badge/Native-C99%20%2F%20C%2B%2B20-00599C?style=for-the-badge&logo=c&logoColor=white
+[rust-shield]: https://img.shields.io/badge/Rust-2021-CE422B?style=for-the-badge&logo=rust&logoColor=white
+[python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white
+[node-shield]: https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white
+[cargo-shield]: https://img.shields.io/crates/v/webaiprovider?label=Cargo&style=for-the-badge&logo=rust&logoColor=white&color=CE422B
+[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
+[npm-shield]: https://img.shields.io/npm/v/webaiprovider?label=npm&style=for-the-badge&logo=npm&logoColor=white&color=CB3837
+[ts-shield]: https://img.shields.io/badge/Types-TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white
+[license-shield]: https://img.shields.io/badge/License-GPL--3.0--only-007EC6?style=for-the-badge
 [sponsor-shield]: https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white
-[sponsor-url]: https://github.com/sponsors/TahsinCr
+
 [ci-url]: https://github.com/TahsinCr/webai-provider/actions/workflows/ci.yml
-[pypi-url]: https://pypi.org/project/webai-provider/
+[rust-url]: https://www.rust-lang.org/
 [python-url]: https://www.python.org/downloads/
+[node-url]: https://nodejs.org/
+[cargo-url]: https://crates.io/crates/webaiprovider
+[cargo-auth-url]: https://crates.io/crates/webaiprovider-browser-auth
+[pypi-url]: https://pypi.org/project/webai-provider/
+[npm-url]: https://www.npmjs.com/package/webaiprovider
+[npm-auth-url]: https://www.npmjs.com/package/@webaiprovider/browser-auth
+[sponsor-url]: https://github.com/sponsors/TahsinCr
+
 [readme-en]: README.md
 [readme-tr]: README-TR.md
+[packages]: #пакеты-и-sdk
+[install]: #установка-и-сборка
+[quick-start]: #быстрый-старт
+[architecture]: #архитектура
+[security]: #безопасность-и-поведение
+[development]: #разработка-и-проверка
+[dependencies]: #зависимости-и-лицензия
 [docs]: docs/en/README.md
 [docs-tr]: docs/tr/README.md
 [arch-docs]: docs/en/native-core.md

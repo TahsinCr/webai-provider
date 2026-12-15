@@ -1,69 +1,89 @@
 [![CI][ci-shield]][ci-url]
-[![PyPI][pypi-shield]][pypi-url]
-[![C99 ABI / C++20][native-shield]][arch-docs]
+[![Native C99 / C++20][native-shield]][arch-docs]
+[![Rust 2021][rust-shield]][rust-url]
 [![Python 3.10+][python-shield]][python-url]
+[![Node.js 18+][node-shield]][node-url]
+[![Cargo][cargo-shield]][cargo-url]
+[![PyPI][pypi-shield]][pypi-url]
+[![npm][npm-shield]][npm-url]
+[![TypeScript Types][ts-shield]][npm-url]
 [![GPL-3.0-only][license-shield]][license]
 [![Sponsor][sponsor-shield]][sponsor-url]
 
 [English][readme-en] | **Türkçe** | [Русский][readme-ru]
 
-# WebAI Provider (`v3.0.1`)
+# WebAI Provider
 
-[Depo][repository] · [Değişiklik Günlüğü][changelog] · [Son Sürüm][releases] · [Yerel Çekirdek Mimarisi][arch-docs] · [GPL-3.0 Lisansı][license]
+[Depo][repository] · [Değişiklik Günlüğü][changelog] · [Son Sürüm][releases] · [Belgeler][docs] · [Mimari][arch-docs] · [GPL-3.0 Lisansı][license]
 
-**ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumları için ortak **C++20 / C99 ABI yerel çekirdek (`libwebaiprovider`)** üzerinde çalışan çok dilli istemciler: **C/C++20**, **Python** (`webai-provider`, asenkron & bloklayan), **Rust** (`webaiprovider`) ve **Node.js** (`webaiprovider`, N-API v8 + TypeScript), ayrıca tarayıcı profil keşfi ve çerez/CDP okuma için isteğe bağlı masaüstü **`browser-auth`** eklentileri.
+**ChatGPT, Claude, Gemini ve Grok web oturumları için C/C++20, Python, Rust ve Node.js genelinde ortak tek bir yerel çekirdek (`libwebaiprovider`).**
 
-> **[Türkçe belgeler][docs]** · **[English docs][docs-en]** — kurulum/derleme rehberleri, canlı sohbet akışı, model/proje yönetimi, [araçlar ve derin araştırma][tools-docs], [ses ve konuşmayı metne çevirme][audio-docs] ile çok dilli API başvurusu tüm bölümlerde **C → Python → Rust → Node.js** sırasıyla anlatılır.
+Her dilde kırılgan web protokollerini baştan yazmayın. WebAI Provider; yüksek performanslı **C++20 / C99 ABI yerel motorunu** **C/C++20**, **Python** (asenkron ve bloklayan), **Rust** (senkron ve çalışma zamanından bağımsız asenkron) ve **Node.js** (N-API v8 + TypeScript) için tutarlı SDK'larla birleştirir; yerel çerez ve CDP okuma için de isteğe bağlı masaüstü **`browser-auth`** eklentilerini sunar.
 
-> **Not:** Kullanılabilen modeller, özellikler ve kullanım sınırları web AI aboneliğinize ve hesap düzeyinize göre değişiklik gösterir. Sağlayıcıların web siteleri ve özel protokolleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır ve OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
+> **Kapsam notu:** WebAI Provider, web AI sohbet oturumları için bağımsız bir istemci kütüphanesidir. Kullanılabilen modeller, özellikler ve kullanım sınırları web AI aboneliğinize ve hesap düzeyinize bağlıdır. Sağlayıcı web siteleri ve özel web protokolleri önceden haber verilmeksizin değişebilir. Bu projenin OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
+
+[Paketler ve SDK'lar][packages] · [Kurulum ve Derleme][install] · [Hızlı Başlangıç][quick-start] · [Mimari][architecture] · [Güvenlik][security] · [Geliştirme][development] · [Bağımlılıklar][dependencies]
+
+---
+
+## Paketler ve SDK'lar
+
+Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini paylaşır. Masaüstü **browser-auth** eklentileri ayrı paketlenir; mobil ve sunucu derlemelerinde (`WP_BUILD_ADDONS=OFF`) SQLite veya tarayıcı bağımlılığı gerekmez.
+
+| Dil | Çekirdek Paket | Masaüstü `browser-auth` Eklentisi | Çalışma Zamanı / Standart |
+| --- | --- | --- | --- |
+| **C / C++20** | `libwebaiprovider` *(CMake statik/paylaşımlı)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
+| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | `bindings/python/browser-auth` | Python 3.10+ (senkron ve `asyncio`) |
+| **Rust** | [`webaiprovider`][cargo-url] *(crates.io)* | [`webaiprovider-browser-auth`][cargo-auth-url] | Rust 2021 (senkron ve runtime-bağımsız async) |
+| **Node.js** | [`webaiprovider`][npm-url] *(npm)* | [`@webaiprovider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
+
+> **[Türkçe belgeler][docs]** · **[English docs][docs-en]** — kurulum rehberleri, canlı akış, modeller, projeler, [araçlar ve derin araştırma][tools-docs], [ses ve konuşmayı metne çevirme][audio-docs] ile **C → Python → Rust → Node.js** sırasıyla çok dilli API başvurusu.
 
 ---
 
 ## Kurulum ve Derleme
 
-Dört dil hedefi de ortak `libwebaiprovider` (`v3.0.1`) tabanını kullanır. Masaüstü **browser-auth** eklentileri ayrı tutulur; mobil/sunucu derlemelerinde (`WP_BUILD_ADDONS=OFF`) SQLite veya tarayıcı bağımlılığı gerekmez.
-
-### 1. C (`C99 ABI` / `C++20` — CMake)
+### 1. C / C++20 (CMake)
 
 ```bash
 cmake --preset release
 cmake --build --preset release
-# Android/iOS veya sunucu için masaüstü eklentileri olmadan:
+
+# Android/iOS veya sunucu derlemelerinde masaüstü eklentilerini ve SQLite'ı dışarıda bırakın:
 cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_TESTS=OFF
 ```
 
-### 2. Python (`webai-provider` — Python 3.10+)
+### 2. Python
 
 ```bash
 pip install webai-provider
-# İsteğe bağlı yerel masaüstü tarayıcı profil ve çerez okuma eklentisi:
+# İsteğe bağlı yerel masaüstü tarayıcı profili ve çerez okuma eklentisi:
 pip install -e ./bindings/python/browser-auth
 ```
 
-### 3. Rust (`webaiprovider`)
-
-Güvenli üst seviye görünümleri ve ham `webaiprovider::sys` FFI arayüzünü tek crate içinde birleştirir; isteğe bağlı `webaiprovider-browser-auth` eklentisiyle birlikte gelir:
-
-```toml
-[dependencies]
-webaiprovider = { path = "bindings/rust/webaiprovider" }
-webaiprovider-browser-auth = { path = "bindings/rust/browser-auth" }
-```
-
-### 4. Node.js (`webaiprovider` — Node 18+)
-
-Saf C99 Node-API (`napi_async_work` + `napi_threadsafe_function`) köprüsü, TypeScript bildirimleri ve isteğe bağlı `@webaiprovider/browser-auth` eklentisi:
+### 3. Rust
 
 ```bash
-npm run build
-npm --prefix bindings/nodejs/browser-auth run build
+cargo add webaiprovider
+# İsteğe bağlı masaüstü tarayıcı çerez ve CDP okuma crate'i:
+cargo add webaiprovider-browser-auth
+```
+
+### 4. Node.js
+
+`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` ve `win32-x64` için hazır N-API ikili dosyalarıyla gelir (gerekirse CMake kaynak derlemesine otomatik düşer):
+
+```bash
+npm install webaiprovider
+# İsteğe bağlı masaüstü tarayıcı çerez ve CDP okuma eklentisi:
+npm install @webaiprovider/browser-auth
 ```
 
 ---
 
-## Hızlı Başlangıç (`C` → `Python` → `Rust` → `Node.js`)
+## Hızlı Başlangıç
 
-### 1. C (`C99 ABI`)
+### C (`C99 ABI`)
 
 ```c
 #include <stdio.h>
@@ -75,7 +95,7 @@ static int on_event(const wp_stream_event_t *ev, void *userdata) {
         fwrite(ev->text.data, 1, ev->text.len, stdout);
         fflush(stdout);
     }
-    return 0; /* 0 = devam; sıfır dışı = akışı iptal et (WP_ERR_CANCELLED) */
+    return 0; /* 0 = devam; sıfır dışı = iptal (WP_ERR_CANCELLED) */
 }
 
 int main(void) {
@@ -117,7 +137,7 @@ int main(void) {
 }
 ```
 
-### 2. Python (`AsyncWebAIProvider` ve `WebAIProvider`)
+### Python (`AsyncWebAIProvider` & `WebAIProvider`)
 
 ```python
 import asyncio
@@ -140,9 +160,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Bloklayan kodlarda `ChatGPTWebAIProvider(account)` arka plan olay döngüsü açmadan doğrudan çağıran thread üzerinde çalışır. Çerez şifre çözmesi engellendiğinde (ör. Windows v20 App-Bound Encryption) `WebAIAccount.from_login(provider)` veya `browser-auth` CDP okuma yolunu kullanın.
+Bloklayan kodda `ChatGPTWebAIProvider(account)` arka planda ayrı bir olay döngüsü başlatmadan doğrudan çağıran iş parçacığında çalışır. Diskten çerez çözme engellendiğinde (ör. Windows `v20` App-Bound Encryption), `WebAIAccount.from_login(provider)` veya `browser-auth` üzerinden CDP kullanın.
 
-### 3. Rust (`webaiprovider`)
+### Rust (`webaiprovider`)
 
 ```rust
 use webaiprovider::{
@@ -150,7 +170,7 @@ use webaiprovider::{
     StreamEventKind,
 };
 
-// Bloklayan kullanım (sıfır bağımlılık, çağıran thread):
+// Bloklayan (sıfır bağımlılık, çağıran iş parçacığı):
 let rt = Runtime::new()?;
 let account = Account::from_cookies(&rt, ProviderType::ChatGPT, &[("__Secure-next-auth.session-token", "<token>")])?;
 let mut client = Client::create(&rt, &account)?;
@@ -162,7 +182,7 @@ client.chats().send_stream("Merhaba!", &ChatSendOptions::default(), |ev| {
 })?;
 client.close()?;
 
-// Asenkron kullanım (motordan bağımsız: tokio, smol, async-std, tauri vb. hepsinde çalışır):
+// Asenkron (çalışma zamanından bağımsız: tokio, smol, async-std, tauri vb.):
 let async_client = AsyncClient::create(&rt, &account)?;
 async_client.open().await?;
 let mut stream = async_client.chats().stream("Merhaba!", &AsyncChatSendOptions::default());
@@ -173,13 +193,15 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### 4. Node.js (`webaiprovider`)
+### Node.js (`webaiprovider`)
 
-```js
+```ts
 import { Account, Client, ProviderType, Runtime, StreamEventKind } from "webaiprovider";
 
 const runtime = new Runtime(0);
-const account = new Account(runtime, ProviderType.ChatGPT, { "__Secure-next-auth.session-token": "<token>" });
+const account = new Account(runtime, ProviderType.ChatGPT, {
+  "__Secure-next-auth.session-token": "<token>",
+});
 const client = new Client(runtime, account);
 
 await client.open();
@@ -191,52 +213,46 @@ await client.close();
 
 ---
 
-## Temel Mimari ve Özellikler
+## Mimari
 
-- **Ortak C99 / C++20 Tabanı (`libwebaiprovider`):**
-  - Yerel `Runtime` (`CURLSH*` paylaşılan bağlantı/DNS/çerez havuzu), hiyerarşik `CancelToken` (`curl_multi_wakeup()` anlık kesme), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` ve origin-sınırlı `Client` yaşam döngüsü.
-  - **ChatGPT** (SSE + C99 Sentinel PoW/FNV-1a/XOR), **Claude** (SSE + org keşfi), **Gemini** (UTF-16 JSPB + anti-XSSI öneki) ve **Grok** (NDJSON) için yerel C++20 motorları; `BoundedCache` (`300 sn` TTL) + `SingleFlight` model kataloğu, sayfalı `chats` CRUD & dallandırma, `projects.list_page`, `audio.limits` ve `research.cancel`.
-  - HTTP’den bağımsız artımlı `SseDecoder`, `JspbDecoder`, sınırlı `lz4_compress` / `lz4_decompress`, `parse_retry_after_ms`, origin-sabitli HTTP & WebSocket motorları (`wp_transport_*`, `wp_ws_*`), özel `wp_allocator_t` ve `wp_transport_vtable_t`.
+- **Ortak C99 / C++20 Çekirdeği (`libwebaiprovider`):**
+  - Yerel `Runtime` (`CURLSH*` paylaşımlı bağlantı/DNS/çerez havuzu), hiyerarşik `CancelToken` (`curl_multi_wakeup()` anlık iptal), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` ve kökene bağlı `Client` yaşam döngüsü (`Created` → `Opening` → `Open` → `Closing` → `Closed`).
+  - **ChatGPT** (SSE + C99 Sentinel PoW/FNV-1a/XOR), **Claude** (SSE + organizasyon keşfi), **Gemini** (UTF-16 JSPB + anti-XSSI öneki) ve **Grok** (NDJSON) için ortak `BoundedCache` + `SingleFlight` model kataloğu, sayfalanmış `chats` CRUD ve dallanma, `projects.list_page`, `audio.limits` ve `research.cancel`.
+  - Bağımsız artımlı `SseDecoder` ve `JspbDecoder`, sınırlı `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, kökene sabitlenmiş HTTP ve WebSocket taşıma katmanı (`wp_transport_*`, RFC 6455 ham yedekli `wp_ws_*`) ile takılabilir `wp_allocator_t` / `wp_transport_vtable_t`.
 - **İsteğe Bağlı `browser-auth` Masaüstü Eklentileri:**
-  - Profil keşfi (`list_profiles`), Chromium `Local State` & Firefox SQLite anlık çerez okuma (`extract_cookies`, `extract_cookies_from_profile`) ve loopback CDP canlı çerez çekimi (`cdp_extract_cookies`) C, Python, Rust ve Node.js için sunulur.
-- **Yüksek Seviye Python SDK (`webai-provider`):**
-  - Derlenmişse `webaiprovider._core` hızlandırmasını kullanan eşdeğer senkron (`WebAIProvider`) ve asenkron (`AsyncWebAIProvider`) API: `Chat` / `Message` / `Response` / `ResponseParts` (`ThinkingPart`, `ToolPart`, `TextPart`), `MessageOperation` (`wait_for()`, `OperationHooks`), `chat.move_to()`, `get_with_responses()`, tam `Project` & `project.attachments` CRUD, `flowevent` tabanlı `EventBus` / `AsyncEventBus`, `WebSearchTool` / `ImageGenerationTool` / `DeepResearchTool` (`start_research()`, `wait_research()`, `Artifact`) ve sıfır bağımlılıklı `provider.audio` konuşmayı metne çevirme ([Ses belgeleri][audio-docs]).
+  - C, Python, Rust ve Node.js'te profil keşfi (`list_profiles`), Chromium `Local State` ve Firefox SQLite anlık görüntü çerez çıkarma (`extract_cookies`, `extract_cookies_from_profile`) ve canlı loopback CDP çerez yakalama (`cdp_extract_cookies`).
+- **Yüksek Seviyeli Python SDK (`webai-provider`):**
+  - Derlendiğinde `webaiprovider._core` ile hızlanan çift senkron (`WebAIProvider`) ve asenkron (`AsyncWebAIProvider`) nesne yönelimli API; `Chat` / `Message` / `Response` / `ResponseParts`, `MessageOperation`, tam `Project` ve `project.attachments` CRUD, `flowevent` tabanlı `EventBus` / `AsyncEventBus`, `WebSearchTool` / `ImageGenerationTool` / `DeepResearchTool` ve sıfır bağımlılıklı `provider.audio` konuşmadan metne çevirme ([Ses belgeleri][audio-docs]).
+
+Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma Katmanı ve Hatalar][events-docs] belgelerine bakın.
 
 ---
 
-## Alt Seviye Transport ve Frame Çözücüler
+## Güvenlik ve Davranış
 
-Tüm bağlamalar origin-sınırlı istemci yapılandırması (`verify_tls`, `allow_private_ips`, zaman aşımları, proxy) ile bağımsız `SseDecoder` / `JspbDecoder` çözücüleri sunar. Python’da `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`) yol doğrulaması, DNS sabitleme ve hesap başına hız sınırı izolasyonu sağlar; C’de `include/webaiprovider/transport.h` doğrudan `wp_transport_*`, `wp_ws_*` ve `wp_transport_vtable_t` erişimi verir.
-
-Ayrıntılar için [05 · Hatalar, Transport ve Olaylar][events-docs] rehberine bakın.
-
----
-
-## Güvenlik ve Çalışma Biçimi
-
-- Tarayıcı kimlik bilgileri yalnızca yerel olarak okunur; hiçbir veri üçüncü taraf bir SiopeChat sunucusuna iletilmez.
-- Çerez dosyalarını (`FileCredentialStore` atomik olarak `0o600` yazar) ve token’ları günlüklerden ve kaynak kontrolünden uzak tutun.
-- İndiriciler yalnızca herkese açık hedeflere bağlanır, çözümlenen IP’yi sabitler ve yönlendirmeleri (`3xx`) reddeder.
-- `HTTP 429` (`RateLimited`) veya `POST` mutasyonları kendiliğinden tekrarlanmaz; yeniden denemeden önce `message_submitted == false` / `RequestNotSentError` kontrol edin.
+- Tarayıcı kimlik bilgileri yalnızca yerel makinede okunur; hiçbir üçüncü parti sunucuya kimlik bilgisi veya mesaj gönderilmez.
+- Çerez dosyalarını (`FileCredentialStore` dosyaları atomik olarak `0o600` ile yazar) ve belirteçleri günlüklerden ve kaynak kod deposundan uzak tutun.
+- İndirme ve taşıma katmanı genel hedefleri doğrular, çözümlenen DNS adresini sabitler ve yönlendirmeleri (`3xx`) reddeder.
+- `libwebaiprovider` ve `webai-provider`, `HTTP 429` (`RateLimited`) veya `POST` isteklerini körü körüne yeniden denemez; yeniden denemeden önce `message_submitted == false` / `RequestNotSentError` bilgisini kontrol edin.
 
 ---
 
 ## Geliştirme ve Doğrulama
 
 ```bash
-# Yerel C99 / C++20 derleme, testler ve çevrimdışı C99 benchmarkları
+# Yerel C99 / C++20 derleme, testler ve çevrimdışı C99 benchmark'lar
 cmake --preset release && cmake --build --preset release
 ctest --preset release --output-on-failure
 ./build/release/wp_benchmarks --quick
 
-# Python biçim, statik denetim, testler ve paket kontrolü
+# Python lint, biçimlendirme, birim testleri ve paketleme kontrolleri
 ruff check .
 ruff format --check .
 python run_tests.py
 python -m build --sdist --wheel && twine check dist/*
 
-# Rust ve Node.js testleri
-cargo test
+# Rust ve Node.js test paketleri
+cargo test --workspace
 npm test && npm --prefix bindings/nodejs/browser-auth test
 ```
 
@@ -246,23 +262,43 @@ npm test && npm --prefix bindings/nodejs/browser-auth test
 
 ## Bağımlılıklar ve Lisans
 
-- **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (curl-impersonate), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(yalnızca isteğe bağlı masaüstü `browser_auth` için)*.
+- **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (veya `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(yalnızca isteğe bağlı masaüstü `browser_auth` için)*.
 - **Python (`webai-provider`):** `curl-cffi`, `orjson`, `lz4`, `browser-cookie3`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo].
 
 **GPL-3.0-only** ile lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 
 [ci-shield]: https://img.shields.io/github/actions/workflow/status/TahsinCr/webai-provider/ci.yml?branch=main&event=push&label=CI&style=for-the-badge&logo=github&logoColor=white
-[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white
-[native-shield]: https://img.shields.io/badge/Core-C99%20%2F%20C%2B%2B20-00599C.svg?style=for-the-badge&logo=c&logoColor=white
-[python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?style=for-the-badge&logo=python&logoColor=white
-[license-shield]: https://img.shields.io/badge/license-GPL--3.0--only-blue.svg?style=for-the-badge
+[native-shield]: https://img.shields.io/badge/Native-C99%20%2F%20C%2B%2B20-00599C?style=for-the-badge&logo=c&logoColor=white
+[rust-shield]: https://img.shields.io/badge/Rust-2021-CE422B?style=for-the-badge&logo=rust&logoColor=white
+[python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white
+[node-shield]: https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white
+[cargo-shield]: https://img.shields.io/crates/v/webaiprovider?label=Cargo&style=for-the-badge&logo=rust&logoColor=white&color=CE422B
+[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
+[npm-shield]: https://img.shields.io/npm/v/webaiprovider?label=npm&style=for-the-badge&logo=npm&logoColor=white&color=CB3837
+[ts-shield]: https://img.shields.io/badge/Types-TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white
+[license-shield]: https://img.shields.io/badge/License-GPL--3.0--only-007EC6?style=for-the-badge
 [sponsor-shield]: https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white
-[sponsor-url]: https://github.com/sponsors/TahsinCr
+
 [ci-url]: https://github.com/TahsinCr/webai-provider/actions/workflows/ci.yml
-[pypi-url]: https://pypi.org/project/webai-provider/
+[rust-url]: https://www.rust-lang.org/
 [python-url]: https://www.python.org/downloads/
+[node-url]: https://nodejs.org/
+[cargo-url]: https://crates.io/crates/webaiprovider
+[cargo-auth-url]: https://crates.io/crates/webaiprovider-browser-auth
+[pypi-url]: https://pypi.org/project/webai-provider/
+[npm-url]: https://www.npmjs.com/package/webaiprovider
+[npm-auth-url]: https://www.npmjs.com/package/@webaiprovider/browser-auth
+[sponsor-url]: https://github.com/sponsors/TahsinCr
+
 [readme-en]: README.md
 [readme-ru]: README-RU.md
+[packages]: #paketler-ve-sdklar
+[install]: #kurulum-ve-derleme
+[quick-start]: #hızlı-başlangıç
+[architecture]: #mimari
+[security]: #güvenlik-ve-davranış
+[development]: #geliştirme-ve-doğrulama
+[dependencies]: #bağımlılıklar-ve-lisans
 [docs]: docs/tr/README.md
 [docs-en]: docs/en/README.md
 [arch-docs]: docs/tr/native-core.md
