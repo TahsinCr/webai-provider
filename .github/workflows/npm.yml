@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@3872b89029c641bf2e5fd3845142b5b012a4d349 # v6.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -98,7 +98,6 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_TOOLCHAIN_FILE="$env:CMAKE_TOOLCHAIN_FILE" `
             -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TARGET_TRIPLET" `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded`$<$<CONFIG:Debug>:Debug>DLL" `
             -DWP_BUILD_TESTS=OFF `
             -DWP_BUILD_BENCHMARKS=OFF `
             -DWP_BUILD_SHARED=OFF `
@@ -137,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@3872b89029c641bf2e5fd3845142b5b012a4d349 # v6.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
