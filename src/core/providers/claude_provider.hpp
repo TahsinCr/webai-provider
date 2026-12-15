@@ -6,7 +6,6 @@
 #include <string>
 
 #include "core/concurrency/bounded_cache.hpp"
-#include "core/concurrency/single_flight.hpp"
 #include "core/providers/common.hpp"
 #include "core/providers/provider_engine.hpp"
 
@@ -81,8 +80,7 @@ private:
     mutable std::mutex mu_;
     std::string org_uuid_;
 
-    wp::core::concurrency::SingleFlight<std::string, std::string> catalog_flight_;
-    wp::core::concurrency::BoundedCache<std::string, std::string> cache_;
+    ModelCatalog catalog_;
     wp::core::concurrency::BoundedCache<std::string, std::string> continuations_;
 };
 

@@ -6,8 +6,6 @@
 #include <optional>
 #include <string>
 
-#include "core/concurrency/bounded_cache.hpp"
-#include "core/concurrency/single_flight.hpp"
 #include "core/providers/common.hpp"
 #include "core/providers/provider_engine.hpp"
 
@@ -98,8 +96,7 @@ private:
     std::string access_token_;
     std::optional<BranchTarget> pending_branch_;
 
-    wp::core::concurrency::SingleFlight<std::string, std::string> catalog_flight_;
-    wp::core::concurrency::BoundedCache<std::string, std::string> cache_;
+    ModelCatalog catalog_;
 };
 
 }  // namespace wp::core::providers

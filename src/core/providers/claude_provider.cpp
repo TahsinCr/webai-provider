@@ -73,7 +73,6 @@ ClaudeProviderEngine::ClaudeProviderEngine(
     : origin_(std::move(origin)),
       cookies_(std::move(cookies)),
       transport_(transport),
-      cache_(32, 512 * 1024, std::chrono::seconds(300)),
       continuations_(128, 64 * 1024, std::chrono::seconds(300)) {}
 
 std::vector<std::pair<std::string, std::string>> ClaudeProviderEngine::default_headers(bool sse) const {
@@ -162,7 +161,7 @@ wp_status_t ClaudeProviderEngine::close(wp_error_t *) {
         std::lock_guard<std::mutex> lock(mu_);
         org_uuid_.clear();
     }
-    cache_.clear();
+    catalog_.clear();
     continuations_.clear();
     return WP_OK;
 }
@@ -172,64 +171,14 @@ wp_status_t ClaudeProviderEngine::list_models(
     std::string &out_json,
     wp_error_t *err
 ) {
-    std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
-
-    if (!force_refresh) {
-        if (auto cached = cache_.get("models")) {
-            out_json = std::move(*cached);
-            return WP_OK;
-        }
-    }
-
-    wp_status_t inner_rc = WP_OK;
-    wp_error_t local_err;
-    wp_error_init(&local_err);
-    auto res = catalog_flight_.execute(
-        "models",
-        nullptr,
-        [&](const std::shared_ptr<wp::core::concurrency::CancelTokenState> &) -> std::optional<std::string> {
-            HttpRespGuard resp;
-            inner_rc = http_send_raw(
-                transport_.handle,
-                "GET",
-                base + "/model_selector/chat",
-                default_headers(false),
-                cookies_,
-                {},
-                true,
-                nullptr,
-                resp,
-                nullptr,
-                &local_err
-            );
-            if (inner_rc != WP_OK) return std::nullopt;
-            std::string body(resp.text());
-            if (!json::JsonDoc::parse(body, &local_err).has_value()) {
-                inner_rc = WP_ERR_PROVIDER;
-                return std::nullopt;
-            }
-            cache_.put("models", body, body.size());
-            return body;
-        }
-    );
-    if (res.outcome != wp::core::concurrency::FlightOutcome::COMPLETED || !res.value.has_value()) {
-        if (err && local_err.status != WP_OK) {
-            set_error(
-                err,
-                local_err.status,
-                local_err.message ? std::string_view(local_err.message, local_err.message_len)
-                                  : "Failed to load Claude models",
-                "claude",
-                local_err.http_status
-            );
-        }
-        wp_error_reset(&local_err);
-        return inner_rc != WP_OK ? inner_rc : WP_ERR_PROVIDER;
-    }
-    wp_error_reset(&local_err);
-    out_json = std::move(*res.value);
-    return WP_OK;
+    return catalog_.load(force_refresh, "claude", out_json, err, [&](HttpRespGuard &resp, wp_error_t *error) {
+        const auto base = org_base(error);
+        if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+        return http_send_raw(
+            transport_.handle, "GET", base + "/model_selector/chat", default_headers(false),
+            cookies_, {}, true, nullptr, resp, nullptr, error
+        );
+    });
 }
 
 wp_status_t ClaudeProviderEngine::list_chats(

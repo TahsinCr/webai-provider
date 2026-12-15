@@ -155,6 +155,77 @@ std::optional<wp::core::json::JsonDoc> http_send_json(
     return wp::core::json::JsonDoc::parse(resp.text(), err);
 }
 
+struct ModelCatalog::Result {
+    std::string body;
+    wp_status_t status = WP_OK;
+    wp_error_t error{};
+    Result() { wp_error_init(&error); }
+    ~Result() { wp_error_reset(&error); }
+};
+
+ModelCatalog::Snapshot ModelCatalog::current_locked() {
+    if (cached_ && Clock::now() >= expiry_) cached_.reset();
+    return cached_;
+}
+
+void ModelCatalog::clear() {
+    std::lock_guard lock(mu_);
+    ++generation_;
+    cached_.reset();
+}
+
+wp_status_t ModelCatalog::load(
+    bool refresh, std::string_view provider, std::string &out, wp_error_t *err, const Fetch &fetch
+) {
+    uint64_t generation;
+    Snapshot hit;
+    {
+        std::lock_guard lock(mu_);
+        generation = generation_;
+        if (!refresh) hit = current_locked();
+    }
+    if (hit) {
+        out = hit->body;
+        return WP_OK;
+    }
+    auto flight = requests_.execute(generation, nullptr, [&](const auto &) -> Snapshot {
+        if (!refresh) {
+            std::lock_guard lock(mu_);
+            if (generation == generation_) {
+                if (auto cached = current_locked()) return cached;
+            }
+        }
+        auto result = std::make_shared<Result>();
+        HttpRespGuard response;
+        result->status = fetch(response, &result->error);
+        if (result->status != WP_OK) return result;
+        if (!json::JsonDoc::parse(response.text(), &result->error)) {
+            result->status = WP_ERR_PROVIDER;
+            return result;
+        }
+        result->body = response.text();
+        std::lock_guard lock(mu_);
+        // A request from a closed session must not populate a reopened one.
+        if (generation == generation_) {
+            cached_ = result->body.size() <= 512 * 1024 ? result : nullptr;
+            expiry_ = Clock::now() + std::chrono::seconds(300);
+        }
+        return result;
+    });
+    if (!flight.value) return set_error(err, WP_ERR_PROVIDER, "Failed to load models", provider);
+    const auto &result = **flight.value;
+    if (result.status != WP_OK) {
+        const auto &e = result.error;
+        return set_error(
+            err, result.status, e.message ? std::string_view(e.message, e.message_len) : "Failed to load models",
+            provider, e.http_status, e.retry_after_ms, e.message_submitted,
+            static_cast<wp_capability_t>(e.capability), e.fatal != 0
+        );
+    }
+    out = result.body;
+    return WP_OK;
+}
+
 StreamEventEmitter::StreamEventEmitter(wp_stream_event_cb cb, void *userdata)
     : cb_(cb), userdata_(userdata), machine_(wp::core::make_operation_machine()) {}
 

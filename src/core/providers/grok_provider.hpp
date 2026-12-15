@@ -6,7 +6,6 @@
 #include <string_view>
 
 #include "core/concurrency/bounded_cache.hpp"
-#include "core/concurrency/single_flight.hpp"
 #include "core/providers/common.hpp"
 #include "core/providers/provider_engine.hpp"
 
@@ -92,8 +91,6 @@ private:
     std::string origin_;
     std::map<std::string, std::string> cookies_;
     TransportGuard transport_;
-    wp::core::concurrency::SingleFlight<std::string, std::string> catalog_flight_;
-    wp::core::concurrency::BoundedCache<std::string, std::string> cache_;
     wp::core::concurrency::BoundedCache<std::string, std::string> continuations_;
 };
 

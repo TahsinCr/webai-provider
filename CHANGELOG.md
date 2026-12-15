@@ -16,6 +16,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Start a fresh request when all previous callers have cancelled, even while the old request is still unwinding. Avoid per-waiter tracking allocations and move the result to its last reader.
 - Skip full cache sweeps until an entry can expire, prevent byte-counter overflow and account for the size of Gemini continuation metadata.
+- Share model responses and error details between concurrent ChatGPT and Claude readers. Keep a valid catalog on a failed refresh, isolate reopened sessions and avoid redundant caching of built-in Gemini and Grok catalogs.
 
 ## [3.0.1] - 2026-12-15
 

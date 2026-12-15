@@ -90,7 +90,6 @@ GeminiProviderEngine::GeminiProviderEngine(
     : origin_(std::move(origin)),
       cookies_(std::move(cookies)),
       transport_(transport),
-      cache_(32, 256 * 1024, std::chrono::seconds(300)),
       metadata_(128, 128 * 1024, std::chrono::seconds(1800)) {}
 
 std::vector<std::pair<std::string, std::string>> GeminiProviderEngine::default_headers() const {
@@ -130,7 +129,6 @@ wp_status_t GeminiProviderEngine::close(wp_error_t *) {
         bl_.clear();
         sid_.clear();
     }
-    cache_.clear();
     metadata_.clear();
     return WP_OK;
 }
@@ -197,27 +195,11 @@ wp_status_t GeminiProviderEngine::call_batchexecute(
 }
 
 wp_status_t GeminiProviderEngine::list_models(
-    bool force_refresh,
+    bool,
     std::string &out_json,
     wp_error_t *
 ) {
-    if (!force_refresh) {
-        if (auto cached = cache_.get("models")) {
-            out_json = std::move(*cached);
-            return WP_OK;
-        }
-    }
-    auto res = catalog_flight_.execute(
-        "models",
-        nullptr,
-        [&](const std::shared_ptr<wp::core::concurrency::CancelTokenState> &) -> std::optional<std::string> {
-            std::string body =
-                R"({"default_model":"gemini-2.5-flash","models":[{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash"},{"id":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"id":"gemini-2.0-flash","name":"Gemini 2.0 Flash"}]})";
-            cache_.put("models", body, body.size());
-            return body;
-        }
-    );
-    out_json = *res.value;
+    out_json = R"({"default_model":"gemini-2.5-flash","models":[{"id":"gemini-2.5-flash","name":"Gemini 2.5 Flash"},{"id":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"id":"gemini-2.0-flash","name":"Gemini 2.0 Flash"}]})";
     return WP_OK;
 }
 

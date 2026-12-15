@@ -222,7 +222,7 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
             return {200, "application/json", R"({"accessToken":"tok-gpt"})"};
         }
         if (req.method == "GET" && req.path == "/backend-api/models") {
-            models_hits.fetch_add(1);
+            if (++models_hits == 3) return {429, "application/json", "{}"};
             assert(req.headers.count("authorization") &&
                    req.headers.at("authorization") == "Bearer tok-gpt");
             return {200, "application/json", R"({"models":[{"slug":"gpt-5","title":"GPT-5"}]})"};
@@ -286,6 +286,10 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(models_hits.load() == 1);
     auto m3 = cli.models().list(true).value();
     assert(models_hits.load() == 2);
+    auto failed = cli.models().list(true);
+    assert(!failed.has_value() && failed.error().status == WP_ERR_RATE_LIMITED);
+    assert(failed.error().http_status == 429 && failed.error().message_submitted == WP_TRISTATE_FALSE);
+    assert(cli.models().list(false).value() == m3 && models_hits.load() == 3);
 
     // CRUD + Branch + Projects + Audio Limits
     assert(cli.chats().list_page().value().find("gpt-c1") != std::string::npos);

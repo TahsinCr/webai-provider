@@ -7,7 +7,6 @@
 #include <string>
 
 #include "core/concurrency/bounded_cache.hpp"
-#include "core/concurrency/single_flight.hpp"
 #include "core/providers/common.hpp"
 #include "core/providers/provider_engine.hpp"
 
@@ -93,8 +92,6 @@ private:
     std::string sid_;         // FdrFJe
     std::uint64_t reqid_ = 100000;
 
-    wp::core::concurrency::SingleFlight<std::string, std::string> catalog_flight_;
-    wp::core::concurrency::BoundedCache<std::string, std::string> cache_;
     wp::core::concurrency::BoundedCache<std::string, std::array<std::string, 3>> metadata_;
 };
 

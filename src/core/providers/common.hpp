@@ -1,14 +1,19 @@
 #ifndef WEBAIPROVIDER_CORE_PROVIDERS_COMMON_HPP
 #define WEBAIPROVIDER_CORE_PROVIDERS_COMMON_HPP
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "core/concurrency/single_flight.hpp"
 #include "core/json/json.hpp"
 #include "core/state_machine.hpp"
 #include "webaiprovider/webaiprovider.h"
@@ -88,6 +93,26 @@ std::optional<wp::core::json::JsonDoc> http_send_json(
     wp_cancel_token_t *cancel,
     wp_error_t *err
 );
+
+class ModelCatalog {
+public:
+    using Fetch = std::function<wp_status_t(HttpRespGuard &, wp_error_t *)>;
+    wp_status_t load(
+        bool refresh, std::string_view provider, std::string &out, wp_error_t *err, const Fetch &fetch
+    );
+    void clear();
+
+private:
+    struct Result;
+    using Snapshot = std::shared_ptr<const Result>;
+    using Clock = std::chrono::steady_clock;
+    Snapshot current_locked();
+    std::mutex mu_;
+    Snapshot cached_;
+    Clock::time_point expiry_{};
+    uint64_t generation_ = 0;
+    concurrency::SingleFlight<uint64_t, Snapshot> requests_;
+};
 
 class StreamEventEmitter {
 public:

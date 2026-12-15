@@ -201,7 +201,6 @@ GrokProviderEngine::GrokProviderEngine(
     : origin_(std::move(origin)),
       cookies_(std::move(cookies)),
       transport_(transport),
-      cache_(32, 256 * 1024, std::chrono::seconds(300)),
       continuations_(128, 64 * 1024, std::chrono::seconds(300)) {}
 
 std::vector<std::pair<std::string, std::string>> GrokProviderEngine::default_headers(bool stream) const {
@@ -224,33 +223,16 @@ wp_status_t GrokProviderEngine::open(wp_error_t *err) {
 }
 
 wp_status_t GrokProviderEngine::close(wp_error_t *) {
-    cache_.clear();
     continuations_.clear();
     return WP_OK;
 }
 
 wp_status_t GrokProviderEngine::list_models(
-    bool force_refresh,
+    bool,
     std::string &out_json,
     wp_error_t *
 ) {
-    if (!force_refresh) {
-        if (auto cached = cache_.get("models")) {
-            out_json = std::move(*cached);
-            return WP_OK;
-        }
-    }
-    auto res = catalog_flight_.execute(
-        "models",
-        nullptr,
-        [&](const std::shared_ptr<wp::core::concurrency::CancelTokenState> &) -> std::optional<std::string> {
-            std::string body =
-                R"({"default_model":"grok-3","models":[{"id":"grok-3","name":"Grok 3"},{"id":"grok-3-mini","name":"Grok 3 Mini"}]})";
-            cache_.put("models", body, body.size());
-            return body;
-        }
-    );
-    out_json = *res.value;
+    out_json = R"({"default_model":"grok-3","models":[{"id":"grok-3","name":"Grok 3"},{"id":"grok-3-mini","name":"Grok 3 Mini"}]})";
     return WP_OK;
 }
 
