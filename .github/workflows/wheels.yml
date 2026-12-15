@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: read
 
@@ -58,8 +62,10 @@ jobs:
           apk add --no-cache cmake git curl-dev lz4-dev openssl-dev;
         elif command -v apt-get >/dev/null 2>&1; then
           apt-get update && apt-get install -y cmake git libcurl4-openssl-dev liblz4-dev libssl-dev;
-        fi
-      CIBW_ENVIRONMENT_LINUX: WP_ALLOW_FETCH_DEPS=1
+        fi &&
+        cmake -S . -B /tmp/wp_core -DCMAKE_BUILD_TYPE=Release -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWP_ALLOW_FETCH_DEPS=ON &&
+        cmake --build /tmp/wp_core --target webaiprovider_static --parallel
+      CIBW_ENVIRONMENT_LINUX: WP_ALLOW_FETCH_DEPS=1 WP_CORE_LIB_DIR=/tmp/wp_core
       CIBW_TEST_COMMAND_LINUX: >-
         python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
       CIBW_TEST_COMMAND_MACOS: >-
@@ -71,14 +77,36 @@ jobs:
       - name: Install native core build dependencies (macOS)
         if: startsWith(matrix.target, 'macos-')
         run: |
-          brew install cmake lz4 yyjson openssl@3
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          if [ ! -d "$(brew --prefix openssl@3 2>/dev/null)" ]; then
+            brew install openssl@3
+          fi
+          if [ ! -d "$(brew --prefix lz4 2>/dev/null)" ]; then
+            brew install lz4
+          fi
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
           LZ4_PREFIX="$(brew --prefix lz4)"
-          YYJSON_PREFIX="$(brew --prefix yyjson)"
-          PREFIX_PATHS="${OPENSSL_PREFIX}:${LZ4_PREFIX}:${YYJSON_PREFIX}"
-          INC_DIRS="${OPENSSL_PREFIX}/include:${LZ4_PREFIX}/include:${YYJSON_PREFIX}/include"
-          LIB_DIRS="${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib:${YYJSON_PREFIX}/lib"
-          echo "CIBW_ENVIRONMENT_MACOS=WP_ALLOW_FETCH_DEPS=1 CMAKE_PREFIX_PATH=${PREFIX_PATHS} WP_EXTRA_INCLUDE_DIRS=${INC_DIRS} WP_EXTRA_LIB_DIRS=${LIB_DIRS}" >> "$GITHUB_ENV"
+          PREFIX_PATHS="${OPENSSL_PREFIX};${LZ4_PREFIX}"
+          INC_DIRS="${OPENSSL_PREFIX}/include:${LZ4_PREFIX}/include"
+          LIB_DIRS="${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib"
+          export MACOSX_DEPLOYMENT_TARGET=15.0
+          cmake -S . -B "$RUNNER_TEMP/wp_core" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DWP_BUILD_TESTS=OFF \
+            -DWP_BUILD_BENCHMARKS=OFF \
+            -DWP_BUILD_SHARED=OFF \
+            -DWP_BUILD_ADDONS=OFF \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DWP_ALLOW_FETCH_DEPS=ON \
+            -DCMAKE_PREFIX_PATH="$PREFIX_PATHS"
+          cmake --build "$RUNNER_TEMP/wp_core" --target webaiprovider_static --parallel
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 WP_ALLOW_FETCH_DEPS=1 WP_CORE_LIB_DIR=${RUNNER_TEMP}/wp_core WP_EXTRA_INCLUDE_DIRS=${INC_DIRS} WP_EXTRA_LIB_DIRS=${LIB_DIRS}" >> "$GITHUB_ENV"
       - name: Build and test platform wheels
         run: pipx run cibuildwheel==4.3.5 --output-dir wheelhouse
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
