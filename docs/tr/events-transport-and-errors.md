@@ -8,14 +8,14 @@ Bu bölüm dört dildeki birleşik hata taksonomisini ve güvenli yeniden deneme
 
 ## Konu Dizini
 
-- [Hata Taksonomisi ve Güvenli Kurtarma (`C` → `Python` → `Rust` → `Node.js`)](#hata-taksonomisi-ve-güvenli-kurtarma-c--python--rust--nodejs)
+- [Hata Taksonomisi ve Güvenli Kurtarma](#hata-taksonomisi-ve-güvenli-kurtarma)
   - [Diller Arası Hata Tablosu](#diller-arası-hata-tablosu)
   - [Güvenli Mutasyon ve Hız Sınırı Kurtarma Kuralı](#güvenli-mutasyon-ve-hız-sınırı-kurtarma-kuralı)
 - [Origin-Sınırlı HTTP ve WebSocket Transport](#origin-sınırlı-http-ve-websocket-transport)
   - [C99 Yerel Transport, `wp_transport_vtable_t` ve WebSocket (`wp_ws_*`)](#c99-yerel-transport-wp_transport_vtable_t-ve-websocket-wp_ws_)
   - [Python `provider.transport` (`TransportConfig`, `HTTPTransport`, `HttpSession`)](#python-providertransport-transportconfig-httptransport-httpsession)
   - [Rust ve Node.js İstemci Transport Yapılandırması](#rust-ve-nodejs-istemci-transport-yapılandırması)
-- [Artımlı Frame Çözücüler (`C` → `Python` → `Rust` → `Node.js`)](#artımlı-frame-çözücüler-c--python--rust--nodejs)
+- [Artımlı Frame Çözücüler](#artımlı-frame-çözücüler)
   - [`SseDecoder` (`SSEFrameDecoder`)](#ssedecoder-sseframedecoder)
   - [`JspbDecoder` (`JSPBFrameDecoder`)](#jspbdecoder-jspbframedecoder)
 - [Ortak Yardımcılar: LZ4, `Retry-After`, Sentinel ve C Ayırıcıları](#ortak-yardımcılar-lz4-retry-after-sentinel-ve-c-ayırıcıları)
@@ -24,7 +24,7 @@ Bu bölüm dört dildeki birleşik hata taksonomisini ve güvenli yeniden deneme
 
 ---
 
-## Hata Taksonomisi ve Güvenli Kurtarma (`C` → `Python` → `Rust` → `Node.js`)
+## Hata Taksonomisi ve Güvenli Kurtarma
 
 Tüm bağlamalar hataları aynı alan modeline eşler ve `http_status`, `retry_after`, `message_submitted` üç durumlu bilgisi, eksik `capability`, `provider` ve `code` alanlarını taşır:
 
@@ -191,7 +191,7 @@ async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
 
 ---
 
-## Artımlı Frame Çözücüler (`C` → `Python` → `Rust` → `Node.js`)
+## Artımlı Frame Çözücüler
 
 Frame çözücüler HTTP katmanından tamamen bağımsızdır ve parçalanmış UTF-8 baytlarını, `CR`/`LF`/`CRLF` sonlarını, çok satırlı `data:` alanlarını ve UTF-16 surrogate-pair JSPB uzunluklarını deterministik işler. Python’daki `SSEFrameDecoder` ve `JSPBFrameDecoder` derlenmişse doğrudan `webaiprovider._core` kullanır.
 

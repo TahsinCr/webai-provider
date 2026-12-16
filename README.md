@@ -37,7 +37,7 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (sync & runtime-agnostic async) |
 | **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
-> **[English documentation][docs]** · **[Türkçe belgeler][docs-tr]** — installation guides, streaming, models, projects, [tools & deep research][tools-docs], [audio & speech-to-text][audio-docs], and the full multi-language API reference in **C → Python → Rust → Node.js** order.
+> **[English documentation][docs]** · **[Türkçe belgeler][docs-tr]** — installation guides, streaming, models, projects, [tools & deep research][tools-docs], [audio & speech-to-text][audio-docs], and the full multi-language API reference for **C, Python, Rust, and Node.js**.
 
 ---
 

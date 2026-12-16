@@ -9,7 +9,7 @@
 ## Konu Dizini
 
 - [Sağlayıcılara Göre Araç Desteği](#sağlayıcılara-göre-araç-desteği)
-- [Araç Etkinleştirme ve Araştırma İptali (`C` → `Python` → `Rust` → `Node.js`)](#araç-etkinleştirme-ve-araştırma-iptali-c--python--rust--nodejs)
+- [Araç Etkinleştirme ve Araştırma İptali](#araç-etkinleştirme-ve-araştırma-iptali)
 - [Python Web Araması (`WebSearchTool`)](#python-web-araması-websearchtool)
 - [Python Görsel Üretimi ve Çıktılar (`ImageGenerationTool` ve `Artifact`)](#python-görsel-üretimi-ve-çıktılar-imagegenerationtool-ve-artifact)
 - [Python Derin Araştırma Yaşam Döngüsü (`DeepResearchTool` ve `GeminiDeepResearchTool`)](#python-derin-araştırma-yaşam-döngüsü-deepresearchtool-ve-geminideepresearchtool)
@@ -37,7 +37,7 @@ Sağlayıcılar istek atmadan önce seçilen aracı `wp_client_capabilities` / `
 
 ---
 
-## Araç Etkinleştirme ve Araştırma İptali (`C` → `Python` → `Rust` → `Node.js`)
+## Araç Etkinleştirme ve Araştırma İptali
 
 **C**, **Rust** ve **Node.js** gönderim ayarlarında `wp_tool_kind_t` / `ToolKind` verilir; alıntılar `WP_EVENT_SOURCE_DISCOVERED`, üretilen görseller/dosyalar `WP_EVENT_ARTIFACT_DISCOVERED`, Derin Araştırma planları ise `WP_EVENT_RESEARCH_PLAN_READY` / `WP_EVENT_RESEARCH_PROGRESS` olaylarıyla gelir. Aktif bir araştırmayı kimliğiyle (`session_id`) kesmek için `research.cancel` çağrılır:
 
@@ -209,7 +209,7 @@ async with AsyncGeminiWebAIProvider(account) as provider:
 
 `operation.stream()` akışında araştırma aşamaları `ResearchPlanReady(plan, state)` ve `ResearchProgressEvent(status, message, state)` olaylarıyla izlenir.
 
-### Çok Dilli Araştırma Yaşam Döngüsü (`C` → `Rust` → `Node.js`)
+### Çok Dilli Araştırma Yaşam Döngüsü
 
 Tam Derin Araştırma yaşam döngüsü (`start` → `approve` → `poll` → `cancel`) ve tur başı `tool_timeout_ms` tüm dillerde doğrudan `libwebaiprovider` üzerinde yürür:
 

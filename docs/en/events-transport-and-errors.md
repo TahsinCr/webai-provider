@@ -8,14 +8,14 @@ This chapter covers unified error classification and safe retry rules, low-level
 
 ## Contents
 
-- [Error Taxonomy and Safe Recovery (`C` → `Python` → `Rust` → `Node.js`)](#error-taxonomy-and-safe-recovery-c--python--rust--nodejs)
+- [Error Taxonomy and Safe Recovery](#error-taxonomy-and-safe-recovery)
   - [Cross-Language Error Table](#cross-language-error-table)
   - [Safe Mutation & Rate-Limit Recovery Rule](#safe-mutation--rate-limit-recovery-rule)
 - [Origin-Scoped HTTP & WebSocket Transport](#origin-scoped-http--websocket-transport)
   - [C99 Native Transport, `wp_transport_vtable_t` & WebSockets (`wp_ws_*`)](#c99-native-transport-wp_transport_vtable_t--websockets-wp_ws_)
   - [Python `provider.transport` (`TransportConfig`, `HTTPTransport`, `HttpSession`)](#python-providertransport-transportconfig-httptransport-httpsession)
   - [Rust & Node.js Client Transport Configuration](#rust--nodejs-client-transport-configuration)
-- [Incremental Frame Decoders (`C` → `Python` → `Rust` → `Node.js`)](#incremental-frame-decoders-c--python--rust--nodejs)
+- [Incremental Frame Decoders](#incremental-frame-decoders)
   - [`SseDecoder` (`SSEFrameDecoder`)](#ssedecoder-sseframedecoder)
   - [`JspbDecoder` (`JSPBFrameDecoder`)](#jspbdecoder-jspbframedecoder)
 - [Shared Utilities: LZ4, `Retry-After`, Sentinel & C Allocators](#shared-utilities-lz4-retry-after-sentinel--c-allocators)
@@ -24,7 +24,7 @@ This chapter covers unified error classification and safe retry rules, low-level
 
 ---
 
-## Error Taxonomy and Safe Recovery (`C` → `Python` → `Rust` → `Node.js`)
+## Error Taxonomy and Safe Recovery
 
 Every binding maps failures into the same canonical domain taxonomy carrying diagnostic metadata (`http_status`, `retry_after`, `message_submitted` tristate, missing `capability`, `provider`, and error `code`):
 
@@ -206,7 +206,7 @@ In Rust (`ClientOptions`) and Node.js (`Client` options), configure transport po
 
 ---
 
-## Incremental Frame Decoders (`C` → `Python` → `Rust` → `Node.js`)
+## Incremental Frame Decoders
 
 Frame decoders are completely decoupled from HTTP so you can feed arbitrary byte slices (`CR`, `LF`, `CRLF`, split multi-byte UTF-8 sequences, multiline `data:` fields, UTF-16 surrogate-pair JSPB lengths) deterministically. In Python, `SSEFrameDecoder` and `JSPBFrameDecoder` automatically delegate to `webaiprovider._core` when compiled.
 

@@ -37,7 +37,7 @@
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (sync и runtime-agnostic async) |
 | **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
-> **[Документация (EN)][docs]** · **[Документация (TR)][docs-tr]** — установка и сборка, стриминг, модели, проекты, [инструменты и Deep Research][tools-docs], [распознавание речи][audio-docs] и справочник API в порядке **C → Python → Rust → Node.js**.
+> **[Документация (EN)][docs]** · **[Документация (TR)][docs-tr]** — установка и сборка, стриминг, модели, проекты, [инструменты и Deep Research][tools-docs], [распознавание речи][audio-docs] и справочник API для **C, Python, Rust и Node.js**.
 
 ---
 

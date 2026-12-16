@@ -9,7 +9,7 @@ Pass explicit tool selection (`WebSearch`, `ImageGeneration`, `DeepResearch`) pe
 ## Contents
 
 - [Supported Tools by Provider](#supported-tools-by-provider)
-- [Enabling Tools & Cancelling Research (`C` → `Python` → `Rust` → `Node.js`)](#enabling-tools--cancelling-research-c--python--rust--nodejs)
+- [Enabling Tools & Cancelling Research](#enabling-tools--cancelling-research)
 - [Python Web Search (`WebSearchTool`)](#python-web-search-websearchtool)
 - [Python Image Generation & Artifacts (`ImageGenerationTool` & `Artifact`)](#python-image-generation--artifacts-imagegenerationtool--artifact)
 - [Python Deep Research Lifecycle (`DeepResearchTool` & `GeminiDeepResearchTool`)](#python-deep-research-lifecycle-deepresearchtool--geminideepresearchtool)
@@ -37,7 +37,7 @@ Providers validate requested tools against `wp_client_capabilities` / `provider.
 
 ---
 
-## Enabling Tools & Cancelling Research (`C` → `Python` → `Rust` → `Node.js`)
+## Enabling Tools & Cancelling Research
 
 In **C**, **Rust**, and **Node.js**, pass `wp_tool_kind_t` / `ToolKind` in send options; discovered citations arrive on `WP_EVENT_SOURCE_DISCOVERED` (`SourceDiscovered`), generated artifacts arrive on `WP_EVENT_ARTIFACT_DISCOVERED` (`ArtifactDiscovered`), and Deep Research events arrive on `WP_EVENT_RESEARCH_PLAN_READY` / `WP_EVENT_RESEARCH_PROGRESS`. You can cancel an active research session by ID via `research.cancel`:
 
@@ -265,7 +265,7 @@ async for event in op.stream():
 response = await op.wait()
 ```
 
-### Multi-Language Research Lifecycle (`C` → `Rust` → `Node.js`)
+### Multi-Language Research Lifecycle
 
 The full Deep Research lifecycle (`start` → `approve` → `poll` → `cancel`) plus per-turn `tool_timeout_ms` runs in `libwebaiprovider` across all bindings:
 

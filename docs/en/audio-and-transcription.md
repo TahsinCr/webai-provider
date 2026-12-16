@@ -10,8 +10,8 @@ Transcribe recorded audio (`bytes`, `Path`, or binary streams) and live micropho
 
 ## Contents
 
-- [Inspecting Provider Audio Limits (`C` → `Python` → `Rust` → `Node.js`)](#inspecting-provider-audio-limits-c--python--rust--nodejs)
-- [Speech-to-Text Across Languages (`C` → `Python` → `Rust` → `Node.js`)](#speech-to-text-across-languages-c--python--rust--nodejs)
+- [Inspecting Provider Audio Limits](#inspecting-provider-audio-limits)
+- [Speech-to-Text Across Languages](#speech-to-text-across-languages)
 - [Provider Comparison and Limits](#provider-comparison-and-limits)
 - [Python Speech-to-Text Guide (`provider.audio`)](#python-speech-to-text-guide-provideraudio)
   - [Quick Start (`transcribe()` on Files & Bytes — Async & Sync)](#quick-start-transcribe-on-files--bytes--async--sync)
@@ -22,7 +22,7 @@ Transcribe recorded audio (`bytes`, `Path`, or binary streams) and live micropho
 
 ---
 
-## Inspecting Provider Audio Limits (`C` → `Python` → `Rust` → `Node.js`)
+## Inspecting Provider Audio Limits
 
 Query the active client's supported audio formats, sample rate, byte limits, and duration limits at runtime:
 
@@ -63,7 +63,7 @@ console.log(limits.provider, limits.defaultSampleRate, limits.supportedFormats);
 
 ---
 
-## Speech-to-Text Across Languages (`C` → `Python` → `Rust` → `Node.js`)
+## Speech-to-Text Across Languages
 
 ### 1. C (`C99 ABI`)
 

@@ -8,11 +8,11 @@ Bu rehber **C**, **Python**, **Rust** ve **Node.js** üzerinde gerçek zamanlı 
 
 ## Konu Dizini
 
-- [Canlı Yanıt Akışı (`C` → `Python` → `Rust` → `Node.js`)](#canlı-yanıt-akışı-c--python--rust--nodejs)
+- [Canlı Yanıt Akışı](#canlı-yanıt-akışı)
   - [Ortak Akış Olayları ve İşlem Durumları](#ortak-akış-olayları-ve-işlem-durumları)
   - [Zamanlama Metrikleri (`wp_timing_snapshot_t` / `TimingSnapshot`)](#zamanlama-metrikleri-wp_timing_snapshot_t--timingsnapshot)
 - [İşbirlikli İptal ve Erken Sonlandırma](#işbirlikli-iptal-ve-erken-sonlandırma)
-- [Sohbet Yönetimi ve Dallandırma (`C` → `Python` → `Rust` → `Node.js`)](#sohbet-yönetimi-ve-dallandırma-c--python--rust--nodejs)
+- [Sohbet Yönetimi ve Dallandırma](#sohbet-yönetimi-ve-dallandırma)
 - [Python Yüksek Seviye Sohbet ve Operasyon Rehberi](#python-yüksek-seviye-sohbet-ve-operasyon-rehberi)
   - [Koleksiyon Sorguları (`list`, `find`, `search`, `first`, `last`, `single`) ve `get_with_responses`](#koleksiyon-sorguları-list-find-search-first-last-single-ve-get_with_responses)
   - [`chat.ask()`, `prepare()`, `move_to()`, `download()`, `Attachment` ve `Message`](#chatask-prepare-move_to-download-attachment-ve-message)
@@ -21,7 +21,7 @@ Bu rehber **C**, **Python**, **Rust** ve **Node.js** üzerinde gerçek zamanlı 
 
 ---
 
-## Canlı Yanıt Akışı (`C` → `Python` → `Rust` → `Node.js`)
+## Canlı Yanıt Akışı
 
 Tüm bağlamalar sağlayıcı yanıtlarını bellekte biriktirmeden parça parça iletir. Yeni sohbet açabilir (`chat_id` boş), mevcut sohbete devam edebilir (`chat_id = "..."`), geçici/gizli sohbet seçebilir (`temporary = 1` / `true`), model/efor belirtebilir veya bir `ToolKind` ekleyebilirsin.
 
@@ -271,7 +271,7 @@ C, Rust ve Node.js hiyerarşik `CancelToken` ağaçlarını `curl_multi_wakeup()
 
 ---
 
-## Sohbet Yönetimi ve Dallandırma (`C` → `Python` → `Rust` → `Node.js`)
+## Sohbet Yönetimi ve Dallandırma
 
 Ortak çekirdek katmanı sayfalı sohbet listeleme, JSON detayı çekme, ad değiştirme, silme ve dallandırmayı (ChatGPT & Gemini; desteklemeyenlerde `WP_ERR_FEATURE_UNAVAILABLE` / `FeatureUnavailable`) sunar.
 

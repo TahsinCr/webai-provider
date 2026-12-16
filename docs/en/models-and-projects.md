@@ -8,12 +8,12 @@ This guide explains how to discover models for an account, work with the 300-sec
 
 ## Contents
 
-- [Model Discovery & Cache Refresh (`C` → `Python` → `Rust` → `Node.js`)](#model-discovery--cache-refresh-c--python--rust--nodejs)
+- [Model Discovery & Cache Refresh](#model-discovery--cache-refresh)
   - [`MODEL_CATALOG_TTL = 300.0` Caching & SingleFlight Behavior](#model_catalog_ttl--3000-caching--singleflight-behavior)
 - [Python High-Level Model & Effort Selection](#python-high-level-model--effort-selection)
   - [`Models` Tiers (`AUTO`, `LOW`, `MEDIUM`, `HIGH`) and `model.select()`](#models-tiers-auto-low-medium-high-and-modelselect)
   - [Static Catalogs (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`)](#static-catalogs-chatgptmodels-claudemodels-geminimodels-grokmodels)
-- [Projects, Workspaces, and Notebooks (`C` → `Python` → `Rust` → `Node.js`)](#projects-workspaces-and-notebooks-c--python--rust--nodejs)
+- [Projects, Workspaces, and Notebooks](#projects-workspaces-and-notebooks)
 - [Python Full Project CRUD, Instructions & Attachments](#python-full-project-crud-instructions--attachments)
   - [Creating, Updating, and Deleting Projects](#creating-updating-and-deleting-projects)
   - [`Project` Instructions and Project Chats](#project-instructions-and-project-chats)
@@ -21,7 +21,7 @@ This guide explains how to discover models for an account, work with the 300-sec
 
 ---
 
-## Model Discovery & Cache Refresh (`C` → `Python` → `Rust` → `Node.js`)
+## Model Discovery & Cache Refresh
 
 The account's live model catalog is warmed when the client/provider session opens and cached in memory under single-flight coordination. Pass `force_refresh` (`1` / `True` / `true`) to bypass the cache and re-query the provider backend, then pass the chosen `model` (and optional `effort` where supported) when sending messages.
 
@@ -138,7 +138,7 @@ Because subscription tiers and server catalogs change over time, `provider.model
 
 ---
 
-## Projects, Workspaces, and Notebooks (`C` → `Python` → `Rust` → `Node.js`)
+## Projects, Workspaces, and Notebooks
 
 Projects (**ChatGPT Projects**, **Claude Projects**, **Gemini Notebooks**, and **Grok Workspaces**) group conversations around shared instructions and files. In **C**, **Rust**, and **Node.js**, the `v3.0.0` native C ABI exposes paginated project discovery; full project CRUD, instructions, and attachments are exposed in the **Python SDK** below.
 
@@ -238,7 +238,7 @@ with GeminiWebAIProvider(account) as provider:
     nb.delete()
 ```
 
-### Native Multi-Language Parity (`C` → `Rust` → `Node.js`)
+### Native Multi-Language Parity
 
 Project CRUD, project options, listing chats inside a project, and project attachments are also native across C, Rust, and Node.js:
 

@@ -10,8 +10,8 @@ Kayıtlı ses dosyalarını (`bytes`, `Path`, ikili akışlar) ve canlı mikrofo
 
 ## Konu Dizini
 
-- [Sağlayıcı Ses Limitlerini Sorgulama (`C` → `Python` → `Rust` → `Node.js`)](#sağlayıcı-ses-limitlerini-sorgulama-c--python--rust--nodejs)
-- [Diller Arası Konuşmadan Metne Çevirme (`C` → `Python` → `Rust` → `Node.js`)](#diller-arası-konuşmadan-metne-çevirme-c--python--rust--nodejs)
+- [Sağlayıcı Ses Limitlerini Sorgulama](#sağlayıcı-ses-limitlerini-sorgulama)
+- [Diller Arası Konuşmadan Metne Çevirme](#diller-arası-konuşmadan-metne-çevirme)
 - [Sağlayıcı Karşılaştırması ve Limitler](#sağlayıcı-karşılaştırması-ve-limitler)
 - [Python Konuşmayı Metne Çevirme Rehberi (`provider.audio`)](#python-konuşmayı-metne-çevirme-rehberi-provideraudio)
   - [Hızlı Başlangıç (`transcribe()` — Asenkron ve Senkron)](#hızlı-başlangıç-transcribe--asenkron-ve-senkron)
@@ -22,7 +22,7 @@ Kayıtlı ses dosyalarını (`bytes`, `Path`, ikili akışlar) ve canlı mikrofo
 
 ---
 
-## Sağlayıcı Ses Limitlerini Sorgulama (`C` → `Python` → `Rust` → `Node.js`)
+## Sağlayıcı Ses Limitlerini Sorgulama
 
 ### 1. C (`C99 ABI`)
 
@@ -61,7 +61,7 @@ console.log(limits.provider, limits.defaultSampleRate, limits.supportedFormats);
 
 ---
 
-## Diller Arası Konuşmadan Metne Çevirme (`C` → `Python` → `Rust` → `Node.js`)
+## Diller Arası Konuşmadan Metne Çevirme
 
 ### 1. C (`C99 ABI`)
 

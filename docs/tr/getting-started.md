@@ -17,7 +17,7 @@ Bu rehber **WebAI Provider (`v3.0.0`)** altyapısını **C**, **Python**, **Rust
 - [Temel Yaşam Döngüsü Kavramları (`Runtime`, `Account`, `Client`)](#temel-yaşam-döngüsü-kavramları-runtime-account-client)
 - [Tarayıcıdan Çerez Okuma (`browser-auth` Eklentileri)](#tarayıcıdan-çerez-okuma-browser-auth-eklentileri)
   - [Desteklenen Tarayıcılar ve İşletim Sistemi Notları](#desteklenen-tarayıcılar-ve-işletim-sistemi-notları)
-  - [Profiller ve Çevrimdışı Çerez Okuma (`C` → `Python` → `Rust` → `Node.js`)](#profiller-ve-çevrimdışı-çerez-okuma-c--python--rust--nodejs)
+  - [Profiller ve Çevrimdışı Çerez Okuma](#profiller-ve-çevrimdışı-çerez-okuma)
   - [Canlı CDP Çerez Okuma ve Etkileşimli Giriş](#canlı-cdp-çerez-okuma-ve-etkileşimli-giriş)
 - [Doğrudan Çerezler, Politikalar ve Kimlik Depoları](#doğrudan-çerezler-politikalar-ve-kimlik-depoları)
   - [Çerez Doğrulama ve Gerekli Anahtarlar](#çerez-doğrulama-ve-gerekli-anahtarlar)
@@ -327,7 +327,7 @@ Desteklenen tarayıcı adları: `"chrome"`, `"chromium"`, `"brave"`, `"brave-ori
 - **macOS:** İlk okumada Keychain izni istenebilir.
 - **Windows / Chromium:** Güncel Chrome/Edge sürümleri `Cookies` veritabanını kilitleyebilir veya v20 App-Bound Encryption uygulayabilir. Sorun yaşarsan tarayıcıyı kapatıp tekrar dene, canlı **CDP okuması** (`cdp_extract_cookies`) kullan, Python’da `WebAIAccount.from_login()` ile geçici profilden giriş yap ya da çerezleri JSON olarak doğrudan ver.
 
-### Profiller ve Çevrimdışı Çerez Okuma (`C` → `Python` → `Rust` → `Node.js`)
+### Profiller ve Çevrimdışı Çerez Okuma
 
 #### 1. C (`include/webaiprovider/browser_auth.h`)
 

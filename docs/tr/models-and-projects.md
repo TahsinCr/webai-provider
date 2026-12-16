@@ -8,12 +8,12 @@ Bu rehber **C**, **Python**, **Rust** ve **Node.js** üzerinde hesap modellerini
 
 ## Konu Dizini
 
-- [Model Keşfi ve Önbellek Yenileme (`C` → `Python` → `Rust` → `Node.js`)](#model-keşfi-ve-önbellek-yenileme-c--python--rust--nodejs)
+- [Model Keşfi ve Önbellek Yenileme](#model-keşfi-ve-önbellek-yenileme)
   - [`MODEL_CATALOG_TTL = 300.0` ve SingleFlight Önbellek Davranışı](#model_catalog_ttl--3000-ve-singleflight-önbellek-davranışı)
 - [Python Yüksek Seviye Model ve Efor Seçimi](#python-yüksek-seviye-model-ve-efor-seçimi)
   - [`Models` Katmanları (`AUTO`, `LOW`, `MEDIUM`, `HIGH`) ve `model.select()`](#models-katmanları-auto-low-medium-high-ve-modelselect)
   - [Statik Kataloglar (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`)](#statik-kataloglar-chatgptmodels-claudemodels-geminimodels-grokmodels)
-- [Projeler, Workspace’ler ve Notebook’lar (`C` → `Python` → `Rust` → `Node.js`)](#projeler-workspaceler-ve-notebooklar-c--python--rust--nodejs)
+- [Projeler, Workspace’ler ve Notebook’lar](#projeler-workspaceler-ve-notebooklar)
 - [Python Tam Proje Yönetimi, Talimatlar ve Ekler](#python-tam-proje-yönetimi-talimatlar-ve-ekler)
   - [Proje Oluşturma, Güncelleme ve Silme](#proje-oluşturma-güncelleme-ve-silme)
   - [`Project` Talimatları ve Proje Sohbetleri](#project-talimatları-ve-proje-sohbetleri)
@@ -21,7 +21,7 @@ Bu rehber **C**, **Python**, **Rust** ve **Node.js** üzerinde hesap modellerini
 
 ---
 
-## Model Keşfi ve Önbellek Yenileme (`C` → `Python` → `Rust` → `Node.js`)
+## Model Keşfi ve Önbellek Yenileme
 
 İstemci/oturum açıldığında hesabın model kataloğu tekil uçuş (single-flight) eşgüdümüyle önbelleğe alınır. Önbelleği atlayıp sunucudan güncel listeyi çekmek için `force_refresh` (`1` / `True` / `true`) geçebilir, seçilen `model` ve varsa `effort` değerini gönderim seçeneklerine verebilirsin.
 
@@ -131,7 +131,7 @@ Hesap aboneliği ve sunucu kataloğu çalışma zamanında değişebileceğinden
 
 ---
 
-## Projeler, Workspace’ler ve Notebook’lar (`C` → `Python` → `Rust` → `Node.js`)
+## Projeler, Workspace’ler ve Notebook’lar
 
 Projeler (**ChatGPT Projects**, **Claude Projects**, **Gemini Notebooks**, **Grok Workspaces**) ortak talimat ve dosya ekleriyle sohbetleri gruplar. **C**, **Rust** ve **Node.js** sayfalı proje listeleme sunar; oluşturma, güncelleme, silme ve ek yönetimi **Python SDK**’da yer alır.
 
@@ -209,7 +209,7 @@ with ClaudeWebAIProvider(account) as provider:
 - **`download(attachment)`:** Uzak kaynakları SSRF sabitlemesiyle indirir veya gönderilmemiş yerel taslaktan baytları okur.
 - **`update(attachment, **options)`:** Yalnızca gönderilmemiş yerel proje taslaklarında çalışır.
 
-### Çok Dilli Yerel Eşitlik (`C` → `Rust` → `Node.js`)
+### Çok Dilli Yerel Eşitlik
 
 Proje CRUD, proje seçenekleri, projedeki sohbetleri listeleme ve proje ekleri C, Rust ve Node.js katmanlarında da doğrudan sunulur:
 

@@ -17,7 +17,7 @@ This guide shows you how to build and install **WebAI Provider (`v3.0.0`)** in *
 - [Core Lifecycle Concepts (`Runtime`, `Account`, `Client`)](#core-lifecycle-concepts-runtime-account-client)
 - [Browser Cookie Extraction (`browser-auth` Add-ons)](#browser-cookie-extraction-browser-auth-add-ons)
   - [Supported Browsers & OS Notes](#supported-browsers--os-notes)
-  - [Profiles & Offline Cookie Extraction (`C` → `Python` → `Rust` → `Node.js`)](#profiles--offline-cookie-extraction-c--python--rust--nodejs)
+  - [Profiles & Offline Cookie Extraction](#profiles--offline-cookie-extraction)
   - [Live CDP Extraction & Interactive Login](#live-cdp-extraction--interactive-login)
 - [Direct Cookies, Policies, and Credential Stores](#direct-cookies-policies-and-credential-stores)
   - [Cookie Validation & Required Keys](#cookie-validation--required-keys)
@@ -333,7 +333,7 @@ Supported browser identifiers: `"chrome"`, `"chromium"`, `"brave"`, `"brave-orig
 - **macOS:** First access may prompt for Keychain permission.
 - **Windows / Chromium:** Chrome/Edge may lock the `Cookies` SQLite DB or enable v20 App-Bound Encryption. Close the browser first, use live **CDP extraction** (`cdp_extract_cookies`), use Python's interactive `WebAIAccount.from_login()`, or supply cookies manually via JSON.
 
-### Profiles & Offline Cookie Extraction (`C` → `Python` → `Rust` → `Node.js`)
+### Profiles & Offline Cookie Extraction
 
 #### 1. C (`include/webaiprovider/browser_auth.h`)
 

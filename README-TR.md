@@ -37,7 +37,7 @@ Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini payl
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (senkron ve runtime-bağımsız async) |
 | **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
-> **[Türkçe belgeler][docs]** · **[English docs][docs-en]** — kurulum rehberleri, canlı akış, modeller, projeler, [araçlar ve derin araştırma][tools-docs], [ses ve konuşmayı metne çevirme][audio-docs] ile **C → Python → Rust → Node.js** sırasıyla çok dilli API başvurusu.
+> **[Türkçe belgeler][docs]** · **[English docs][docs-en]** — kurulum rehberleri, canlı akış, modeller, projeler, [araçlar ve derin araştırma][tools-docs], [ses ve konuşmayı metne çevirme][audio-docs] ile **C, Python, Rust ve Node.js** için çok dilli API başvurusu.
 
 ---
 

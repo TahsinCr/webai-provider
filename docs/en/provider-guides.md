@@ -41,7 +41,7 @@ In **C (`WP_PROVIDER_*`)**, **Rust (`ProviderType::*`)**, and **Node.js (`Provid
 ## ChatGPT
 
 - **Origin & Auth (`C` / `Rust` / `Node` / `Python`):** Uses `https://chatgpt.com`, validating `__Secure-next-auth.session-token` (or `__Secure-authjs.session-token`), with optional `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm`, and `cf_clearance`. On `open()`, `/api/auth/session` resolves the bearer `accessToken`.
-- **Native Sentinel (`C` → `Python` → `Rust` → `Node.js`):** Proof-of-work and FNV-1a token hashing (`wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`) run directly in compiled C99 across every binding (replacing Python loops).
+- **Native Sentinel (All Bindings):** Proof-of-work and FNV-1a token hashing (`wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`) run directly in compiled C99 across every binding (replacing Python loops).
 - **Streaming Wire Format:** SSE (`text/event-stream`). Both C++20 and Python handle incremental token deltas, reasoning/thinking blocks, tool calls, and citation discovery (`SourceDiscovered`).
 - **Branching & Temporary Chats:** `chats.branch` (`wp_chats_branch`, `chat.branch()`, `client.chats().branch()`, `client.chats.branch()`) is supported. AI image generation is blocked inside `temporary=True` chats; use a regular chat and delete it after generation.
 - **File Limits:** Up to **10 files per prompt**; **512 MiB** general limit, **20 MiB** images, **50 MiB** spreadsheets.

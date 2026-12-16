@@ -96,7 +96,7 @@ See [09 · Native Core Architecture](native-core.md) for the physical directory 
 
 ## Documentation Map
 
-Throughout every chapter, shared workflows are presented side-by-side in consistent order: **C (`C99 ABI`) → Python → Rust → Node.js**, followed by language-specific capabilities where applicable.
+Throughout every chapter, shared workflows are presented side-by-side in consistent order (**C (`C99 ABI`), Python, Rust, Node.js**), followed by language-specific capabilities where applicable.
 
 | Document | Scope |
 | --- | --- |

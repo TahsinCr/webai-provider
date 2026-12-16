@@ -2,7 +2,7 @@
 
 # 08 · Çok Dilli API Başvuru Kartı (v3.0.0)
 
-Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart sırayla listelenir: **C (`C99 ABI` & `C++20`) → Python (`webai-provider`) → Rust (`webai-provider`) → Node.js (`webai-provider`)**, ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
+Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart gruplamayla listelenir (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
 
 ---
 

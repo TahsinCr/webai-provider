@@ -96,7 +96,7 @@ Fiziksel dizin yerleşimi, eşzamanlılık garantileri ve tasarım kuralları i�
 
 ## Doküman Haritası
 
-Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`) → Python → Rust → Node.js** sırasıyla anlatılır; ardından yalnızca ilgili dile özgü ileri düzey yetenekler ele alınır.
+Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`), Python, Rust ve Node.js** için ayrı ayrı anlatılır; ardından yalnızca ilgili dile özgü ileri düzey yetenekler ele alınır.
 
 | Doküman | Kapsam |
 | --- | --- |

@@ -8,11 +8,11 @@ This guide covers live token streaming (`ThinkingDelta` / `OutputDelta` / `Sourc
 
 ## Contents
 
-- [Live Streaming Responses (`C` → `Python` → `Rust` → `Node.js`)](#live-streaming-responses-c--python--rust--nodejs)
+- [Live Streaming Responses](#live-streaming-responses)
   - [Canonical Stream Events & Operation States](#canonical-stream-events--operation-states)
   - [Timing Metrics (`wp_timing_snapshot_t` / `TimingSnapshot`)](#timing-metrics-wp_timing_snapshot_t--timingsnapshot)
 - [Cooperative Cancellation & Early Abort](#cooperative-cancellation--early-abort)
-- [Chat Management & Branching (`C` → `Python` → `Rust` → `Node.js`)](#chat-management--branching-c--python--rust--nodejs)
+- [Chat Management & Branching](#chat-management--branching)
 - [Python High-Level Chat & Operation Guide](#python-high-level-chat--operation-guide)
   - [Collection Queries (`list`, `find`, `search`, `first`, `last`, `single`) & `get_with_responses`](#collection-queries-list-find-search-first-last-single--get_with_responses)
   - [`chat.ask()`, `prepare()`, `move_to()`, `download()`, `Attachment` & `Message`](#chatask-prepare-move_to-download-attachment--message)
@@ -21,7 +21,7 @@ This guide covers live token streaming (`ThinkingDelta` / `OutputDelta` / `Sourc
 
 ---
 
-## Live Streaming Responses (`C` → `Python` → `Rust` → `Node.js`)
+## Live Streaming Responses
 
 Every binding drives provider responses incrementally without buffering entire replies in memory first. You can start a new chat (`chat_id` omitted / `""`) or continue an existing conversation (`chat_id = "..."`), request temporary/incognito mode (`temporary = 1` / `true`), pick a `model` / `effort`, and optionally select a `ToolKind`.
 
@@ -282,7 +282,7 @@ C, Rust, and Node.js support thread-safe hierarchical `CancelToken` trees backed
 
 ---
 
-## Chat Management & Branching (`C` → `Python` → `Rust` → `Node.js`)
+## Chat Management & Branching
 
 The shared core provides paginated chat listing, JSON inspection, renaming, deleting, and conversation branching (ChatGPT & Gemini; unsupported providers return `WP_ERR_FEATURE_UNAVAILABLE` / `FeatureUnavailable`).
 
