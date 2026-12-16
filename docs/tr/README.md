@@ -1,6 +1,6 @@
 # WebAI Provider Çok Dilli Belgeleri
 
-**WebAI Provider**; **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla çalışmak için geliştirilmiş çok dilli bir istemci paketidir. Çekirdek katmanda saf **C99 ABI sunan ortak bir C++20 yerel motoru (`libwebaiprovider`)** yer alır; üzerinde ise tam özellik denkliğine sahip ince **Python** (`webai-provider`), **Rust** (`webaiprovider`) ve **Node.js** (`webaiprovider`) bağlamaları ile yerel tarayıcı profili keşfi, çerez/CDP çıkarma ve etkileşimli giriş için isteğe bağlı masaüstü **browser-auth** eklentileri (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) bulunur.
+**WebAI Provider**; **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla çalışmak için geliştirilmiş çok dilli bir istemci paketidir. Çekirdek katmanda saf **C99 ABI sunan ortak bir C++20 yerel motoru (`libwebaiprovider`)** yer alır; üzerinde ise tam özellik denkliğine sahip ince **Python** (`webaiprovider`), **Rust** (`webaiprovider`) ve **Node.js** (`webaiprovider`) bağlamaları ile yerel tarayıcı profili keşfi, çerez/CDP çıkarma ve etkileşimli giriş için isteğe bağlı masaüstü **browser-auth** eklentileri (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) bulunur.
 
 > **Sorumluluk Notu:** Sağlayıcıların web siteleri, kapalı web protokolleri ve hesap limitleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır; OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
 
@@ -26,7 +26,7 @@ flowchart TB
         subgraph LangCore["Ana İstemci Bağlamaları"]
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
-            PY_SDK["Python 3.10+ (webai-provider ince _core cephesi)"]
+            PY_SDK["Python 3.10+ (webaiprovider ince _core cephesi)"]
             RS_SDK["Rust (webaiprovider Senkron + AsyncClient)"]
             JS_SDK["Node.js 18+ (webaiprovider WebAIProvider N-API + TS)"]
         end
@@ -116,9 +116,9 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 
 ## Diller Arası Yüzey Denkliği (C, Python, Rust, Node.js)
 
-**C99 ABI (`libwebaiprovider`)**; C, C++20, Rust, Node.js ve Python’daki `webaiprovider._core` hızlandırma köprüsü tarafından paylaşılan taşınabilir yerel tabandır. **Python (`webai-provider`)** SDK’sı bu tabanın üzerine ek olarak nesne yönelimli kapsamlı kaynak sınıflarını (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`) ekler.
+**C99 ABI (`libwebaiprovider`)**; C, C++20, Rust, Node.js ve Python’daki `webaiprovider._core` hızlandırma köprüsü tarafından paylaşılan taşınabilir yerel tabandır. **Python (`webaiprovider`)** SDK’sı bu tabanın üzerine ek olarak nesne yönelimli kapsamlı kaynak sınıflarını (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`) ekler.
 
-| Özellik Alanı | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
+| Özellik Alanı | C99 ABI (`webaiprovider.h`) | Python (`webaiprovider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
 | --- | --- | --- | --- | --- |
 | **Runtime, Account ve Client Yaşam Döngüsü** | `wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` (`verify_account`) | `Runtime`, `Account`, `Client`, `WebAIProvider` (`verifyAccount`) |
 | **Çerez Politikası ve SHA-256 Parmak İzi** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
@@ -164,7 +164,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 
 - **C99 (`libwebaiprovider`) ve C++20 (`webaiprovider.hpp`):**
   `wp_chats_send_stream()` çağıran thread üzerinde non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) sürer ve frame’ler çözüldükçe geri çağırmanı anında tetikler. Canlı ses akışı (`wp_audio_open_stream`) arka plan iş parçacığında çalışır ve `wp_transcription_event_t` olaylarını güvenle iletir.
-- **Python (`webai-provider`):**
+- **Python (`webaiprovider`):**
   - *İnce Yerel Cephe:* Hem senkron (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) hem `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) katmanları tüm protokol yürütmeyi, Sentinel PoW/VM hesaplarını, konuşmadan metne ses motorlarını, HTTP/WebSocket taşımayı ve çerez çözmeyi doğrudan derlenmiş `webaiprovider._core` ve `webaiprovider_browser_auth._native` C uzantılarına devreder; nesne modelini, tipli hataları ve `flowevent` tabanlı `EventBus` / `AsyncEventBus` yapısını bozmadan korur.
 - **Rust (`webaiprovider`):**
   Hem **senkron (`Client`, `AudioStream`)** hem de harici çalıştırıcı bağımlılığı olmadan **motordan bağımsız asenkron (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** `Send + Sync` API'leri, zincirleme builder'ları (`ChatSendBuilder` / `AsyncChatSendBuilder`), gömülü `webaiprovider::sys` modülünü ve `Result<T, WebAIError>` dönüşlerini sunar. Yalnızca standart `std::future::Future` + `std::task::Waker` ve `CancelToken` (`Drop` üzerinde anında iptal) kullandığı için `tokio`, `smol`, `async-std`, `tauri` ve tüm GUI döngülerinde `.await` doğrudan çalışır.

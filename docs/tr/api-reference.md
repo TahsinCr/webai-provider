@@ -2,7 +2,7 @@
 
 # 08 · Çok Dilli API Başvuru Kartı (v3.0.0)
 
-Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart sırayla listelenir: **C (`C99 ABI` & `C++20`) → Python (`webai-provider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
+Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart sırayla listelenir: **C (`C99 ABI` & `C++20`) → Python (`webaiprovider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
 
 ---
 
@@ -33,7 +33,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **İptal:** `wp_cancel_token_create(alloc, &tok, &err)`, `wp_cancel_token_create_child(parent, alloc, &child, &err)`, `wp_cancel_token_cancel(tok)`, `wp_cancel_token_is_cancelled(tok)`, `wp_cancel_token_destroy(tok)`
 - **C++20 RAII (`include/webaiprovider/webaiprovider.hpp`):** `wp::Runtime`, `wp::CancelToken`, `wp::Account`, `wp::Client`, `wp::SseDecoder`, `wp::JspbDecoder`, `wp::Result<T>`, `wp::Error`
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 - **Yerel Hızlandırma Köprüsü:** `webaiprovider._native_bridge` (`has_native_core()`, `default_runtime()`, `webaiprovider._core`)
 - **Zamanlama (`webaiprovider.core.timing`):** `SendTiming(provider_id="unknown")`, `use_send_timing(timing)`, `current_send_timing()`
@@ -67,7 +67,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_account_options_t` · `wp_account_options_init(&opts)` · `wp_account_create(rt, &opts, &acc, &err)` · `wp_account_destroy(acc)`
 - İnceleme: `wp_account_provider`, `wp_account_id`, `wp_account_name`, `wp_account_session_fingerprint(acc, &wp_owned_str_t, &err)`
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 - `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`)
 - `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`:

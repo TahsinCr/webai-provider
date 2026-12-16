@@ -40,7 +40,7 @@ Every binding maps failures into the same canonical domain taxonomy carrying dia
 
 ### Safe Mutation & Rate-Limit Recovery Rule
 
-> **No blind mutation retries:** Neither `libwebaiprovider` nor `webai-provider` ever auto-retries HTTP `429` (`RateLimited`) or `POST` chat/project mutations. Only idempotent `GET` reads retry transient connection hiccups. Before re-sending a prompt after a failure, inspect `message_submitted` (`WP_TRISTATE_FALSE` / `False` / `Some(false)` / `false`) or catch `RequestNotSentError`.
+> **No blind mutation retries:** Neither `libwebaiprovider` nor `webaiprovider` ever auto-retries HTTP `429` (`RateLimited`) or `POST` chat/project mutations. Only idempotent `GET` reads retry transient connection hiccups. Before re-sending a prompt after a failure, inspect `message_submitted` (`WP_TRISTATE_FALSE` / `False` / `Some(false)` / `false`) or catch `RequestNotSentError`.
 
 #### 1. C (`C99 ABI`)
 
@@ -58,7 +58,7 @@ if (rc == WP_ERR_RATE_LIMITED && err.retry_after_ms >= 0 && err.message_submitte
 wp_error_reset(&err);
 ```
 
-#### 2. Python (`webai-provider`)
+#### 2. Python (`webaiprovider`)
 
 ```python
 from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError

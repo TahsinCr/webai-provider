@@ -1338,7 +1338,7 @@ wheels = [
 ]
 
 [[package]]
-name = "webai-provider"
+name = "webaiprovider"
 source = { editable = "." }
 dependencies = [
     { name = "browser-cookie3" },

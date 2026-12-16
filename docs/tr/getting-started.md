@@ -10,7 +10,7 @@ Bu rehber **WebAI Provider (`v3.0.0`)** altyapısını **C**, **Python**, **Rust
 
 - [Derleme ve Kurulum](#derleme-ve-kurulum)
   - [C (`C99 ABI` / `C++20` — CMake)](#c-c99-abi--c20--cmake)
-  - [Python (`webai-provider` ve `webaiprovider-browser-auth`)](#python-webai-provider-ve-webaiprovider-browser-auth)
+  - [Python (`webaiprovider` ve `webaiprovider-browser-auth`)](#python-webaiprovider-ve-webaiprovider-browser-auth)
   - [Rust (`webaiprovider` ve `webaiprovider-browser-auth`)](#rust-webaiprovider-ve-webaiprovider-browser-auth)
   - [Node.js (`webaiprovider` ve `@webaiprovider/browser-auth`)](#nodejs-webaiprovider-ve-webaiproviderbrowser-auth)
 - [Hızlı Başlangıç: 4 Dilde İlk İstem](#hızlı-başlangıç-4-dilde-ilk-istem)
@@ -46,16 +46,16 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 
 Uygulamanı `libwebaiprovider` (`include/webaiprovider/webaiprovider.h` veya header-only C++20 `webaiprovider.hpp`) ve isteğe bağlı `libwebaiprovider_browser_auth` (`include/webaiprovider/browser_auth.h`) ile bağla. Çapraz derleme için `cmake/toolchains/android-ndk.cmake` ve `cmake/toolchains/ios.cmake` hazır tanımlıdır.
 
-### Python (`webai-provider` ve `webaiprovider-browser-auth`)
+### Python (`webaiprovider` ve `webaiprovider-browser-auth`)
 
 **Python 3.10+** gerekir. PyPI veya kaynak dizinden kurulum, C derleyici mevcutsa isteğe bağlı `webaiprovider._core` ve Sentinel C99 hızlandırma eklentilerini otomatik derler; yoksa saf Python yoluna sorunsuz düşer:
 
 ```bash
 # Ana Python paketi (asenkron + senkron yüksek seviye SDK)
-python -m pip install webai-provider
+python -m pip install webaiprovider
 
 # İsteğe bağlı yerel masaüstü tarayıcı profili ve SQLite/CDP çerez eklentisi
-python -m pip install "webai-provider[browser-auth]"
+python -m pip install "webaiprovider[browser-auth]"
 
 # Depo kökünden geliştirme kurulumu
 python -m pip install -e '.[dev]'
@@ -63,7 +63,7 @@ python -m pip install -e '.[dev]'
 
 İsteğe bağlı masaüstü eklentisini derlemeden önce CMake’in `release` yapılandırmasını `WP_BUILD_ADDONS=ON` ile derleyin. Depo dışında derleme yapıyorsanız `WP_CORE_LIB_DIR` ile iki statik kütüphanenin bulunduğu dizini belirtin.
 
-Kurulu sürümü `python -m pip show webai-provider` ile doğrulayabilirsin.
+Kurulu sürümü `python -m pip show webaiprovider` ile doğrulayabilirsin.
 
 ### Rust (`webaiprovider` ve `webaiprovider-browser-auth`)
 
@@ -174,7 +174,7 @@ fail:
 
 > **C++20 RAII seçeneği:** `#include "webaiprovider/webaiprovider.hpp"` ile tüm tutamaçları (`wp::Runtime`, `wp::Account`, `wp::Client`, `wp::CancelToken`, `wp::SseDecoder`, `wp::JspbDecoder`) `wp::Result<T>` döndüren move-only C++ sınıfları olarak kullanabilirsin.
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 Asenkron (`AsyncChatGPTWebAIProvider`) ve senkron (`ChatGPTWebAIProvider`) sınıfların ikisi de `async with` / `with` ile oturumu güvenle kapatır:
 
@@ -360,7 +360,7 @@ wp_error_reset(&err);
 
 Belirli bir profil dizinini hedeflemek için `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &cookies, &err)` çağrılır.
 
-#### 2. Python (`webai-provider` ve `webaiprovider-browser-auth`)
+#### 2. Python (`webaiprovider` ve `webaiprovider-browser-auth`)
 
 `WebAIAccount.from_browser()` doğrudan yerel `webaiprovider_browser_auth` C eklentisini kullanır, yalnızca hedef sağlayıcıya ait izinli çerezleri bellek içi `MemoryCredentialStore`’a aktarır ve diske kendiliğinden dosya yazmaz:
 

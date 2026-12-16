@@ -42,7 +42,7 @@ send_opts.model = WP_STR_LIT("gpt-5");
 send_opts.effort = WP_STR_LIT("high");
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 from webaiprovider import ChatGPTWebAIProvider, Models, WebAIAccount, WebAIProviderType
@@ -145,7 +145,7 @@ if (wp_projects_list_page(client, WP_STR_LIT(""), 20, &projects_json, &err) == W
 }
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 for proj in provider.projects.list(limit=20):

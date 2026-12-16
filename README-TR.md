@@ -33,7 +33,7 @@ Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini payl
 | Dil | Çekirdek Paket | Masaüstü `browser-auth` Eklentisi | Çalışma Zamanı / Standart |
 | --- | --- | --- | --- |
 | **C / C++20** | `libwebaiprovider` *(CMake statik/paylaşımlı)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
-| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (senkron ve `asyncio`) |
+| **Python** | [`webaiprovider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (senkron ve `asyncio`) |
 | **Rust** | [`webaiprovider`][cargo-url] *(crates.io)* | [`webaiprovider-browser-auth`][cargo-auth-url] | Rust 2021 (senkron ve runtime-bağımsız async) |
 | **Node.js** | [`webaiprovider`][npm-url] *(npm)* | [`@webaiprovider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
@@ -56,9 +56,9 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 ### 2. Python
 
 ```bash
-pip install webai-provider
+pip install webaiprovider
 # İsteğe bağlı yerel masaüstü tarayıcı profili ve çerez okuma eklentisi:
-pip install "webai-provider[browser-auth]"
+pip install "webaiprovider[browser-auth]"
 ```
 
 ### 3. Rust
@@ -246,7 +246,7 @@ Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma 
 - Tarayıcı kimlik bilgileri yalnızca yerel makinede okunur; hiçbir üçüncü parti sunucuya kimlik bilgisi veya mesaj gönderilmez.
 - Çerez dosyalarını (`FileCredentialStore` dosyaları atomik olarak `0o600` ile yazar) ve belirteçleri günlüklerden ve kaynak kod deposundan uzak tutun.
 - İndirme ve taşıma katmanı genel hedefleri doğrular, çözümlenen DNS adresini sabitler ve yönlendirmeleri (`3xx`) reddeder.
-- `libwebaiprovider` ve `webai-provider`, `HTTP 429` (`RateLimited`) veya `POST` isteklerini körü körüne yeniden denemez; yeniden denemeden önce `message_submitted == false` / `RequestNotSentError` bilgisini kontrol edin.
+- `libwebaiprovider` ve `webaiprovider`, `HTTP 429` (`RateLimited`) veya `POST` isteklerini körü körüne yeniden denemez; yeniden denemeden önce `message_submitted == false` / `RequestNotSentError` bilgisini kontrol edin.
 
 ---
 
@@ -277,7 +277,7 @@ python -m build --sdist --wheel && twine check dist/*
 
 - **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (veya `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(SQLite bağımlılığı yoktur)*.
 - **Masaüstü `browser-auth` Eklentileri (`webaiprovider_browser_auth`):** `sqlite3` — **yalnızca** isteğe bağlı masaüstü eklentisinde yerel Chromium/Firefox tarayıcı çerez veritabanlarını okumak için kullanılır *(mobil/sunucu derlemelerinde `WP_BUILD_ADDONS=OFF` ile tamamen dışarıda bırakılır)*.
-- **Python (`webai-provider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webai-provider[browser-auth]`)*.
+- **Python (`webaiprovider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webaiprovider[browser-auth]`)*.
 
 **GPL-3.0-only** ile lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 
@@ -287,7 +287,7 @@ python -m build --sdist --wheel && twine check dist/*
 [python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white
 [node-shield]: https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white
 [cargo-shield]: https://img.shields.io/crates/v/webaiprovider?label=Cargo&style=for-the-badge&logo=rust&logoColor=white&color=CE422B
-[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
+[pypi-shield]: https://img.shields.io/pypi/v/webaiprovider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
 [npm-shield]: https://img.shields.io/npm/v/webaiprovider?label=npm&style=for-the-badge&logo=npm&logoColor=white&color=CB3837
 [ts-shield]: https://img.shields.io/badge/Types-TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white
 [license-shield]: https://img.shields.io/badge/License-GPL--3.0--only-007EC6?style=for-the-badge
@@ -299,7 +299,7 @@ python -m build --sdist --wheel && twine check dist/*
 [node-url]: https://nodejs.org/
 [cargo-url]: https://crates.io/crates/webaiprovider
 [cargo-auth-url]: https://crates.io/crates/webaiprovider-browser-auth
-[pypi-url]: https://pypi.org/project/webai-provider/
+[pypi-url]: https://pypi.org/project/webaiprovider/
 [pypi-auth-url]: https://pypi.org/project/webaiprovider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webaiprovider
 [npm-auth-url]: https://www.npmjs.com/package/@webaiprovider/browser-auth

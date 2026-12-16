@@ -33,7 +33,7 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 | Language | Core Package | Desktop `browser-auth` Add-on | Runtime / Standard |
 | --- | --- | --- | --- |
 | **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
-| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
+| **Python** | [`webaiprovider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
 | **Rust** | [`webaiprovider`][cargo-url] *(crates.io)* | [`webaiprovider-browser-auth`][cargo-auth-url] | Rust 2021 (sync & runtime-agnostic async) |
 | **Node.js** | [`webaiprovider`][npm-url] *(npm)* | [`@webaiprovider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
@@ -56,9 +56,9 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 ### 2. Python
 
 ```bash
-pip install webai-provider
+pip install webaiprovider
 # Optional native desktop browser profile & cookie extraction add-on:
-pip install "webai-provider[browser-auth]"
+pip install "webaiprovider[browser-auth]"
 ```
 
 ### 3. Rust
@@ -246,7 +246,7 @@ See [Native Core Architecture][arch-docs] and [Events, Transport, and Errors][ev
 - Browser credentials are read strictly locally; no credentials or messages are sent to any third-party backend.
 - Keep cookie files (`FileCredentialStore` writes `0o600` atomically) and tokens out of logs and source control.
 - Downloaders and transports validate public destinations, pin resolved DNS addresses, and reject redirects (`3xx`).
-- Neither `libwebaiprovider` nor `webai-provider` blindly retries `HTTP 429` (`RateLimited`) or `POST` mutations; check `message_submitted == false` / `RequestNotSentError` before retrying.
+- Neither `libwebaiprovider` nor `webaiprovider` blindly retries `HTTP 429` (`RateLimited`) or `POST` mutations; check `message_submitted == false` / `RequestNotSentError` before retrying.
 
 ---
 
@@ -277,7 +277,7 @@ For the offline pure-C99 performance & invariant suite, see [benchmarks/README.m
 
 - **Native Core (`libwebaiprovider`):** C99/C++20, `libcurl` (or `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(no SQLite dependency)*.
 - **Desktop `browser-auth` Add-ons (`webaiprovider_browser_auth`):** `sqlite3` — used **solely** by the optional desktop add-on to read local Chromium/Firefox browser cookie databases *(omitted when `WP_BUILD_ADDONS=OFF`)*.
-- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webai-provider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
+- **Python (`webaiprovider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webaiprovider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
 
 Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyright].
 
@@ -287,7 +287,7 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white
 [node-shield]: https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white
 [cargo-shield]: https://img.shields.io/crates/v/webaiprovider?label=Cargo&style=for-the-badge&logo=rust&logoColor=white&color=CE422B
-[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
+[pypi-shield]: https://img.shields.io/pypi/v/webaiprovider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
 [npm-shield]: https://img.shields.io/npm/v/webaiprovider?label=npm&style=for-the-badge&logo=npm&logoColor=white&color=CB3837
 [ts-shield]: https://img.shields.io/badge/Types-TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white
 [license-shield]: https://img.shields.io/badge/License-GPL--3.0--only-007EC6?style=for-the-badge
@@ -299,7 +299,7 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [node-url]: https://nodejs.org/
 [cargo-url]: https://crates.io/crates/webaiprovider
 [cargo-auth-url]: https://crates.io/crates/webaiprovider-browser-auth
-[pypi-url]: https://pypi.org/project/webai-provider/
+[pypi-url]: https://pypi.org/project/webaiprovider/
 [pypi-auth-url]: https://pypi.org/project/webaiprovider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webaiprovider
 [npm-auth-url]: https://www.npmjs.com/package/@webaiprovider/browser-auth

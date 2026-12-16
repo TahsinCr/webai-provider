@@ -2,7 +2,7 @@
 
 # 09 · Native Core Architecture
 
-**WebAI Provider** is organized around a shared **C++20 engine exposing a strict C99 ABI (`libwebaiprovider`)** paired with thin, idiomatic, learn-once SDKs across **C / C++20**, **Python** (`webai-provider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **`browser-auth`** add-ons isolated behind `-DWP_BUILD_ADDONS`.
+**WebAI Provider** is organized around a shared **C++20 engine exposing a strict C99 ABI (`libwebaiprovider`)** paired with thin, idiomatic, learn-once SDKs across **C / C++20**, **Python** (`webaiprovider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **`browser-auth`** add-ons isolated behind `-DWP_BUILD_ADDONS`.
 
 ---
 
@@ -20,7 +20,7 @@
 
 ```text
 webapi-provider/
-├── pyproject.toml / setup.py     # Root Python core package (`webai-provider`) + `_core` C99 bridge
+├── pyproject.toml / setup.py     # Root Python core package (`webaiprovider`) + `_core` C99 bridge
 ├── Cargo.toml                    # Root Rust workspace (`webaiprovider`, `webaiprovider-browser-auth`)
 ├── package.json / binding.gyp    # Root Node.js core package (`webaiprovider`) + Node-API C99 addon
 ├── include/
@@ -103,7 +103,7 @@ Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mi
 
 ## Multi-Language Publishing Targets
 
-- **Python (`PyPI`):** Root `pyproject.toml` + `setup.py` builds `webai-provider` (including optional `_core` and Sentinel `_native` extensions); `bindings/python/browser-auth/` packages `webaiprovider-browser-auth`.
+- **Python (`PyPI`):** Root `pyproject.toml` + `setup.py` builds `webaiprovider` (including optional `_core` and Sentinel `_native` extensions); `bindings/python/browser-auth/` packages `webaiprovider-browser-auth`.
 - **Rust (`crates.io`):** Root `Cargo.toml` workspace publishes `webaiprovider` (with bundled `sys` FFI) and `webaiprovider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
 - **Node.js (`npm`):** Root `package.json` + `binding.gyp` packages `webaiprovider`; `bindings/nodejs/browser-auth/` packages `@webaiprovider/browser-auth`.
 

@@ -10,7 +10,7 @@ This guide shows you how to build and install **WebAI Provider (`v3.0.0`)** in *
 
 - [Build & Installation](#build--installation)
   - [C (`C99 ABI` / `C++20` via CMake)](#c-c99-abi--c20-via-cmake)
-  - [Python (`webai-provider` & `webaiprovider-browser-auth`)](#python-webai-provider--webaiprovider-browser-auth)
+  - [Python (`webaiprovider` & `webaiprovider-browser-auth`)](#python-webaiprovider--webaiprovider-browser-auth)
   - [Rust (`webaiprovider` & `webaiprovider-browser-auth`)](#rust-webaiprovider--webaiprovider-browser-auth)
   - [Node.js (`webaiprovider` & `@webaiprovider/browser-auth`)](#nodejs-webaiprovider--webaiproviderbrowser-auth)
 - [Quick Start: First Prompt Across All 4 Languages](#quick-start-first-prompt-across-all-4-languages)
@@ -46,16 +46,16 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 
 Link against `libwebaiprovider` (`include/webaiprovider/webaiprovider.h` or header-only C++20 `webaiprovider.hpp`), and optionally `libwebaiprovider_browser_auth` (`include/webaiprovider/browser_auth.h`). See `cmake/toolchains/android-ndk.cmake` and `cmake/toolchains/ios.cmake` for cross-compilation toolchains.
 
-### Python (`webai-provider` & `webaiprovider-browser-auth`)
+### Python (`webaiprovider` & `webaiprovider-browser-auth`)
 
 Requires **Python 3.10+**. Installing from PyPI or source compiles the optional `webaiprovider._core` C99 accelerator and Sentinel extension automatically when a C compiler and CMake/headers are available, falling back cleanly to pure Python where appropriate:
 
 ```bash
 # Core Python package (async + sync high-level SDK)
-python -m pip install webai-provider
+python -m pip install webaiprovider
 
 # Optional native desktop browser profile & SQLite/CDP cookie extraction add-on
-python -m pip install "webai-provider[browser-auth]"
+python -m pip install "webaiprovider[browser-auth]"
 
 # Development installation from repository root
 python -m pip install -e '.[dev]'
@@ -63,7 +63,7 @@ python -m pip install -e '.[dev]'
 
 To build the optional desktop add-on, first build the CMake release preset with `WP_BUILD_ADDONS=ON`. Outside the repository, set `WP_CORE_LIB_DIR` to the directory containing both static libraries.
 
-Check your installed version anytime via `python -m pip show webai-provider`.
+Check your installed version anytime via `python -m pip show webaiprovider`.
 
 ### Rust (`webaiprovider` & `webaiprovider-browser-auth`)
 
@@ -175,7 +175,7 @@ fail:
 
 > **C++20 RAII alternative:** `#include "webaiprovider/webaiprovider.hpp"` wraps every native handle (`wp::Runtime`, `wp::Account`, `wp::Client`, `wp::CancelToken`, `wp::SseDecoder`, `wp::JspbDecoder`) in move-only RAII classes returning `wp::Result<T>`.
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 Both blocking (`WebAIProvider` / `ChatGPTWebAIProvider`) and asynchronous (`AsyncWebAIProvider` / `AsyncChatGPTWebAIProvider`) interfaces support `with` / `async with` automatic cleanup:
 
@@ -366,7 +366,7 @@ wp_error_reset(&err);
 
 To target a specific profile directory directly, pass it to `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &cookies, &err)`.
 
-#### 2. Python (`webai-provider` + `webaiprovider-browser-auth`)
+#### 2. Python (`webaiprovider` + `webaiprovider-browser-auth`)
 
 `WebAIAccount.from_browser()` uses the native `webaiprovider_browser_auth` C extension, reads only allowlisted provider domains into an in-memory `MemoryCredentialStore`, and never writes cookie files automatically:
 

@@ -1,6 +1,6 @@
 # WebAI Provider Multi-Language Documentation
 
-**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webai-provider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
+**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webaiprovider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
 
 > **Disclaimer:** Provider websites, private web protocols, and account limits can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
@@ -26,7 +26,7 @@ flowchart TB
         subgraph LangCore["Core Client Bindings"]
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
-            PY_SDK["Python 3.10+ (webai-provider thin facade over _core)"]
+            PY_SDK["Python 3.10+ (webaiprovider thin facade over _core)"]
             RS_SDK["Rust (webaiprovider Sync + AsyncClient)"]
             JS_SDK["Node.js 18+ (webaiprovider WebAIProvider N-API + TS)"]
         end
@@ -116,9 +116,9 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 
 ## Surface Parity Across Languages (C, Python, Rust, Node.js)
 
-The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webai-provider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
+The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webaiprovider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
 
-| Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
+| Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webaiprovider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
 | --- | --- | --- | --- | --- |
 | **Runtime, Account & Client Lifecycle** | `wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` (`verify_account`) | `Runtime`, `Account`, `Client`, `WebAIProvider` (`verifyAccount`) |
 | **Cookie Policy & SHA-256 Fingerprint** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
@@ -166,7 +166,7 @@ Pick the binding and concurrency style that fits your host application:
 
 - **C99 (`libwebaiprovider`) & C++20 (`webaiprovider.hpp`):**
   Calls such as `wp_chats_send_stream()` drive non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) on the caller thread and invoke your stream callback synchronously as frames decode. Live audio (`wp_audio_open_stream`) runs an internal non-blocking worker and delivers `wp_transcription_event_t` callbacks cleanly.
-- **Python (`webai-provider`):**
+- **Python (`webaiprovider`):**
   - *Thin Native Facade:* Both blocking (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) and `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) interfaces delegate all protocol execution, Sentinel PoW/VM, speech-to-text engines, HTTP/WebSocket transport, and decryption directly to the compiled `webaiprovider._core` and `webaiprovider_browser_auth._native` C extensions while preserving Python's full object model, typed exceptions, and `flowevent`-backed `EventBus` / `AsyncEventBus`.
 - **Rust (`webaiprovider`):**
   Provides **both synchronous (`Client`, `AudioStream`) and runtime-agnostic asynchronous (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** thread-safe (`Send + Sync`) APIs with zero external async-runtime dependencies (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), fluent builders (`ChatSendBuilder` / `AsyncChatSendBuilder`), bundled `webaiprovider::sys`, and `Result<T, WebAIError>`. Because async futures depend only on `std`, `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops.

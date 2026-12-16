@@ -2,7 +2,7 @@
 
 # 08 · Multi-Language API Reference (v3.0.0)
 
-Complete API reference organized by functional domain. Within every domain, interfaces appear in unified order: **C (`C99 ABI` & `C++20`) → Python (`webai-provider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, followed by the optional **`browser-auth`** add-ons.
+Complete API reference organized by functional domain. Within every domain, interfaces appear in unified order: **C (`C99 ABI` & `C++20`) → Python (`webaiprovider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, followed by the optional **`browser-auth`** add-ons.
 
 ---
 

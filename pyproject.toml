@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "webai-provider"
+name = "webaiprovider"
 dynamic = ["version"]
 description = "Independent Python clients for ChatGPT, Gemini, Claude and Grok web sessions"
 requires-python = ">=3.10"

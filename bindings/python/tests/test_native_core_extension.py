@@ -33,7 +33,7 @@ class NativeCoreExtensionTests(unittest.TestCase):
         self.assertEqual(_core.parse_retry_after_ms("4.25", -1), 4250)
         self.assertIsNone(_core.parse_retry_after_ms("invalid", -1))
 
-        payload = b"webai-provider-native-lz4-" * 16
+        payload = b"webaiprovider-native-lz4-" * 16
         compressed = _core.lz4_compress(payload)
         self.assertEqual(_core.lz4_decompress(compressed, len(payload) + 128), payload)
         self.assertEqual(native_lz4_decompress(compressed), payload)

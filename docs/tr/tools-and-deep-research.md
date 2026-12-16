@@ -57,7 +57,7 @@ wp_chats_send_stream(client, &opts, stream_cb, NULL, &timing, &err);
 wp_research_cancel(client, WP_STR_LIT("<session_id>"), &err);
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 response = await chat.ask(

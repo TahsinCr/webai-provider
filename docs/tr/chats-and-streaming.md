@@ -79,7 +79,7 @@ void send_chat_message(wp_client_t *client, wp_cancel_token_t *cancel) {
 }
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 import asyncio
@@ -259,7 +259,7 @@ C, Rust ve Node.js hiyerarşik `CancelToken` ağaçlarını `curl_multi_wakeup()
   /* Başka bir thread üzerinden iptal: */
   wp_cancel_token_cancel(parent); /* alt token'ı da işaretler ve libcurl'ü uyandırır */
   ```
-- **Python (`webai-provider`):** `operation.cancel()` çağırın (veya `operation.stream()` döngüsünden `break` ile erken çıkın). `async` kodda iptalden sonra `operation` tamamlamasını bekleyin (`await`).
+- **Python (`webaiprovider`):** `operation.cancel()` çağırın (veya `operation.stream()` döngüsünden `break` ile erken çıkın). `async` kodda iptalden sonra `operation` tamamlamasını bekleyin (`await`).
 - **Rust (`webaiprovider`):** `let parent = CancelToken::new()?; let child = parent.child()?; parent.cancel();`
 - **Node.js (`webaiprovider`):** `const token = new CancelToken(); setTimeout(() => token.cancel(), 5000);`
 
@@ -298,7 +298,7 @@ if (wp_chats_branch(client, WP_STR_LIT("<chat_id>"), WP_STR_LIT("<msg_id>"), &br
 wp_chats_delete(client, WP_STR_LIT("<chat_id>"), &err);
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 recent = await provider.chats.list(limit=20, include_projects=True)

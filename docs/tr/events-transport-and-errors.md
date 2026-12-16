@@ -40,7 +40,7 @@ Tüm bağlamalar hataları aynı alan modeline eşler ve `http_status`, `retry_a
 
 ### Güvenli Mutasyon ve Hız Sınırı Kurtarma Kuralı
 
-> **Otomatik mutasyon tekrarı yok:** Ne `libwebaiprovider` ne de `webai-provider`, `HTTP 429` (`RateLimited`) veya `POST` mesaj/proje mutasyonlarında otomatik yeniden deneme yapmaz. Yalnızca idempotent `GET` okumalarında sınırlı ağ hatası tekrarı uygulanır. Mutasyonu yeniden göndermeden önce mutlaka `message_submitted == false` (`WP_TRISTATE_FALSE`) veya `RequestNotSentError` denetimi yapın.
+> **Otomatik mutasyon tekrarı yok:** Ne `libwebaiprovider` ne de `webaiprovider`, `HTTP 429` (`RateLimited`) veya `POST` mesaj/proje mutasyonlarında otomatik yeniden deneme yapmaz. Yalnızca idempotent `GET` okumalarında sınırlı ağ hatası tekrarı uygulanır. Mutasyonu yeniden göndermeden önce mutlaka `message_submitted == false` (`WP_TRISTATE_FALSE`) veya `RequestNotSentError` denetimi yapın.
 
 #### 1. C (`C99 ABI`)
 
@@ -58,7 +58,7 @@ if (rc == WP_ERR_RATE_LIMITED && err.retry_after_ms >= 0 && err.message_submitte
 wp_error_reset(&err);
 ```
 
-#### 2. Python (`webai-provider`)
+#### 2. Python (`webaiprovider`)
 
 ```python
 from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError

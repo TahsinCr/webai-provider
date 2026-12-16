@@ -36,7 +36,7 @@ if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
 }
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 limits = provider.audio.limits  # AudioLimits dataclass
@@ -90,7 +90,7 @@ wp_audio_stream_finish(stream, &result_json, &err);
 wp_audio_stream_destroy(stream);
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 result = await provider.audio.transcribe(Path("voice-note.wav"), language="en")

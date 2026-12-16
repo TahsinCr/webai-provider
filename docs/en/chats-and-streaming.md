@@ -80,7 +80,7 @@ void send_chat_message(wp_client_t *client, wp_cancel_token_t *cancel) {
 }
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 ```python
 import asyncio
@@ -258,7 +258,7 @@ C, Rust, and Node.js support thread-safe hierarchical `CancelToken` trees backed
   /* On another thread (e.g., user presses Stop): */
   wp_cancel_token_cancel(parent); /* immediately marks parent + child cancelled & wakes libcurl */
   ```
-- **Python (`webai-provider`):**
+- **Python (`webaiprovider`):**
   Call `operation.cancel()` (or break out of `operation.stream()`, triggering `GeneratorExit` → automatic cancellation). In `async` code, await `operation` completion after cancelling.
 - **Rust (`webaiprovider`):**
   ```rust
@@ -310,7 +310,7 @@ if (wp_chats_branch(client, WP_STR_LIT("<chat_id>"), WP_STR_LIT("<msg_id>"), &br
 wp_chats_delete(client, WP_STR_LIT("<chat_id>"), &err);
 ```
 
-### 2. Python (`webai-provider`)
+### 2. Python (`webaiprovider`)
 
 Python provides typed `Chat` objects and rich collection queries (see detailed Python section below):
 
