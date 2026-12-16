@@ -7,11 +7,14 @@ use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::Duration;
 
-use crate::client::{Account, CancelToken, ChatSendOptions, Client, ClientOptions, Runtime};
+use crate::client::{
+    Account, AudioStream, CancelToken, ChatSendOptions, Client, ClientOptions, Runtime,
+};
 use crate::error::{ErrorKind, Result, WebAIError};
 use crate::models::{
-    AttachmentInfo, AudioLimits, ChatPage, DownloadedResource, MessageAction, ModelCatalog,
-    ProjectInfo, ProjectPage, Response,
+    AccountInfo, AttachmentInfo, AttachmentInput, AudioConfig, AudioLimits, ChatPage,
+    DownloadedResource, MessageAction, ModelCatalog, ProjectInfo, ProjectOptions, ProjectPage,
+    ResearchSession, Response, TranscriptionEvent, TranscriptionResult,
 };
 use crate::stream::{StreamEvent, StreamEventKind, TimingSnapshot, ToolKind};
 use crate::{sys, Capability, LifecycleState, ProviderType};
@@ -239,10 +242,13 @@ pub struct AsyncChatSendOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub tool: ToolKind,
+    pub tool_timeout_ms: u32,
     pub temporary: bool,
     pub cancel_token: Option<CancelToken>,
     pub action: MessageAction,
     pub target_message_id: Option<String>,
+    pub project_id: Option<String>,
+    pub attachments: Vec<AttachmentInput>,
 }
 
 impl AsyncChatSendOptions {
@@ -258,10 +264,13 @@ impl AsyncChatSendOptions {
             model: self.model.as_deref(),
             effort: self.effort.as_deref(),
             tool: self.tool,
+            tool_timeout_ms: self.tool_timeout_ms,
             temporary: self.temporary,
             cancel_token: Some(token),
             action: self.action,
             target_message_id: self.target_message_id.as_deref(),
+            project_id: self.project_id.as_deref(),
+            attachments: &self.attachments,
         }
     }
 }
@@ -273,10 +282,13 @@ impl From<&ChatSendOptions<'_>> for AsyncChatSendOptions {
             model: opts.model.map(str::to_owned),
             effort: opts.effort.map(str::to_owned),
             tool: opts.tool,
+            tool_timeout_ms: opts.tool_timeout_ms,
             temporary: opts.temporary,
             cancel_token: opts.cancel_token.cloned(),
             action: opts.action,
             target_message_id: opts.target_message_id.map(str::to_owned),
+            project_id: opts.project_id.map(str::to_owned),
+            attachments: opts.attachments.to_vec(),
         }
     }
 }
@@ -566,6 +578,11 @@ impl AsyncClient {
         spawn_c_task(None, move || client.open_shared())
     }
 
+    pub fn verify_account(&self) -> impl Future<Output = Result<AccountInfo>> + Send + 'static {
+        let client = Arc::clone(&self.inner);
+        spawn_c_task(None, move || client.verify_account())
+    }
+
     pub fn close(&self) -> impl Future<Output = Result<()>> + Send + 'static {
         let client = Arc::clone(&self.inner);
         spawn_c_task(None, move || client.close_shared())
@@ -733,6 +750,12 @@ impl AsyncChatsView<'_> {
         })
     }
 
+    pub fn prepare(&self, chat_id: &str) -> impl Future<Output = Result<String>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        let cid = chat_id.to_owned();
+        spawn_c_task(None, move || client.chats().prepare(&cid))
+    }
+
     pub fn download_resource(
         &self,
         chat_id: &str,
@@ -773,6 +796,11 @@ impl AsyncChatSendBuilder {
         self
     }
 
+    pub fn tool_timeout_ms(mut self, timeout_ms: u32) -> Self {
+        self.options.tool_timeout_ms = timeout_ms;
+        self
+    }
+
     pub fn temporary(mut self, temporary: bool) -> Self {
         self.options.temporary = temporary;
         self
@@ -780,6 +808,21 @@ impl AsyncChatSendBuilder {
 
     pub fn cancel_token(mut self, token: CancelToken) -> Self {
         self.options.cancel_token = Some(token);
+        self
+    }
+
+    pub fn project_id(mut self, project_id: impl Into<String>) -> Self {
+        self.options.project_id = Some(project_id.into());
+        self
+    }
+
+    pub fn attachment(mut self, attachment: AttachmentInput) -> Self {
+        self.options.attachments.push(attachment);
+        self
+    }
+
+    pub fn attachments(mut self, attachments: Vec<AttachmentInput>) -> Self {
+        self.options.attachments = attachments;
         self
     }
 
@@ -879,6 +922,12 @@ impl AsyncChatHandle {
         spawn_c_task(None, move || {
             client.chats().move_to_project(&cid, pid.as_deref())
         })
+    }
+
+    pub fn prepare(&self) -> impl Future<Output = Result<String>> + Send + 'static {
+        let client = Arc::clone(&self.client);
+        let cid = self.chat_id.clone();
+        spawn_c_task(None, move || client.chats().prepare(&cid))
     }
 
     pub fn download_resource(
@@ -1005,6 +1054,25 @@ impl AsyncProjectsView<'_> {
         })
     }
 
+    pub fn list_chats(
+        &self,
+        project_id: &str,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> impl Future<Output = Result<ChatPage>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        let pid = project_id.to_owned();
+        let cur = cursor.map(str::to_owned);
+        spawn_c_task(None, move || {
+            client.projects().list_chats(&pid, limit, cur.as_deref())
+        })
+    }
+
+    pub fn options(&self) -> impl Future<Output = Result<ProjectOptions>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        spawn_c_task(None, move || client.projects().options())
+    }
+
     pub fn delete_attachment(
         &self,
         project_id: &str,
@@ -1014,6 +1082,47 @@ impl AsyncProjectsView<'_> {
         let pid = project_id.to_owned();
         let aid = attachment_id.to_owned();
         spawn_c_task(None, move || client.projects().delete_attachment(&pid, &aid))
+    }
+}
+
+pub struct AsyncAudioStream {
+    inner: Arc<Mutex<Option<AudioStream>>>,
+}
+
+impl AsyncAudioStream {
+    pub fn push(&self, chunk: Vec<u8>) -> impl Future<Output = Result<()>> + Send + 'static {
+        let inner = Arc::clone(&self.inner);
+        spawn_c_task(None, move || {
+            let mut guard = inner.lock().unwrap_or_else(|p| p.into_inner());
+            let stream = guard
+                .as_mut()
+                .ok_or_else(|| spawn_error("Audio stream is already finished or closed"))?;
+            stream.push(&chunk)
+        })
+    }
+
+    pub fn finish(&self) -> impl Future<Output = Result<TranscriptionResult>> + Send + 'static {
+        let inner = Arc::clone(&self.inner);
+        spawn_c_task(None, move || {
+            let stream = {
+                let mut guard = inner.lock().unwrap_or_else(|p| p.into_inner());
+                guard
+                    .take()
+                    .ok_or_else(|| spawn_error("Audio stream is already finished or closed"))?
+            };
+            stream.finish()
+        })
+    }
+
+    pub fn cancel(&self) -> impl Future<Output = Result<()>> + Send + 'static {
+        let inner = Arc::clone(&self.inner);
+        spawn_c_task(None, move || {
+            let mut guard = inner.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(stream) = guard.as_mut() {
+                stream.cancel()?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -1027,9 +1136,111 @@ impl AsyncAudioView<'_> {
         let client = Arc::clone(self.client);
         spawn_c_task(None, move || client.audio().limits_info())
     }
+
+    pub fn open_stream<F>(
+        &self,
+        config: AudioConfig,
+        cancel_token: Option<CancelToken>,
+        on_event: F,
+    ) -> impl Future<Output = Result<AsyncAudioStream>> + Send + 'static
+    where
+        F: FnMut(TranscriptionEvent) + Send + 'static,
+    {
+        let client = Arc::clone(self.client);
+        spawn_c_task(cancel_token.clone(), move || {
+            let stream = client
+                .audio()
+                .open_stream(&config, cancel_token.as_ref(), on_event)?;
+            Ok(AsyncAudioStream {
+                inner: Arc::new(Mutex::new(Some(stream))),
+            })
+        })
+    }
+
+    pub fn transcribe(
+        &self,
+        audio_bytes: Vec<u8>,
+        config: AudioConfig,
+        cancel_token: Option<CancelToken>,
+    ) -> impl Future<Output = Result<TranscriptionResult>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        spawn_c_task(cancel_token.clone(), move || {
+            client
+                .audio()
+                .transcribe(&audio_bytes, &config, cancel_token.as_ref())
+        })
+    }
+
+    pub fn transcribe_stream<F>(
+        &self,
+        audio_bytes: Vec<u8>,
+        config: AudioConfig,
+        cancel_token: Option<CancelToken>,
+        on_event: F,
+    ) -> impl Future<Output = Result<TranscriptionResult>> + Send + 'static
+    where
+        F: FnMut(TranscriptionEvent) + Send + 'static,
+    {
+        let client = Arc::clone(self.client);
+        spawn_c_task(cancel_token.clone(), move || {
+            client
+                .audio()
+                .transcribe_stream(&audio_bytes, &config, cancel_token.as_ref(), on_event)
+        })
+    }
 }
 
 impl AsyncResearchView<'_> {
+    pub fn start(
+        &self,
+        prompt: &str,
+        chat_id: Option<&str>,
+        model_id: Option<&str>,
+        cancel_token: Option<CancelToken>,
+    ) -> impl Future<Output = Result<ResearchSession>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        let p = prompt.to_owned();
+        let cid = chat_id.map(str::to_owned);
+        let mid = model_id.map(str::to_owned);
+        spawn_c_task(cancel_token.clone(), move || {
+            client
+                .research()
+                .start(&p, cid.as_deref(), mid.as_deref(), cancel_token.as_ref())
+        })
+    }
+
+    pub fn approve(
+        &self,
+        session_id: &str,
+        chat_id: Option<&str>,
+        cancel_token: Option<CancelToken>,
+    ) -> impl Future<Output = Result<ResearchSession>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        let sid = session_id.to_owned();
+        let cid = chat_id.map(str::to_owned);
+        spawn_c_task(cancel_token.clone(), move || {
+            client
+                .research()
+                .approve(&sid, cid.as_deref(), cancel_token.as_ref())
+        })
+    }
+
+    pub fn poll(
+        &self,
+        session_id: &str,
+        chat_id: Option<&str>,
+        cancel_token: Option<CancelToken>,
+    ) -> impl Future<Output = Result<ResearchSession>> + Send + 'static {
+        let client = Arc::clone(self.client);
+        let sid = session_id.to_owned();
+        let cid = chat_id.map(str::to_owned);
+        spawn_c_task(cancel_token.clone(), move || {
+            client
+                .research()
+                .poll(&sid, cid.as_deref(), cancel_token.as_ref())
+        })
+    }
+
     pub fn cancel(&self, session_id: &str) -> impl Future<Output = Result<()>> + Send + 'static {
         let client = Arc::clone(self.client);
         let sid = session_id.to_owned();

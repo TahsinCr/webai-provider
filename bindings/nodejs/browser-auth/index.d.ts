@@ -34,3 +34,15 @@ export function cdpExtractCookies(
   cdpHttpUrl: string,
   timeoutMs?: number
 ): Promise<BrowserCookie[]>;
+
+export interface LoginInteractiveOptions {
+  browserSelector?: string;
+  profileId?: string;
+  timeoutMs?: number;
+  headless?: boolean;
+}
+
+export function loginInteractive(
+  provider: string | number,
+  options?: LoginInteractiveOptions
+): Promise<BrowserCookie[]>;

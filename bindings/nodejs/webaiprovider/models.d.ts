@@ -48,6 +48,23 @@ export interface DownloadedResource {
   readonly mimeType: string;
 }
 
+export interface TranscriptionResult {
+  readonly text: string;
+  readonly language: string;
+  readonly durationMs: number;
+  readonly raw: Record<string, unknown>;
+}
+
+export interface ResearchSession {
+  readonly sessionId: string;
+  readonly chatId: string;
+  readonly status: unknown;
+  readonly plan: unknown;
+  readonly progress: unknown;
+  readonly report: unknown;
+  readonly raw: Record<string, unknown>;
+}
+
 export interface AudioLimits {
   readonly provider: string;
   readonly defaultSampleRate: number;
@@ -83,6 +100,7 @@ export class Project {
     upload(filename: string, data: Buffer | Uint8Array | string, mimeType?: string): Promise<AttachmentInfo>;
     delete(attachmentId: string): Promise<void>;
   };
+  listChats(options?: { cursor?: string; limit?: number }): Promise<ChatPage>;
   update(patch?: { name?: string; instructions?: string }): Promise<Project>;
   delete(): Promise<void>;
 }

@@ -83,6 +83,19 @@ extern "C" {
         err: *mut wp_error_t,
     ) -> wp_status_t;
 
+    pub fn wp_browser_login_interactive(
+        runtime: *mut wp_runtime_t,
+        provider: wp_provider_type_t,
+        browser_selector: wp_str_view_t,
+        profile_id: wp_str_view_t,
+        timeout_ms: u32,
+        headless: std::ffi::c_int,
+        cancel_token: *mut wp_cancel_token_t,
+        allocator: *const wp_allocator_t,
+        out_cookies: *mut wp_browser_cookie_list_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+
     pub fn wp_browser_profile_list_free(list: *mut wp_browser_profile_list_t);
     pub fn wp_browser_cookie_list_free(list: *mut wp_browser_cookie_list_t);
 }

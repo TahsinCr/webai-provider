@@ -9,7 +9,9 @@ import type {
   ModelInfo,
   Project,
   ProjectPage,
+  ResearchSession,
   Response,
+  TranscriptionResult,
 } from "./models";
 
 export const ProviderType: {
@@ -98,6 +100,37 @@ export const MessageAction: {
   readonly Retry: number;
 };
 
+export const AudioFormat: {
+  readonly Unknown: number;
+  readonly Pcm16: number;
+  readonly Wav: number;
+  readonly Opus: number;
+  readonly WebmOpus: number;
+  readonly OggVorbis: number;
+  readonly Mp4Aac: number;
+};
+
+export const TranscriptionEventKind: {
+  readonly SessionStarted: number;
+  readonly SpeechStarted: number;
+  readonly SpeechStopped: number;
+  readonly Partial: number;
+  readonly Final: number;
+  readonly Done: number;
+  readonly Warning: number;
+  readonly Error: number;
+};
+
+export const ResearchStatus: {
+  readonly Planning: number;
+  readonly WaitingForApproval: number;
+  readonly Running: number;
+  readonly Paused: number;
+  readonly Completed: number;
+  readonly Cancelled: number;
+  readonly Failed: number;
+};
+
 export interface StreamEvent {
   kind: number;
   operationState: number;
@@ -152,16 +185,69 @@ export class Account {
   sessionFingerprint(): string;
 }
 
+export interface AttachmentInput {
+  path?: string;
+  name?: string;
+  filename?: string;
+  mimeType?: string;
+  data?: Buffer | Uint8Array | string;
+}
+
+export interface AudioConfig {
+  format?: number | string;
+  sampleRateHz?: number;
+  channels?: number;
+  bitsPerSample?: number;
+  languageHint?: string;
+}
+
+export interface TranscriptionEvent {
+  kind: number;
+  text: string;
+  utteranceId: string;
+  language: string;
+  errorMessage: string;
+  isFinal: boolean;
+}
+
+export interface AudioStreamOptions {
+  onEvent?: (event: TranscriptionEvent) => void;
+  cancelToken?: CancelToken;
+  signal?: AbortSignal;
+}
+
+export class AudioStream {
+  push(chunk: Buffer | Uint8Array | string): Promise<void>;
+  finish(): Promise<unknown>;
+  cancel(): Promise<void>;
+  [Symbol.asyncIterator](): AsyncIterableIterator<TranscriptionEvent>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+export class SentinelRuntime {
+  constructor();
+  buildRequirementToken(persona?: string, flow?: string, userAgent?: string): string;
+  solveChallenge(
+    reqJson: string | Record<string, unknown>,
+    userAgent?: string,
+    cachedToken?: string
+  ): Record<string, unknown>;
+  clear(): void;
+}
+
 export interface ChatSendOptions {
   chatId?: string;
   model?: string;
   effort?: string;
   tool?: number;
+  toolTimeoutMs?: number;
   temporary?: boolean;
   cancelToken?: CancelToken;
   signal?: AbortSignal;
   action?: number;
   targetMessageId?: string;
+  projectId?: string;
+  attachments?: Array<string | AttachmentInput>;
 }
 
 export interface ClientOptions {
@@ -182,6 +268,7 @@ export class Client {
   constructor(runtime: Runtime, account: Account, options?: ClientOptions);
   open(): Promise<void>;
   close(): Promise<void>;
+  verifyAccount(): Promise<string>;
   lifecycleState(): number;
   provider(): string;
   hasCapability(cap: number): boolean;
@@ -194,6 +281,7 @@ export class Client {
     ): Promise<TimingSnapshot>;
     stream(prompt: string, options?: ChatSendOptions): AsyncIterable<StreamEvent>;
     listPage(cursor?: string, limit?: number): Promise<string>;
+    prepare(chatId?: string): Promise<string>;
     get(chatId: string): Promise<string>;
     rename(chatId: string, title: string): Promise<void>;
     delete(chatId: string): Promise<void>;
@@ -206,6 +294,8 @@ export class Client {
   };
   readonly projects: {
     listPage(cursor?: string, limit?: number): Promise<string>;
+    listChats(projectId: string, cursor?: string, limit?: number): Promise<string>;
+    options(): Promise<string>;
     get(projectId: string): Promise<string>;
     create(name: string, instructions?: string): Promise<string>;
     update(projectId: string, name?: string, instructions?: string): Promise<string>;
@@ -221,8 +311,36 @@ export class Client {
   };
   readonly audio: {
     limits(): Promise<string>;
+    openStream(
+      config?: AudioConfig,
+      onEventOrOptions?: ((event: TranscriptionEvent) => void) | AudioStreamOptions,
+      cancelToken?: CancelToken
+    ): Promise<AudioStream>;
+    transcribe(
+      audioBytes: Buffer | Uint8Array | string,
+      config?: AudioConfig,
+      options?: { cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<string>;
+    transcribeStream(
+      audioBytes: Buffer | Uint8Array | string,
+      config?: AudioConfig,
+      onEvent?: (event: TranscriptionEvent) => void,
+      options?: { cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<string>;
   };
   readonly research: {
+    start(
+      prompt: string,
+      options?: { chatId?: string; modelId?: string; cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<string>;
+    approve(
+      sessionId: string,
+      options?: { chatId?: string; cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<string>;
+    poll(
+      sessionId: string,
+      options?: { chatId?: string; cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<string>;
     cancel(sessionId: string): Promise<void>;
   };
 }
@@ -242,6 +360,7 @@ export class WebAIProvider extends EventEmitter {
   ): Promise<WebAIProvider>;
   open(): Promise<void>;
   close(): Promise<void>;
+  verifyAccount(): Promise<Record<string, unknown>>;
   lifecycleState(): number;
   provider(): string;
   hasCapability(cap: number): boolean;
@@ -261,6 +380,7 @@ export class WebAIProvider extends EventEmitter {
       options?: Omit<ChatSendOptions, "chatId">
     ): Promise<Response>;
     chat(chatId: string): Chat;
+    prepare(chatId?: string): Promise<Chat>;
     get(chatId: string): Promise<Chat>;
     list(options?: { cursor?: string; limit?: number }): Promise<ChatPage>;
     rename(chatId: string, title: string): Promise<void>;
@@ -276,6 +396,8 @@ export class WebAIProvider extends EventEmitter {
   };
   readonly projects: {
     list(options?: { cursor?: string; limit?: number }): Promise<ProjectPage>;
+    listChats(projectId: string, options?: { cursor?: string; limit?: number }): Promise<ChatPage>;
+    options(): Promise<Record<string, unknown>>;
     get(projectId: string): Promise<Project>;
     create(name: string, instructions?: string): Promise<Project>;
     update(
@@ -294,8 +416,34 @@ export class WebAIProvider extends EventEmitter {
   };
   readonly audio: {
     limits(): Promise<AudioLimits>;
+    openStream(
+      config?: AudioConfig,
+      onEventOrOptions?: ((event: TranscriptionEvent) => void) | AudioStreamOptions
+    ): Promise<AudioStream>;
+    transcribe(
+      audioBytes: Buffer | Uint8Array | string,
+      config?: AudioConfig,
+      options?: { cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<TranscriptionResult>;
+    transcribeStream(
+      audioBytes: Buffer | Uint8Array | string,
+      config?: AudioConfig,
+      options?: AudioStreamOptions
+    ): AsyncIterable<TranscriptionEvent>;
   };
   readonly research: {
+    start(
+      prompt: string,
+      options?: { chatId?: string; modelId?: string; cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<ResearchSession>;
+    approve(
+      sessionId: string,
+      options?: { chatId?: string; cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<ResearchSession>;
+    poll(
+      sessionId: string,
+      options?: { chatId?: string; cancelToken?: CancelToken; signal?: AbortSignal }
+    ): Promise<ResearchSession>;
     cancel(sessionId: string): Promise<void>;
   };
 }

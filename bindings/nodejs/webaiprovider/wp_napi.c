@@ -994,13 +994,22 @@ typedef enum {
     ASYNC_PROJECTS_DELETE,
     ASYNC_PROJECTS_ATT_LIST,
     ASYNC_PROJECTS_ATT_UPLOAD,
-    ASYNC_PROJECTS_ATT_DELETE
+    ASYNC_PROJECTS_ATT_DELETE,
+    ASYNC_ACCOUNT_VERIFY,
+    ASYNC_CHATS_PREPARE,
+    ASYNC_PROJECTS_LIST_CHATS,
+    ASYNC_PROJECTS_OPTIONS,
+    ASYNC_RESEARCH_START,
+    ASYNC_RESEARCH_APPROVE,
+    ASYNC_RESEARCH_POLL
 } client_async_op_t;
 
 typedef struct {
     client_async_op_t op;
     wp_client_t *client;
+    wp_cancel_token_t *cancel;
     napi_ref client_ref;
+    napi_ref cancel_ref;
     wp_cstr_buf_t s1;
     wp_cstr_buf_t s2;
     wp_cstr_buf_t s3;
@@ -1120,6 +1129,56 @@ static void exec_client_async(napi_env env, void *data) {
                 r->client, view_from_buf(&r->s1), view_from_buf(&r->s2), &r->err
             );
             break;
+        case ASYNC_ACCOUNT_VERIFY:
+            r->status = wp_account_verify(r->client, &r->out_str, &r->err);
+            break;
+        case ASYNC_CHATS_PREPARE:
+            r->status = wp_chats_prepare(r->client, view_from_buf(&r->s1), &r->out_str, &r->err);
+            break;
+        case ASYNC_PROJECTS_LIST_CHATS:
+            r->status = wp_projects_list_chats(
+                r->client,
+                view_from_buf(&r->s1),
+                r->u32,
+                view_from_buf(&r->s2),
+                &r->out_str,
+                &r->err
+            );
+            break;
+        case ASYNC_PROJECTS_OPTIONS:
+            r->status = wp_projects_options(r->client, &r->out_str, &r->err);
+            break;
+        case ASYNC_RESEARCH_START:
+            r->status = wp_research_start(
+                r->client,
+                view_from_buf(&r->s1),
+                view_from_buf(&r->s2),
+                view_from_buf(&r->s3),
+                r->cancel,
+                &r->out_str,
+                &r->err
+            );
+            break;
+        case ASYNC_RESEARCH_APPROVE:
+            r->status = wp_research_approve(
+                r->client,
+                view_from_buf(&r->s1),
+                view_from_buf(&r->s2),
+                r->cancel,
+                &r->out_str,
+                &r->err
+            );
+            break;
+        case ASYNC_RESEARCH_POLL:
+            r->status = wp_research_poll(
+                r->client,
+                view_from_buf(&r->s1),
+                view_from_buf(&r->s2),
+                r->cancel,
+                &r->out_str,
+                &r->err
+            );
+            break;
     }
 }
 
@@ -1168,14 +1227,15 @@ static void done_client_async(napi_env env, napi_status st, void *data) {
     free(r->s2.data);
     free(r->s3.data);
     free(r->in_bytes);
+    if (r->cancel_ref) napi_delete_reference(env, r->cancel_ref);
     if (r->client_ref) napi_delete_reference(env, r->client_ref);
     if (r->work) napi_delete_async_work(env, r->work);
     free(r);
 }
 
 static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
-    size_t argc = 8;
-    napi_value argv[8];
+    size_t argc = 9;
+    napi_value argv[9];
     NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 
     wp_js_client_t *w = NULL;
@@ -1197,7 +1257,10 @@ static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
                       r->op == ASYNC_PROJECTS_LIST_PAGE || r->op == ASYNC_AUDIO_LIMITS ||
                       r->op == ASYNC_PROJECTS_GET || r->op == ASYNC_PROJECTS_CREATE ||
                       r->op == ASYNC_PROJECTS_UPDATE || r->op == ASYNC_PROJECTS_ATT_LIST ||
-                      r->op == ASYNC_PROJECTS_ATT_UPLOAD);
+                      r->op == ASYNC_PROJECTS_ATT_UPLOAD || r->op == ASYNC_ACCOUNT_VERIFY ||
+                      r->op == ASYNC_CHATS_PREPARE || r->op == ASYNC_PROJECTS_LIST_CHATS ||
+                      r->op == ASYNC_PROJECTS_OPTIONS || r->op == ASYNC_RESEARCH_START ||
+                      r->op == ASYNC_RESEARCH_APPROVE || r->op == ASYNC_RESEARCH_POLL);
 
     if (argc >= 3) {
         napi_valuetype t;
@@ -1269,6 +1332,17 @@ static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
             r->in_bytes_len = slen;
         }
     }
+    if (argc >= 9) {
+        napi_valuetype t;
+        napi_typeof(env, argv[8], &t);
+        if (t == napi_external) {
+            wp_js_cancel_t *cw = NULL;
+            if (napi_get_value_external(env, argv[8], (void **)&cw) == napi_ok && cw) {
+                r->cancel = cw->handle;
+                napi_create_reference(env, argv[8], 1, &r->cancel_ref);
+            }
+        }
+    }
 
     napi_value promise, res_name;
     if (napi_create_promise(env, &r->deferred, &promise) != napi_ok) {
@@ -1302,6 +1376,14 @@ typedef struct {
 } stream_msg_t;
 
 typedef struct {
+    wp_cstr_buf_t path;
+    wp_cstr_buf_t name;
+    wp_cstr_buf_t mime_type;
+    uint8_t *data;
+    size_t data_len;
+} js_attachment_owned_t;
+
+typedef struct {
     wp_client_t *client;
     wp_cancel_token_t *cancel;
     napi_ref client_ref;
@@ -1311,9 +1393,14 @@ typedef struct {
     wp_cstr_buf_t model;
     wp_cstr_buf_t effort;
     wp_cstr_buf_t target_message_id;
+    wp_cstr_buf_t project_id;
     wp_tool_kind_t tool;
+    uint32_t tool_timeout_ms;
     wp_message_action_t action;
     uint8_t temporary;
+    js_attachment_owned_t *attachments;
+    wp_attachment_input_t *wp_attachments;
+    size_t attachment_count;
     wp_timing_snapshot_t timing;
     wp_status_t status;
     wp_error_t err;
@@ -1330,6 +1417,17 @@ static void free_stream_request(napi_env env, stream_req_t *sr) {
     free(sr->model.data);
     free(sr->effort.data);
     free(sr->target_message_id.data);
+    free(sr->project_id.data);
+    if (sr->attachments) {
+        for (size_t i = 0; i < sr->attachment_count; ++i) {
+            free(sr->attachments[i].path.data);
+            free(sr->attachments[i].name.data);
+            free(sr->attachments[i].mime_type.data);
+            free(sr->attachments[i].data);
+        }
+        free(sr->attachments);
+    }
+    free(sr->wp_attachments);
     if (sr->cancel_ref) napi_delete_reference(env, sr->cancel_ref);
     if (sr->client_ref) napi_delete_reference(env, sr->client_ref);
     if (sr->work) napi_delete_async_work(env, sr->work);
@@ -1458,10 +1556,14 @@ static void exec_stream_async(napi_env env, void *data) {
     opts.model = view_from_buf(&sr->model);
     opts.effort = view_from_buf(&sr->effort);
     opts.tool = sr->tool;
+    opts.tool_timeout_ms = sr->tool_timeout_ms;
     opts.temporary = sr->temporary;
     opts.cancel_token = sr->cancel;
     opts.action = sr->action;
     opts.target_message_id = view_from_buf(&sr->target_message_id);
+    opts.attachments = sr->wp_attachments;
+    opts.attachment_count = sr->attachment_count;
+    opts.project_id = view_from_buf(&sr->project_id);
 
     sr->status = wp_chats_send_stream(
         sr->client, &opts, on_worker_stream_event, sr, &sr->timing, &sr->err
@@ -1479,9 +1581,116 @@ static void done_stream_async(napi_env env, napi_status st, void *data) {
     maybe_finish_stream(env, sr);
 }
 
+static int copy_opt_prop_str(napi_env env, napi_value obj, const char *key, wp_cstr_buf_t *out) {
+    bool has = false;
+    if (napi_has_named_property(env, obj, key, &has) != napi_ok || !has) return 0;
+    napi_value val;
+    if (napi_get_named_property(env, obj, key, &val) != napi_ok) return -1;
+    napi_valuetype t = napi_undefined;
+    napi_typeof(env, val, &t);
+    if (t == napi_undefined || t == napi_null) return 0;
+    if (t != napi_string) return -1;
+    return copy_utf8_arg(env, val, out);
+}
+
+static int copy_bytes_val(napi_env env, napi_value val, uint8_t **out_data, size_t *out_len) {
+    *out_data = NULL;
+    *out_len = 0;
+    bool is_buf = false;
+    bool is_ta = false;
+    napi_is_buffer(env, val, &is_buf);
+    napi_is_typedarray(env, val, &is_ta);
+    void *src = NULL;
+    size_t slen = 0;
+    if (is_buf) {
+        napi_get_buffer_info(env, val, &src, &slen);
+    } else if (is_ta) {
+        napi_typedarray_type tt;
+        napi_value ab;
+        size_t off = 0;
+        napi_get_typedarray_info(env, val, &tt, &slen, &src, &ab, &off);
+    } else {
+        napi_valuetype t = napi_undefined;
+        napi_typeof(env, val, &t);
+        if (t == napi_string) {
+            wp_cstr_buf_t tmp = {NULL, 0};
+            if (copy_utf8_arg(env, val, &tmp) != 0) return -1;
+            *out_data = (uint8_t *)tmp.data;
+            *out_len = tmp.len;
+            return 0;
+        }
+        return -1;
+    }
+    if (slen > 0 && src) {
+        *out_data = (uint8_t *)malloc(slen);
+        if (!*out_data) return -1;
+        memcpy(*out_data, src, slen);
+        *out_len = slen;
+    }
+    return 0;
+}
+
+static int parse_stream_attachments(napi_env env, napi_value arr, stream_req_t *sr) {
+    bool is_arr = false;
+    napi_is_array(env, arr, &is_arr);
+    if (!is_arr) return -1;
+    uint32_t len = 0;
+    napi_get_array_length(env, arr, &len);
+    if (len == 0) return 0;
+
+    sr->attachments = (js_attachment_owned_t *)calloc(len, sizeof(js_attachment_owned_t));
+    sr->wp_attachments = (wp_attachment_input_t *)calloc(len, sizeof(wp_attachment_input_t));
+    if (!sr->attachments || !sr->wp_attachments) return -1;
+    sr->attachment_count = len;
+
+    for (uint32_t i = 0; i < len; ++i) {
+        napi_value item;
+        if (napi_get_element(env, arr, i, &item) != napi_ok) return -1;
+        napi_valuetype it = napi_undefined;
+        napi_typeof(env, item, &it);
+        if (it == napi_string) {
+            if (copy_utf8_arg(env, item, &sr->attachments[i].path) != 0) return -1;
+        } else if (it == napi_object) {
+            if (copy_opt_prop_str(env, item, "path", &sr->attachments[i].path) != 0) return -1;
+            if (copy_opt_prop_str(env, item, "name", &sr->attachments[i].name) != 0) return -1;
+            if (!sr->attachments[i].name.data) {
+                if (copy_opt_prop_str(env, item, "filename", &sr->attachments[i].name) != 0) return -1;
+            }
+            if (copy_opt_prop_str(env, item, "mimeType", &sr->attachments[i].mime_type) != 0) return -1;
+            if (!sr->attachments[i].mime_type.data) {
+                if (copy_opt_prop_str(env, item, "mime_type", &sr->attachments[i].mime_type) != 0) {
+                    return -1;
+                }
+            }
+            bool has_data = false;
+            if (napi_has_named_property(env, item, "data", &has_data) == napi_ok && has_data) {
+                napi_value dval;
+                napi_get_named_property(env, item, "data", &dval);
+                napi_valuetype dt = napi_undefined;
+                napi_typeof(env, dval, &dt);
+                if (dt != napi_undefined && dt != napi_null) {
+                    if (copy_bytes_val(
+                            env, dval, &sr->attachments[i].data, &sr->attachments[i].data_len
+                        ) != 0) {
+                        return -1;
+                    }
+                }
+            }
+        } else {
+            return -1;
+        }
+        sr->wp_attachments[i].path = view_from_buf(&sr->attachments[i].path);
+        sr->wp_attachments[i].name = view_from_buf(&sr->attachments[i].name);
+        sr->wp_attachments[i].mime_type = view_from_buf(&sr->attachments[i].mime_type);
+        sr->wp_attachments[i].data = sr->attachments[i].data;
+        sr->wp_attachments[i].data_len = sr->attachments[i].data_len;
+    }
+    return 0;
+}
+
 static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
-    size_t argc = 11;
-    napi_value argv[11];
+    size_t argc = 14;
+    napi_value argv[14];
     NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 
     if (argc < 9) {
@@ -1493,6 +1702,7 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
     int32_t tool;
     bool temporary;
     int32_t action = WP_ACTION_SEND;
+    uint32_t tool_timeout_ms = 0;
     NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
     NAPI_CHECK(env, napi_get_value_int32(env, argv[6], &tool));
     NAPI_CHECK(env, napi_get_value_bool(env, argv[7], &temporary));
@@ -1501,6 +1711,11 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
         napi_valuetype t;
         napi_typeof(env, argv[9], &t);
         if (t == napi_number) napi_get_value_int32(env, argv[9], &action);
+    }
+    if (argc >= 12) {
+        napi_valuetype t;
+        napi_typeof(env, argv[11], &t);
+        if (t == napi_number) napi_get_value_uint32(env, argv[11], &tool_timeout_ms);
     }
 
     stream_req_t *sr = (stream_req_t *)calloc(1, sizeof(stream_req_t));
@@ -1511,6 +1726,7 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
     sr->client = w->handle;
     sr->cancel = cw->handle;
     sr->tool = (wp_tool_kind_t)tool;
+    sr->tool_timeout_ms = tool_timeout_ms;
     sr->action = (wp_message_action_t)action;
     sr->temporary = temporary;
     sr->timing.struct_size = (uint32_t)sizeof(sr->timing);
@@ -1521,10 +1737,22 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
         copy_utf8_arg(env, argv[4], &sr->model) != 0 ||
         copy_utf8_arg(env, argv[5], &sr->effort) != 0 ||
         (argc >= 11 && copy_utf8_arg(env, argv[10], &sr->target_message_id) != 0) ||
+        (argc >= 13 && copy_utf8_arg(env, argv[12], &sr->project_id) != 0) ||
         napi_create_promise(env, &sr->deferred, &promise) != napi_ok) {
         free_stream_request(env, sr);
         napi_throw_error(env, NULL, "Could not prepare stream arguments");
         return NULL;
+    }
+    if (argc >= 14) {
+        napi_valuetype t = napi_undefined;
+        napi_typeof(env, argv[13], &t);
+        if (t != napi_undefined && t != napi_null) {
+            if (parse_stream_attachments(env, argv[13], sr) != 0) {
+                free_stream_request(env, sr);
+                napi_throw_type_error(env, NULL, "Invalid attachments argument");
+                return NULL;
+            }
+        }
     }
 
     sr->pending_callbacks = 1;
@@ -1546,6 +1774,702 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
         }
     }
     return promise;
+}
+
+/* --- Audio Transcription & Live AudioStream --- */
+
+typedef struct {
+    wp_transcription_event_kind_t kind;
+    int is_final;
+    size_t text_len;
+    size_t utt_len;
+    size_t lang_len;
+    size_t err_len;
+    char data[];
+} audio_ev_msg_t;
+
+typedef struct {
+    wp_audio_stream_t *handle;
+    napi_threadsafe_function tsfn;
+    napi_ref client_ref;
+    napi_ref cancel_ref;
+    bool disposed;
+    bool tsfn_released;
+    int refs;
+} wp_js_audio_stream_t;
+
+static audio_ev_msg_t *alloc_audio_ev_msg(const wp_transcription_event_t *ev) {
+    size_t sz = sizeof(audio_ev_msg_t) + ev->text.len + ev->utterance_id.len +
+                ev->language.len + ev->error_message.len;
+    audio_ev_msg_t *m = (audio_ev_msg_t *)malloc(sz);
+    if (!m) return NULL;
+    m->kind = ev->kind;
+    m->is_final = ev->is_final;
+    m->text_len = ev->text.len;
+    m->utt_len = ev->utterance_id.len;
+    m->lang_len = ev->language.len;
+    m->err_len = ev->error_message.len;
+    char *p = m->data;
+    if (m->text_len) { memcpy(p, ev->text.data, m->text_len); p += m->text_len; }
+    if (m->utt_len) { memcpy(p, ev->utterance_id.data, m->utt_len); p += m->utt_len; }
+    if (m->lang_len) { memcpy(p, ev->language.data, m->lang_len); p += m->lang_len; }
+    if (m->err_len) { memcpy(p, ev->error_message.data, m->err_len); }
+    return m;
+}
+
+static napi_value audio_ev_msg_to_js(napi_env env, const audio_ev_msg_t *m) {
+    napi_value obj, v;
+    napi_create_object(env, &obj);
+    const char *p = m->data;
+    napi_create_int32(env, (int32_t)m->kind, &v);
+    napi_set_named_property(env, obj, "kind", v);
+    napi_create_string_utf8(env, p, m->text_len, &v);
+    napi_set_named_property(env, obj, "text", v);
+    p += m->text_len;
+    napi_create_string_utf8(env, p, m->utt_len, &v);
+    napi_set_named_property(env, obj, "utteranceId", v);
+    p += m->utt_len;
+    napi_create_string_utf8(env, p, m->lang_len, &v);
+    napi_set_named_property(env, obj, "language", v);
+    p += m->lang_len;
+    napi_create_string_utf8(env, p, m->err_len, &v);
+    napi_set_named_property(env, obj, "errorMessage", v);
+    napi_get_boolean(env, m->is_final != 0, &v);
+    napi_set_named_property(env, obj, "isFinal", v);
+    return obj;
+}
+
+static void parse_audio_cfg_obj(
+    napi_env env,
+    napi_value val,
+    wp_audio_config_t *cfg,
+    wp_cstr_buf_t *lang_buf
+) {
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->format = WP_AUDIO_PCM16;
+    cfg->sample_rate_hz = 16000u;
+    cfg->channels = 1u;
+    cfg->bits_per_sample = 16u;
+    lang_buf->data = NULL;
+    lang_buf->len = 0;
+    napi_valuetype t = napi_undefined;
+    napi_typeof(env, val, &t);
+    if (t != napi_object) return;
+    bool has = false;
+    napi_value pv;
+    if (napi_has_named_property(env, val, "format", &has) == napi_ok && has &&
+        napi_get_named_property(env, val, "format", &pv) == napi_ok) {
+        int32_t f = 0;
+        if (napi_get_value_int32(env, pv, &f) == napi_ok) cfg->format = (wp_audio_format_t)f;
+    }
+    if (napi_has_named_property(env, val, "sampleRateHz", &has) == napi_ok && has &&
+        napi_get_named_property(env, val, "sampleRateHz", &pv) == napi_ok) {
+        uint32_t sr = 0;
+        if (napi_get_value_uint32(env, pv, &sr) == napi_ok && sr > 0) cfg->sample_rate_hz = sr;
+    }
+    if (napi_has_named_property(env, val, "channels", &has) == napi_ok && has &&
+        napi_get_named_property(env, val, "channels", &pv) == napi_ok) {
+        uint32_t ch = 0;
+        if (napi_get_value_uint32(env, pv, &ch) == napi_ok && ch > 0) cfg->channels = (uint16_t)ch;
+    }
+    if (napi_has_named_property(env, val, "bitsPerSample", &has) == napi_ok && has &&
+        napi_get_named_property(env, val, "bitsPerSample", &pv) == napi_ok) {
+        uint32_t bps = 0;
+        if (napi_get_value_uint32(env, pv, &bps) == napi_ok && bps > 0) {
+            cfg->bits_per_sample = (uint16_t)bps;
+        }
+    }
+    if (copy_opt_prop_str(env, val, "languageHint", lang_buf) == 0 && lang_buf->data) {
+        cfg->language_hint = view_from_buf(lang_buf);
+    }
+}
+
+/* Batch transcribe / transcribeStream */
+typedef struct {
+    wp_client_t *client;
+    wp_cancel_token_t *cancel;
+    napi_ref client_ref;
+    napi_ref cancel_ref;
+    uint8_t *audio_bytes;
+    size_t audio_len;
+    wp_audio_config_t cfg;
+    wp_cstr_buf_t lang_buf;
+    int streaming;
+    wp_owned_str_t out_json;
+    wp_status_t status;
+    wp_error_t err;
+    napi_deferred deferred;
+    napi_async_work work;
+    napi_threadsafe_function tsfn;
+    int pending_callbacks;
+} audio_tx_req_t;
+
+static void free_audio_tx_req(napi_env env, audio_tx_req_t *r) {
+    free(r->audio_bytes);
+    free(r->lang_buf.data);
+    wp_owned_str_free(&r->out_json);
+    if (r->cancel_ref) napi_delete_reference(env, r->cancel_ref);
+    if (r->client_ref) napi_delete_reference(env, r->client_ref);
+    if (r->work) napi_delete_async_work(env, r->work);
+    free(r);
+}
+
+static void maybe_finish_audio_tx(napi_env env, audio_tx_req_t *r) {
+    if (--r->pending_callbacks > 0) return;
+    if (r->status != WP_OK) {
+        napi_reject_deferred(env, r->deferred, make_wp_error_obj(env, r->status, &r->err));
+    } else {
+        napi_value out;
+        napi_create_string_utf8(
+            env, r->out_json.data ? r->out_json.data : "{}", r->out_json.len, &out
+        );
+        wp_error_reset(&r->err);
+        napi_resolve_deferred(env, r->deferred, out);
+    }
+    free_audio_tx_req(env, r);
+}
+
+static void audio_tx_tsfn_finalize(napi_env env, void *data, void *hint) {
+    (void)hint;
+    maybe_finish_audio_tx(env, (audio_tx_req_t *)data);
+}
+
+static void audio_tx_tsfn_call(napi_env env, napi_value js_cb, void *context, void *data) {
+    (void)context;
+    audio_ev_msg_t *m = (audio_ev_msg_t *)data;
+    if (!m) return;
+    if (env != NULL && js_cb != NULL) {
+        napi_value global, obj, ret;
+        napi_get_global(env, &global);
+        obj = audio_ev_msg_to_js(env, m);
+        napi_call_function(env, global, js_cb, 1, &obj, &ret);
+    }
+    free(m);
+}
+
+static void on_audio_tx_event(const wp_transcription_event_t *ev, void *userdata) {
+    audio_tx_req_t *r = (audio_tx_req_t *)userdata;
+    if (!ev || !r->tsfn) return;
+    audio_ev_msg_t *m = alloc_audio_ev_msg(ev);
+    if (!m) return;
+    if (napi_call_threadsafe_function(r->tsfn, m, napi_tsfn_blocking) != napi_ok) free(m);
+}
+
+static void exec_audio_tx(napi_env env, void *data) {
+    (void)env;
+    audio_tx_req_t *r = (audio_tx_req_t *)data;
+    if (r->streaming) {
+        r->status = wp_audio_transcribe_stream(
+            r->client,
+            r->audio_bytes,
+            r->audio_len,
+            &r->cfg,
+            on_audio_tx_event,
+            r,
+            r->cancel,
+            &r->out_json,
+            &r->err
+        );
+        napi_release_threadsafe_function(r->tsfn, napi_tsfn_release);
+    } else {
+        r->status = wp_audio_transcribe(
+            r->client, r->audio_bytes, r->audio_len, &r->cfg, r->cancel, &r->out_json, &r->err
+        );
+    }
+}
+
+static void done_audio_tx(napi_env env, napi_status st, void *data) {
+    audio_tx_req_t *r = (audio_tx_req_t *)data;
+    if (st == napi_cancelled) {
+        r->status = WP_ERR_CANCELLED;
+        if (r->tsfn) napi_release_threadsafe_function(r->tsfn, napi_tsfn_abort);
+    }
+    maybe_finish_audio_tx(env, r);
+}
+
+static napi_value js_audio_transcribe_impl(napi_env env, napi_callback_info info, int streaming) {
+    size_t argc = streaming ? 5 : 4;
+    napi_value argv[5];
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    wp_js_client_t *w = NULL;
+    NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
+
+    audio_tx_req_t *r = (audio_tx_req_t *)calloc(1, sizeof(audio_tx_req_t));
+    if (!r) {
+        napi_throw_error(env, NULL, "Out of memory");
+        return NULL;
+    }
+    r->client = w->handle;
+    r->streaming = streaming;
+    wp_error_init(&r->err);
+    if (copy_bytes_val(env, argv[1], &r->audio_bytes, &r->audio_len) != 0) {
+        free_audio_tx_req(env, r);
+        napi_throw_type_error(env, NULL, "audioBytes must be a Buffer or Uint8Array");
+        return NULL;
+    }
+    if (argc >= 3) {
+        parse_audio_cfg_obj(env, argv[2], &r->cfg, &r->lang_buf);
+    } else {
+        wp_audio_config_t def_cfg = {WP_AUDIO_PCM16, 16000u, 1u, 16u, {NULL, 0}};
+        r->cfg = def_cfg;
+    }
+    size_t cancel_idx = streaming ? 4u : 3u;
+    if (argc > cancel_idx) {
+        napi_valuetype ct = napi_undefined;
+        napi_typeof(env, argv[cancel_idx], &ct);
+        if (ct == napi_external) {
+            wp_js_cancel_t *cw = NULL;
+            if (napi_get_value_external(env, argv[cancel_idx], (void **)&cw) == napi_ok && cw) {
+                r->cancel = cw->handle;
+                napi_create_reference(env, argv[cancel_idx], 1, &r->cancel_ref);
+            }
+        }
+    }
+
+    napi_value promise, res_name;
+    NAPI_CHECK(env, napi_create_promise(env, &r->deferred, &promise));
+    napi_create_reference(env, argv[0], 1, &r->client_ref);
+    napi_create_string_utf8(env, "wp_audio_transcribe", NAPI_AUTO_LENGTH, &res_name);
+    r->pending_callbacks = 1;
+    if (napi_create_async_work(env, NULL, res_name, exec_audio_tx, done_audio_tx, r, &r->work) !=
+        napi_ok) {
+        r->status = WP_ERR_INVALID_STATE;
+        maybe_finish_audio_tx(env, r);
+        return promise;
+    }
+    if (streaming) {
+        if (napi_create_threadsafe_function(
+                env,
+                argv[3],
+                NULL,
+                res_name,
+                64,
+                1,
+                r,
+                audio_tx_tsfn_finalize,
+                r,
+                audio_tx_tsfn_call,
+                &r->tsfn
+            ) != napi_ok) {
+            r->status = WP_ERR_INVALID_STATE;
+            maybe_finish_audio_tx(env, r);
+            return promise;
+        }
+        r->pending_callbacks++;
+    }
+    if (napi_queue_async_work(env, r->work) != napi_ok) {
+        r->status = WP_ERR_INVALID_STATE;
+        if (r->tsfn) napi_release_threadsafe_function(r->tsfn, napi_tsfn_abort);
+        maybe_finish_audio_tx(env, r);
+    }
+    return promise;
+}
+
+static napi_value js_audio_transcribe(napi_env env, napi_callback_info info) {
+    return js_audio_transcribe_impl(env, info, 0);
+}
+
+static napi_value js_audio_transcribe_stream(napi_env env, napi_callback_info info) {
+    return js_audio_transcribe_impl(env, info, 1);
+}
+
+/* Live AudioStream */
+static void finalize_audio_stream(napi_env env, void *data, void *hint) {
+    (void)hint;
+    wp_js_audio_stream_t *as = (wp_js_audio_stream_t *)data;
+    if (!as) return;
+    as->disposed = true;
+    if (as->handle) {
+        wp_audio_stream_destroy(as->handle);
+        as->handle = NULL;
+    }
+    if (as->tsfn && !as->tsfn_released) {
+        as->tsfn_released = true;
+        napi_release_threadsafe_function(as->tsfn, napi_tsfn_abort);
+    }
+    if (as->cancel_ref) {
+        napi_delete_reference(env, as->cancel_ref);
+        as->cancel_ref = NULL;
+    }
+    if (as->client_ref) {
+        napi_delete_reference(env, as->client_ref);
+        as->client_ref = NULL;
+    }
+    if (--as->refs == 0) free(as);
+}
+
+static void live_audio_tsfn_finalize(napi_env env, void *data, void *hint) {
+    (void)env;
+    (void)hint;
+    wp_js_audio_stream_t *as = (wp_js_audio_stream_t *)data;
+    if (as && --as->refs == 0) free(as);
+}
+
+static void live_audio_tsfn_call(napi_env env, napi_value js_cb, void *context, void *data) {
+    wp_js_audio_stream_t *as = (wp_js_audio_stream_t *)context;
+    audio_ev_msg_t *m = (audio_ev_msg_t *)data;
+    if (!m) return;
+    if (env != NULL && js_cb != NULL && as && !as->disposed) {
+        napi_value global, obj, ret;
+        napi_get_global(env, &global);
+        obj = audio_ev_msg_to_js(env, m);
+        napi_call_function(env, global, js_cb, 1, &obj, &ret);
+    }
+    free(m);
+}
+
+static void on_live_audio_event(const wp_transcription_event_t *ev, void *userdata) {
+    wp_js_audio_stream_t *as = (wp_js_audio_stream_t *)userdata;
+    if (!ev || !as || !as->tsfn || as->disposed) return;
+    audio_ev_msg_t *m = alloc_audio_ev_msg(ev);
+    if (!m) return;
+    if (napi_call_threadsafe_function(as->tsfn, m, napi_tsfn_blocking) != napi_ok) free(m);
+}
+
+typedef struct {
+    wp_client_t *client;
+    wp_cancel_token_t *cancel;
+    wp_js_audio_stream_t *as;
+    wp_audio_config_t cfg;
+    wp_cstr_buf_t lang_buf;
+    wp_status_t status;
+    wp_error_t err;
+    napi_deferred deferred;
+    napi_async_work work;
+} open_audio_req_t;
+
+static void exec_open_audio(napi_env env, void *data) {
+    (void)env;
+    open_audio_req_t *r = (open_audio_req_t *)data;
+    r->status = wp_audio_open_stream(
+        r->client, &r->cfg, on_live_audio_event, r->as, r->cancel, &r->as->handle, &r->err
+    );
+}
+
+static void done_open_audio(napi_env env, napi_status st, void *data) {
+    open_audio_req_t *r = (open_audio_req_t *)data;
+    if (st != napi_ok) r->status = st == napi_cancelled ? WP_ERR_CANCELLED : WP_ERR_INVALID_STATE;
+    if (r->status != WP_OK) {
+        napi_reject_deferred(env, r->deferred, make_wp_error_obj(env, r->status, &r->err));
+        finalize_audio_stream(env, r->as, NULL);
+    } else {
+        wp_error_reset(&r->err);
+        napi_value ext;
+        if (napi_create_external(env, r->as, finalize_audio_stream, NULL, &ext) != napi_ok) {
+            finalize_audio_stream(env, r->as, NULL);
+            napi_reject_deferred(env, r->deferred, make_wp_error_obj(env, WP_ERR_INVALID_STATE, NULL));
+        } else {
+            napi_resolve_deferred(env, r->deferred, ext);
+        }
+    }
+    free(r->lang_buf.data);
+    if (r->work) napi_delete_async_work(env, r->work);
+    free(r);
+}
+
+static napi_value js_audio_open_stream(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value argv[4];
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    wp_js_client_t *w = NULL;
+    NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
+
+    wp_js_audio_stream_t *as = (wp_js_audio_stream_t *)calloc(1, sizeof(wp_js_audio_stream_t));
+    open_audio_req_t *r = (open_audio_req_t *)calloc(1, sizeof(open_audio_req_t));
+    if (!as || !r) {
+        free(as);
+        free(r);
+        napi_throw_error(env, NULL, "Out of memory");
+        return NULL;
+    }
+    as->refs = 1;
+    r->as = as;
+    r->client = w->handle;
+    wp_error_init(&r->err);
+    parse_audio_cfg_obj(env, argv[1], &r->cfg, &r->lang_buf);
+    napi_create_reference(env, argv[0], 1, &as->client_ref);
+    if (argc >= 4) {
+        napi_valuetype ct = napi_undefined;
+        napi_typeof(env, argv[3], &ct);
+        if (ct == napi_external) {
+            wp_js_cancel_t *cw = NULL;
+            if (napi_get_value_external(env, argv[3], (void **)&cw) == napi_ok && cw) {
+                r->cancel = cw->handle;
+                napi_create_reference(env, argv[3], 1, &as->cancel_ref);
+            }
+        }
+    }
+
+    napi_value promise, res_name;
+    NAPI_CHECK(env, napi_create_promise(env, &r->deferred, &promise));
+    napi_create_string_utf8(env, "wp_audio_open_stream", NAPI_AUTO_LENGTH, &res_name);
+    if (napi_create_threadsafe_function(
+            env,
+            argv[2],
+            NULL,
+            res_name,
+            64,
+            1,
+            as,
+            live_audio_tsfn_finalize,
+            as,
+            live_audio_tsfn_call,
+            &as->tsfn
+        ) != napi_ok) {
+        r->status = WP_ERR_INVALID_STATE;
+        done_open_audio(env, napi_generic_failure, r);
+        return promise;
+    }
+    as->refs++;
+    if (napi_create_async_work(env, NULL, res_name, exec_open_audio, done_open_audio, r, &r->work) !=
+            napi_ok ||
+        napi_queue_async_work(env, r->work) != napi_ok) {
+        r->status = WP_ERR_INVALID_STATE;
+        done_open_audio(env, napi_generic_failure, r);
+    }
+    return promise;
+}
+
+typedef enum {
+    AUDIO_OP_PUSH = 1,
+    AUDIO_OP_FINISH = 2,
+    AUDIO_OP_CANCEL = 3
+} audio_stream_op_t;
+
+typedef struct {
+    audio_stream_op_t op;
+    wp_js_audio_stream_t *as;
+    napi_ref stream_ref;
+    uint8_t *bytes;
+    size_t len;
+    wp_owned_str_t out_json;
+    wp_status_t status;
+    wp_error_t err;
+    napi_deferred deferred;
+    napi_async_work work;
+} audio_stream_op_req_t;
+
+static void exec_audio_stream_op(napi_env env, void *data) {
+    (void)env;
+    audio_stream_op_req_t *r = (audio_stream_op_req_t *)data;
+    if (!r->as || !r->as->handle) {
+        r->status = WP_ERR_INVALID_STATE;
+        return;
+    }
+    switch (r->op) {
+        case AUDIO_OP_PUSH:
+            r->status = wp_audio_stream_push(r->as->handle, r->bytes, r->len, &r->err);
+            break;
+        case AUDIO_OP_FINISH:
+            r->status = wp_audio_stream_finish(r->as->handle, &r->out_json, &r->err);
+            break;
+        case AUDIO_OP_CANCEL:
+            r->status = wp_audio_stream_cancel(r->as->handle, &r->err);
+            break;
+    }
+}
+
+static void done_audio_stream_op(napi_env env, napi_status st, void *data) {
+    audio_stream_op_req_t *r = (audio_stream_op_req_t *)data;
+    if (st != napi_ok) r->status = st == napi_cancelled ? WP_ERR_CANCELLED : WP_ERR_INVALID_STATE;
+    if (r->op == AUDIO_OP_FINISH || r->op == AUDIO_OP_CANCEL) {
+        if (r->as->tsfn && !r->as->tsfn_released) {
+            r->as->tsfn_released = true;
+            napi_release_threadsafe_function(r->as->tsfn, napi_tsfn_release);
+        }
+    }
+    if (r->status != WP_OK) {
+        wp_owned_str_free(&r->out_json);
+        napi_reject_deferred(env, r->deferred, make_wp_error_obj(env, r->status, &r->err));
+    } else if (r->op == AUDIO_OP_FINISH) {
+        napi_value out;
+        napi_create_string_utf8(
+            env, r->out_json.data ? r->out_json.data : "{}", r->out_json.len, &out
+        );
+        wp_owned_str_free(&r->out_json);
+        wp_error_reset(&r->err);
+        napi_resolve_deferred(env, r->deferred, out);
+    } else {
+        wp_error_reset(&r->err);
+        napi_value undef;
+        napi_get_undefined(env, &undef);
+        napi_resolve_deferred(env, r->deferred, undef);
+    }
+    free(r->bytes);
+    if (r->stream_ref) napi_delete_reference(env, r->stream_ref);
+    if (r->work) napi_delete_async_work(env, r->work);
+    free(r);
+}
+
+static napi_value queue_audio_stream_op(
+    napi_env env,
+    napi_callback_info info,
+    audio_stream_op_t op
+) {
+    size_t argc = op == AUDIO_OP_PUSH ? 2 : 1;
+    napi_value argv[2];
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    wp_js_audio_stream_t *as = NULL;
+    NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&as));
+
+    audio_stream_op_req_t *r = (audio_stream_op_req_t *)calloc(1, sizeof(audio_stream_op_req_t));
+    if (!r) {
+        napi_throw_error(env, NULL, "Out of memory");
+        return NULL;
+    }
+    r->op = op;
+    r->as = as;
+    wp_error_init(&r->err);
+    if (op == AUDIO_OP_PUSH) {
+        if (argc < 2 || copy_bytes_val(env, argv[1], &r->bytes, &r->len) != 0) {
+            free(r);
+            napi_throw_type_error(env, NULL, "chunk must be a Buffer or Uint8Array");
+            return NULL;
+        }
+    }
+    napi_value promise, res_name;
+    NAPI_CHECK(env, napi_create_promise(env, &r->deferred, &promise));
+    napi_create_reference(env, argv[0], 1, &r->stream_ref);
+    napi_create_string_utf8(env, "wp_audio_stream_op", NAPI_AUTO_LENGTH, &res_name);
+    if (napi_create_async_work(
+            env, NULL, res_name, exec_audio_stream_op, done_audio_stream_op, r, &r->work
+        ) != napi_ok ||
+        napi_queue_async_work(env, r->work) != napi_ok) {
+        done_audio_stream_op(env, napi_generic_failure, r);
+    }
+    return promise;
+}
+
+static napi_value js_audio_stream_push(napi_env env, napi_callback_info info) {
+    return queue_audio_stream_op(env, info, AUDIO_OP_PUSH);
+}
+static napi_value js_audio_stream_finish(napi_env env, napi_callback_info info) {
+    return queue_audio_stream_op(env, info, AUDIO_OP_FINISH);
+}
+static napi_value js_audio_stream_cancel(napi_env env, napi_callback_info info) {
+    return queue_audio_stream_op(env, info, AUDIO_OP_CANCEL);
+}
+
+/* --- SentinelRuntime --- */
+
+typedef struct {
+    wp_sentinel_runtime_t *handle;
+} wp_js_sentinel_t;
+
+static void finalize_sentinel(napi_env env, void *data, void *hint) {
+    (void)env;
+    (void)hint;
+    wp_js_sentinel_t *w = (wp_js_sentinel_t *)data;
+    if (w) {
+        if (w->handle) wp_sentinel_runtime_destroy(w->handle);
+        free(w);
+    }
+}
+
+static napi_value js_sentinel_create(napi_env env, napi_callback_info info) {
+    (void)info;
+    wp_sentinel_runtime_t *rt = NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_sentinel_runtime_create(&rt, &err);
+    if (rc != WP_OK) return throw_wp_error(env, rc, &err);
+    wp_error_reset(&err);
+    wp_js_sentinel_t *w = (wp_js_sentinel_t *)calloc(1, sizeof(wp_js_sentinel_t));
+    if (!w) {
+        wp_sentinel_runtime_destroy(rt);
+        napi_throw_error(env, NULL, "Out of memory");
+        return NULL;
+    }
+    w->handle = rt;
+    napi_value out;
+    NAPI_CHECK(env, napi_create_external(env, w, finalize_sentinel, NULL, &out));
+    return out;
+}
+
+static napi_value js_sentinel_build_req_token(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value argv[4];
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    wp_js_sentinel_t *w = NULL;
+    NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
+    wp_cstr_buf_t persona = {NULL, 0}, flow = {NULL, 0}, ua = {NULL, 0};
+    if ((argc >= 2 && copy_utf8_arg(env, argv[1], &persona) != 0) ||
+        (argc >= 3 && copy_utf8_arg(env, argv[2], &flow) != 0) ||
+        (argc >= 4 && copy_utf8_arg(env, argv[3], &ua) != 0)) {
+        free(persona.data);
+        free(flow.data);
+        free(ua.data);
+        napi_throw_type_error(env, NULL, "Expected string arguments");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_sentinel_runtime_build_requirement_token(
+        w->handle, view_from_buf(&persona), view_from_buf(&flow), view_from_buf(&ua), &out, &err
+    );
+    free(persona.data);
+    free(flow.data);
+    free(ua.data);
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return throw_wp_error(env, rc, &err);
+    }
+    wp_error_reset(&err);
+    napi_value js_out;
+    napi_create_string_utf8(env, out.data ? out.data : "", out.len, &js_out);
+    wp_owned_str_free(&out);
+    return js_out;
+}
+
+static napi_value js_sentinel_solve_challenge(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value argv[4];
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    wp_js_sentinel_t *w = NULL;
+    NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
+    wp_cstr_buf_t req = {NULL, 0}, ua = {NULL, 0}, cached = {NULL, 0};
+    if ((argc >= 2 && copy_utf8_arg(env, argv[1], &req) != 0) ||
+        (argc >= 3 && copy_utf8_arg(env, argv[2], &ua) != 0) ||
+        (argc >= 4 && copy_utf8_arg(env, argv[3], &cached) != 0)) {
+        free(req.data);
+        free(ua.data);
+        free(cached.data);
+        napi_throw_type_error(env, NULL, "Expected string arguments");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_sentinel_runtime_solve_challenge(
+        w->handle, view_from_buf(&req), view_from_buf(&ua), view_from_buf(&cached), &out, &err
+    );
+    free(req.data);
+    free(ua.data);
+    free(cached.data);
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return throw_wp_error(env, rc, &err);
+    }
+    wp_error_reset(&err);
+    napi_value js_out;
+    napi_create_string_utf8(env, out.data ? out.data : "{}", out.len, &js_out);
+    wp_owned_str_free(&out);
+    return js_out;
+}
+
+static napi_value js_sentinel_clear(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value arg;
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, &arg, NULL, NULL));
+    wp_js_sentinel_t *w = NULL;
+    NAPI_CHECK(env, napi_get_value_external(env, arg, (void **)&w));
+    wp_sentinel_runtime_clear(w->handle);
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    return undef;
 }
 
 static napi_value init_module(napi_env env, napi_value exports) {
@@ -1577,6 +2501,16 @@ static napi_value init_module(napi_env env, napi_value exports) {
         {"clientSyncInfo", NULL, js_client_sync_info, NULL, NULL, NULL, napi_default, NULL},
         {"clientAsyncCall", NULL, js_client_async_call, NULL, NULL, NULL, napi_default, NULL},
         {"clientSendStream", NULL, js_client_send_stream, NULL, NULL, NULL, napi_default, NULL},
+        {"audioOpenStream", NULL, js_audio_open_stream, NULL, NULL, NULL, napi_default, NULL},
+        {"audioStreamPush", NULL, js_audio_stream_push, NULL, NULL, NULL, napi_default, NULL},
+        {"audioStreamFinish", NULL, js_audio_stream_finish, NULL, NULL, NULL, napi_default, NULL},
+        {"audioStreamCancel", NULL, js_audio_stream_cancel, NULL, NULL, NULL, napi_default, NULL},
+        {"audioTranscribe", NULL, js_audio_transcribe, NULL, NULL, NULL, napi_default, NULL},
+        {"audioTranscribeStream", NULL, js_audio_transcribe_stream, NULL, NULL, NULL, napi_default, NULL},
+        {"sentinelCreate", NULL, js_sentinel_create, NULL, NULL, NULL, napi_default, NULL},
+        {"sentinelBuildRequirementToken", NULL, js_sentinel_build_req_token, NULL, NULL, NULL, napi_default, NULL},
+        {"sentinelSolveChallenge", NULL, js_sentinel_solve_challenge, NULL, NULL, NULL, napi_default, NULL},
+        {"sentinelClear", NULL, js_sentinel_clear, NULL, NULL, NULL, napi_default, NULL},
     };
     NAPI_CHECK(
         env, napi_define_properties(env, exports, sizeof(props) / sizeof(props[0]), props)

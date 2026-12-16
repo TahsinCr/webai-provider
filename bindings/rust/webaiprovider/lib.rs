@@ -14,17 +14,21 @@ use std::slice;
 use std::str::FromStr;
 
 pub use async_client::{
-    spawn_c_task, AsyncAudioView, AsyncChatHandle, AsyncChatSendBuilder, AsyncChatSendOptions,
-    AsyncChatsView, AsyncClient, AsyncModelsView, AsyncProjectsView, AsyncResearchView, ChatStream,
+    spawn_c_task, AsyncAudioStream, AsyncAudioView, AsyncChatHandle, AsyncChatSendBuilder,
+    AsyncChatSendOptions, AsyncChatsView, AsyncClient, AsyncModelsView, AsyncProjectsView,
+    AsyncResearchView, ChatStream,
 };
 pub use client::{
-    Account, AccountOptions, AudioView, CancelToken, ChatHandle, ChatSendBuilder, ChatSendOptions,
-    ChatsView, Client, ClientOptions, ModelsView, ProjectsView, ResearchView, Runtime,
+    Account, AccountOptions, AudioStream, AudioView, CancelToken, ChatHandle, ChatSendBuilder,
+    ChatSendOptions, ChatsView, Client, ClientOptions, ModelsView, ProjectsView, ResearchView,
+    Runtime, SentinelRuntime,
 };
 pub use error::{ErrorKind, Result, WebAIError};
 pub use models::{
-    AttachmentInfo, AudioLimits, ChatPage, ChatSummary, DownloadedResource, MessageAction,
-    ModelCatalog, ModelInfo, ProjectInfo, ProjectPage, Response,
+    AccountInfo, AttachmentInfo, AttachmentInput, AudioConfig, AudioFormat, AudioLimits, ChatPage,
+    ChatSummary, DownloadedResource, MessageAction, ModelCatalog, ModelInfo, ProjectInfo,
+    ProjectOptions, ProjectPage, ResearchSession, Response, TranscriptionEvent,
+    TranscriptionEventKind, TranscriptionResult,
 };
 pub use store::{CredentialStore, FileCredentialStore, MemoryCredentialStore, StoredAccount};
 pub use stream::{

@@ -188,6 +188,10 @@ class Project {
     });
   }
 
+  listChats(options = {}) {
+    return this._provider.projects.listChats(this.id, options);
+  }
+
   async update({ name = "", instructions = "" } = {}) {
     const updated = await this._provider.projects.update(this.id, { name, instructions });
     if (updated.name) this.name = updated.name;
@@ -239,6 +243,29 @@ function parseAudioLimits(rawJson) {
   };
 }
 
+function parseTranscriptionResult(rawJson) {
+  const parsed = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
+  return {
+    text: String(parsed?.text || ""),
+    language: String(parsed?.language || ""),
+    durationMs: Number(parsed?.duration_ms ?? parsed?.durationMs ?? 0),
+    raw: parsed,
+  };
+}
+
+function parseResearchSession(rawJson) {
+  const parsed = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
+  return {
+    sessionId: String(parsed?.session_id || parsed?.sessionId || parsed?.id || ""),
+    chatId: String(parsed?.chat_id || parsed?.chatId || ""),
+    status: parsed?.status ?? null,
+    plan: parsed?.plan ?? null,
+    progress: parsed?.progress ?? null,
+    report: parsed?.report ?? parsed?.text ?? null,
+    raw: parsed,
+  };
+}
+
 module.exports = {
   safeParseJson,
   Response,
@@ -248,4 +275,6 @@ module.exports = {
   parseAttachment,
   parseAttachmentList,
   parseAudioLimits,
+  parseTranscriptionResult,
+  parseResearchSession,
 };

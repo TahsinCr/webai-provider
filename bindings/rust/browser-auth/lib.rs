@@ -234,3 +234,67 @@ pub fn cdp_extract_cookies_async(
         cdp_extract_cookies(&rt, provider, &url, timeout_ms, worker_cancel.as_ref())
     })
 }
+
+pub fn login_interactive(
+    runtime: &Runtime,
+    provider: ProviderType,
+    browser_selector: Option<&str>,
+    profile_id: Option<&str>,
+    timeout_ms: u32,
+    headless: bool,
+    cancel_token: Option<&CancelToken>,
+) -> Result<Vec<BrowserCookie>> {
+    let mut raw = unsafe { MaybeUninit::<sys::wp_browser_cookie_list_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_browser_login_interactive(
+            runtime.raw(),
+            provider.to_raw(),
+            str_view(browser_selector.unwrap_or("")),
+            str_view(profile_id.unwrap_or("")),
+            timeout_ms,
+            i32::from(headless),
+            cancel_token.map_or(null_mut(), |c| c.raw()),
+            null(),
+            &mut raw,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != core_sys::WP_OK {
+        unsafe { sys::wp_browser_cookie_list_free(&mut raw) };
+        return Err(err.into_error(rc));
+    }
+    let out = read_cookie_list(&raw);
+    unsafe { sys::wp_browser_cookie_list_free(&mut raw) };
+    Ok(out)
+}
+
+pub fn login_interactive_async(
+    runtime: &Runtime,
+    provider: ProviderType,
+    browser_selector: Option<&str>,
+    profile_id: Option<&str>,
+    timeout_ms: u32,
+    headless: bool,
+    cancel_token: Option<&CancelToken>,
+) -> impl Future<Output = Result<Vec<BrowserCookie>>> + Send + 'static {
+    let rt = runtime.clone();
+    let browser = browser_selector.map(str::to_owned);
+    let profile = profile_id.map(str::to_owned);
+    let cancel_on_drop = cancel_token
+        .and_then(|parent| parent.child().ok())
+        .or_else(|| CancelToken::new().ok());
+    let worker_cancel = cancel_on_drop.clone();
+
+    spawn_c_task(cancel_on_drop, move || {
+        login_interactive(
+            &rt,
+            provider,
+            browser.as_deref(),
+            profile.as_deref(),
+            timeout_ms,
+            headless,
+            worker_cancel.as_ref(),
+        )
+    })
+}

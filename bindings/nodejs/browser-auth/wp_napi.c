@@ -134,7 +134,8 @@ typedef enum {
     OP_LIST_PROFILES = 1,
     OP_EXTRACT_COOKIES = 2,
     OP_EXTRACT_FROM_PROFILE = 3,
-    OP_CDP_EXTRACT = 4
+    OP_CDP_EXTRACT = 4,
+    OP_LOGIN_INTERACTIVE = 5
 } ba_op_t;
 
 typedef struct {
@@ -144,6 +145,7 @@ typedef struct {
     wp_cstr_buf_t s2;
     wp_cstr_buf_t s3;
     uint32_t timeout_ms;
+    int headless;
     wp_browser_profile_list_t profiles;
     wp_browser_cookie_list_t cookies;
     wp_status_t status;
@@ -193,6 +195,26 @@ static void exec_ba(napi_env env, void *data) {
             }
             break;
         }
+        case OP_LOGIN_INTERACTIVE: {
+            wp_runtime_t *rt = NULL;
+            r->status = wp_runtime_create(NULL, &rt, &r->err);
+            if (r->status == WP_OK) {
+                r->status = wp_browser_login_interactive(
+                    rt,
+                    r->provider,
+                    view_from_buf(&r->s1),
+                    view_from_buf(&r->s2),
+                    r->timeout_ms,
+                    r->headless,
+                    NULL,
+                    NULL,
+                    &r->cookies,
+                    &r->err
+                );
+                wp_runtime_destroy(rt);
+            }
+            break;
+        }
     }
 }
 
@@ -224,14 +246,15 @@ static napi_value js_abi_version(napi_env env, napi_callback_info info) {
     return v;
 }
 
-static napi_value queue_ba_async(
+static napi_value queue_ba_async_ex(
     napi_env env,
     ba_op_t op,
     wp_provider_type_t provider,
     napi_value v1,
     napi_value v2,
     napi_value v3,
-    uint32_t timeout_ms
+    uint32_t timeout_ms,
+    int headless
 ) {
     ba_req_t *r = (ba_req_t *)calloc(1, sizeof(ba_req_t));
     if (!r) {
@@ -241,6 +264,7 @@ static napi_value queue_ba_async(
     r->op = op;
     r->provider = provider;
     r->timeout_ms = timeout_ms;
+    r->headless = headless;
     wp_error_init(&r->err);
 
     if (v1) {
@@ -277,6 +301,18 @@ static napi_value queue_ba_async(
     napi_create_async_work(env, NULL, res_name, exec_ba, done_ba, r, &r->work);
     napi_queue_async_work(env, r->work);
     return promise;
+}
+
+static napi_value queue_ba_async(
+    napi_env env,
+    ba_op_t op,
+    wp_provider_type_t provider,
+    napi_value v1,
+    napi_value v2,
+    napi_value v3,
+    uint32_t timeout_ms
+) {
+    return queue_ba_async_ex(env, op, provider, v1, v2, v3, timeout_ms, 0);
 }
 
 static napi_value js_list_profiles(napi_env env, napi_callback_info info) {
@@ -343,6 +379,42 @@ static napi_value js_cdp_extract(napi_env env, napi_callback_info info) {
     return queue_ba_async(env, OP_CDP_EXTRACT, prov, argv[1], NULL, NULL, timeout_ms);
 }
 
+static napi_value js_login_interactive(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value argv[5];
+    NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    wp_provider_type_t prov = parse_provider_napi(env, argv[0]);
+    bool pending = false;
+    napi_is_exception_pending(env, &pending);
+    if (pending) return NULL;
+    uint32_t timeout_ms = 120000u;
+    int headless = 0;
+    if (argc >= 4) {
+        napi_valuetype t;
+        napi_typeof(env, argv[3], &t);
+        if (t == napi_number) napi_get_value_uint32(env, argv[3], &timeout_ms);
+    }
+    if (argc >= 5) {
+        napi_valuetype t;
+        napi_typeof(env, argv[4], &t);
+        if (t == napi_boolean) {
+            bool b = false;
+            napi_get_value_bool(env, argv[4], &b);
+            headless = b ? 1 : 0;
+        }
+    }
+    return queue_ba_async_ex(
+        env,
+        OP_LOGIN_INTERACTIVE,
+        prov,
+        argc >= 2 ? argv[1] : NULL,
+        argc >= 3 ? argv[2] : NULL,
+        NULL,
+        timeout_ms,
+        headless
+    );
+}
+
 static napi_value init_module(napi_env env, napi_value exports) {
     napi_property_descriptor props[] = {
         {"abiVersion", NULL, js_abi_version, NULL, NULL, NULL, napi_default, NULL},
@@ -350,6 +422,7 @@ static napi_value init_module(napi_env env, napi_value exports) {
         {"extractCookies", NULL, js_extract_cookies, NULL, NULL, NULL, napi_default, NULL},
         {"extractCookiesFromProfile", NULL, js_extract_from_profile, NULL, NULL, NULL, napi_default, NULL},
         {"cdpExtractCookies", NULL, js_cdp_extract, NULL, NULL, NULL, napi_default, NULL},
+        {"loginInteractive", NULL, js_login_interactive, NULL, NULL, NULL, napi_default, NULL},
     };
     NAPI_CHECK(
         env, napi_define_properties(env, exports, sizeof(props) / sizeof(props[0]), props)

@@ -74,6 +74,9 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       if (req.method === "GET" && (req.url === "/api/auth/session" || req.url === "http://sdk.invalid/api/auth/session")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end('{"accessToken":"tok-js"}');
+      } else if (req.method === "POST" && req.url === "/backend-api/sentinel/chat-requirements/prepare") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"prepare_token":"prep-node-1","proofofwork":{"required":false},"turnstile":{"required":false}}');
       } else if (req.method === "GET" && req.url === "/backend-api/models") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end('{"models":[{"slug":"gpt-5"}]}');
@@ -251,10 +254,16 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
     req.on("end", () => {
       if (req.method === "GET" && req.url === "/api/auth/session") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ accessToken: "tok-node-hl" }));
+        res.end(JSON.stringify({ accessToken: "tok-node-hl", user: { email: "node@example.com" } }));
+      } else if (req.method === "POST" && req.url === "/backend-api/sentinel/chat-requirements/prepare") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prepare_token: "prep-node-2", proofofwork: { required: false }, turnstile: { required: false } }));
       } else if (req.method === "GET" && req.url === "/backend-api/models") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ models: [{ slug: "gpt-5", title: "GPT-5" }] }));
+      } else if (req.method === "GET" && req.url === "/backend-api/conversation/c-1") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "c-1", title: "Prepared Node Chat" }));
       } else if (req.method === "GET" && req.url.startsWith("/backend-api/conversations")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ items: [{ id: "c-1", title: "Node Chat" }] }));
@@ -267,6 +276,9 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
       } else if (req.method === "POST" && req.url === "/backend-api/gizmos") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ id: "p-1", name: "Node Proj", instructions: "Be fast" }));
+      } else if (req.method === "GET" && req.url.startsWith("/backend-api/gizmos/p-1/conversations")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ items: [{ id: "c-1", title: "Proj Chat" }] }));
       } else if (req.method === "GET" && req.url === "/backend-api/gizmos/p-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ id: "p-1", name: "Node Proj", instructions: "Be fast" }));
@@ -312,17 +324,37 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
     await provider.open();
     assert.deepEqual(lifecycleEvents, ["open"]);
 
-    // Typed ModelCatalog & AudioLimits
+    // verifyAccount, SentinelRuntime, enums
+    const accInfo = await provider.verifyAccount();
+    assert.equal(accInfo.user.email, "node@example.com");
+    const srt = new wp.SentinelRuntime();
+    const reqTok = srt.buildRequirementToken("free", "chatgpt-send", "Mozilla/5.0");
+    assert.ok(reqTok.startsWith("gAAAAAC"));
+    const bundle = srt.solveChallenge(
+      { prepare_token: "prep-node", proofofwork: { required: false }, turnstile: { required: false } },
+      "Mozilla/5.0",
+      reqTok
+    );
+    assert.equal(bundle.prepare_token, "prep-node");
+    srt.clear();
+
+    // Typed ModelCatalog & AudioLimits & Project options
     const catalog = await provider.models.catalog();
     assert.equal(catalog.find("gpt-5").title, "GPT-5");
+    const projOpts = await provider.projects.options();
+    assert.equal(typeof projOpts, "object");
     const audio = await provider.audio.limits();
     assert.equal(audio.provider, "chatgpt");
     assert.ok(audio.defaultSampleRate > 0);
+    assert.equal(wp.AudioFormat.Pcm16, 1);
+    assert.equal(wp.TranscriptionEventKind.Done, 6);
+    assert.equal(wp.ResearchStatus.Completed, 4);
 
     // Typed Response from send() + AbortSignal pre-aborted check
     const resp = await provider.chats.send("Hello Node", {
       model: "gpt-5",
       tool: wp.ToolKind.WebSearch,
+      toolTimeoutMs: 5000,
     });
     assert.equal(resp.text, "Hello native world!");
     assert.equal(resp.thinking, "Let me inspect the query.");
@@ -335,7 +367,9 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
       wp.OperationCancelledError
     );
 
-    // Typed Chat + edit + retry + moveToProject + download
+    // Typed Chat + prepare + edit + retry + moveToProject + download
+    const preparedChat = await provider.chats.prepare("c-1");
+    assert.equal(preparedChat.id, "c-1");
     const page = await provider.chats.list();
     assert.equal(page.items[0].id, "c-1");
     const chat = page.items[0];
@@ -347,10 +381,12 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
     assert.equal(dl.bytes.toString("utf8"), "node-download-ok");
     assert.ok(dl.mimeType.includes("text/plain"));
 
-    // Typed Project CRUD + attachments
+    // Typed Project CRUD + listChats + attachments
     const proj = await provider.projects.create("Node Proj", "Be fast");
     assert.equal(proj.id, "p-1");
     assert.equal((await provider.projects.get("p-1")).name, "Node Proj");
+    const pChats = await proj.listChats();
+    assert.equal(pChats.items[0].id, "c-1");
     await proj.update({ name: "Updated Proj" });
     assert.equal(proj.name, "Updated Proj");
     await chat.moveToProject("p-1");

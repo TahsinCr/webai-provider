@@ -126,6 +126,14 @@ fn all_four_providers_loopback_end_to_end() {
                     "application/json",
                     br#"{"models":[{"slug":"gpt-5"}]}"#.to_vec(),
                 )
+            } else if method == "POST"
+                && path == "/backend-api/sentinel/chat-requirements/prepare"
+            {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"prepare_token":"prep-rs","proofofwork":{"required":false},"turnstile":{"required":false}}"#.to_vec(),
+                )
             } else if method == "POST" && path == "/backend-api/f/conversation" {
                 ("200 OK", "text/event-stream", gpt_sse.clone())
             } else if method == "GET" && path == "/api/bootstrap" {
@@ -409,6 +417,16 @@ fn async_client_streaming_cancellation_and_browser_auth() {
                     .as_bytes(),
                 );
                 let _ = sock.write_all(b);
+            } else if first_line.contains("/backend-api/sentinel/chat-requirements/prepare") {
+                let b = br#"{"prepare_token":"prep-rs-async","proofofwork":{"required":false},"turnstile":{"required":false}}"#;
+                let _ = sock.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = sock.write_all(b);
             } else if first_line.contains("/backend-api/f/conversation") {
                 if req.contains("slow-cancel-prompt") {
                     let _ = sock.write_all(
@@ -671,6 +689,13 @@ fn high_level_ergonomic_sdk_models_builders_and_stores() {
                     "application/json",
                     br#"{"items":[{"id":"c-1","title":"Demo Chat"}]}"#,
                 );
+            } else if first.starts_with("POST /backend-api/sentinel/chat-requirements/prepare") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"prepare_token":"prep-rs-hi","proofofwork":{"required":false},"turnstile":{"required":false}}"#,
+                );
             } else if first.starts_with("POST /backend-api/f/conversation") {
                 send_resp(&mut sock, "200 OK", "text/event-stream", &gpt_sse);
             } else if first.starts_with("PATCH /backend-api/conversation/c-1") {
@@ -817,4 +842,78 @@ fn high_level_ergonomic_sdk_models_builders_and_stores() {
     let _ = stop_tx.send(());
     let _ = std::net::TcpStream::connect(format!("127.0.0.1:{port}"));
     handle.join().unwrap();
+}
+
+#[test]
+fn sentinel_runtime_audio_types_and_browser_login_validation() {
+    use webaiprovider::{
+        AttachmentInput, AudioConfig, AudioFormat, Client, ProjectOptions, ProviderType,
+        ResearchSession, SentinelRuntime, TranscriptionEventKind, TranscriptionResult,
+    };
+    use webaiprovider_browser_auth::login_interactive;
+
+    let srt = SentinelRuntime::new().unwrap();
+    let req_tok = srt
+        .build_requirement_token("free", "chatgpt-send", "Mozilla/5.0")
+        .unwrap();
+    assert!(req_tok.starts_with("gAAAAAC"));
+    let bundle = srt
+        .solve_challenge(
+            r#"{"prepare_token":"prep-rs","proofofwork":{"required":false},"turnstile":{"required":false}}"#,
+            "Mozilla/5.0",
+            Some(&req_tok),
+        )
+        .unwrap();
+    assert!(bundle.contains("prep-rs"));
+    srt.clear().unwrap();
+
+    let att = AttachmentInput::from_bytes("note.txt", b"hello".to_vec(), Some("text/plain"));
+    assert_eq!(att.name.as_deref(), Some("note.txt"));
+    let cfg = AudioConfig::default();
+    assert_eq!(cfg.format, AudioFormat::Pcm16);
+    assert_eq!(cfg.sample_rate_hz, 16000);
+    assert_ne!(
+        TranscriptionEventKind::SessionStarted,
+        TranscriptionEventKind::Error
+    );
+
+    let opts = ProjectOptions::from_json(r#"{"fields":["name"],"remove_sources":true}"#.to_string());
+    assert_eq!(opts.fields, vec!["name".to_string()]);
+    assert!(opts.remove_sources);
+
+    let res = TranscriptionResult::from_json(
+        r#"{"text":"hello","provider":"chatgpt","language":"en"}"#.to_string(),
+    );
+    assert_eq!(res.text, "hello");
+    assert_eq!(res.language.as_deref(), Some("en"));
+
+    let rs = ResearchSession::from_json(
+        r#"{"status":"waiting_for_approval","session_id":"rs-1","conversation_id":"c-1"}"#
+            .to_string(),
+    );
+    assert_eq!(rs.status, "waiting_for_approval");
+    assert_eq!(rs.session_id, "rs-1");
+
+    // Verify AudioView / verify_account / prepare / projects list_chats+options require an open client cleanly.
+    let client = Client::from_cookies(
+        ProviderType::ChatGPT,
+        [("__Secure-next-auth.session-token", "tok")],
+    )
+    .unwrap();
+    assert!(client.verify_account().is_err());
+    assert!(client.chats().prepare("c-1").is_err());
+    assert!(client.projects().options().is_err());
+    assert!(client.audio().transcribe(&[], &cfg, None).is_err());
+
+    let rt = Runtime::shared().unwrap();
+    assert!(login_interactive(
+        &rt,
+        ProviderType::ChatGPT,
+        Some("nonexistent-browser-xyz"),
+        None,
+        500,
+        true,
+        None
+    )
+    .is_err());
 }

@@ -107,3 +107,13 @@ test("Node-API browser-auth extracts cookies via loopback CDP WebSocket", async 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("Node-API browser-auth loginInteractive rejects cleanly on missing browser", async () => {
+  await assert.rejects(
+    browserAuth.loginInteractive("chatgpt", {
+      browserSelector: "nonexistent-browser-xyz",
+      timeoutMs: 500,
+      headless: true,
+    })
+  );
+});

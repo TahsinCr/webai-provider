@@ -428,6 +428,234 @@ impl AudioLimits {
     }
 }
 
+/// Attachment input passed in [`crate::ChatSendOptions`] or [`crate::AsyncChatSendOptions`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttachmentInput {
+    pub path: Option<String>,
+    pub name: Option<String>,
+    pub mime_type: Option<String>,
+    pub data: Option<Vec<u8>>,
+}
+
+impl AttachmentInput {
+    pub fn from_path(path: impl Into<String>) -> Self {
+        Self {
+            path: Some(path.into()),
+            ..Default::default()
+        }
+    }
+
+    pub fn from_bytes(
+        name: impl Into<String>,
+        data: impl Into<Vec<u8>>,
+        mime_type: Option<&str>,
+    ) -> Self {
+        Self {
+            name: Some(name.into()),
+            mime_type: mime_type.map(str::to_owned),
+            data: Some(data.into()),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Hash)]
+pub enum AudioFormat {
+    #[default]
+    Pcm16,
+    Wav,
+    Opus,
+    WebmOpus,
+    OggVorbis,
+    Mp4Aac,
+    Unknown,
+}
+
+impl AudioFormat {
+    pub fn to_raw(self) -> sys::wp_audio_format_t {
+        match self {
+            Self::Unknown => sys::WP_AUDIO_UNKNOWN,
+            Self::Pcm16 => sys::WP_AUDIO_PCM16,
+            Self::Wav => sys::WP_AUDIO_WAV,
+            Self::Opus => sys::WP_AUDIO_OPUS,
+            Self::WebmOpus => sys::WP_AUDIO_WEBM_OPUS,
+            Self::OggVorbis => sys::WP_AUDIO_OGG_VORBIS,
+            Self::Mp4Aac => sys::WP_AUDIO_MP4_AAC,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioConfig {
+    pub format: AudioFormat,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub bits_per_sample: u16,
+    pub language_hint: Option<String>,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            format: AudioFormat::Pcm16,
+            sample_rate_hz: 16000,
+            channels: 1,
+            bits_per_sample: 16,
+            language_hint: None,
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub enum TranscriptionEventKind {
+    SessionStarted,
+    SpeechStarted,
+    SpeechStopped,
+    Partial,
+    Final,
+    Done,
+    Warning,
+    Error,
+}
+
+impl TranscriptionEventKind {
+    pub fn from_raw(raw: sys::wp_transcription_event_kind_t) -> Self {
+        match raw {
+            sys::WP_TRANSCRIBE_SESSION_STARTED => Self::SessionStarted,
+            sys::WP_TRANSCRIBE_SPEECH_STARTED => Self::SpeechStarted,
+            sys::WP_TRANSCRIBE_SPEECH_STOPPED => Self::SpeechStopped,
+            sys::WP_TRANSCRIBE_PARTIAL => Self::Partial,
+            sys::WP_TRANSCRIBE_FINAL => Self::Final,
+            sys::WP_TRANSCRIBE_DONE => Self::Done,
+            sys::WP_TRANSCRIBE_WARNING => Self::Warning,
+            _ => Self::Error,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptionEvent {
+    pub kind: TranscriptionEventKind,
+    pub text: String,
+    pub utterance_id: String,
+    pub language: String,
+    pub error_message: String,
+    pub is_final: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptionResult {
+    pub text: String,
+    pub provider: String,
+    pub language: Option<String>,
+    pub raw_json: String,
+}
+
+impl TranscriptionResult {
+    pub fn from_json(raw: String) -> Self {
+        let mut text = String::new();
+        let mut provider = String::new();
+        let mut language = None;
+        if let Some(val) = json::parse(&raw) {
+            if let Some(t) = val.get_str("text") {
+                text = t.to_owned();
+            }
+            if let Some(p) = val.get_str("provider") {
+                provider = p.to_owned();
+            }
+            language = val
+                .get_str("language")
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+        Self {
+            text,
+            provider,
+            language,
+            raw_json: raw,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub raw_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectOptions {
+    pub fields: Vec<String>,
+    pub remove_sources: bool,
+    pub raw_json: String,
+}
+
+impl ProjectOptions {
+    pub fn from_json(raw: String) -> Self {
+        let mut fields = Vec::new();
+        let mut remove_sources = false;
+        if let Some(val) = json::parse(&raw) {
+            if let Some(arr) = val.get("fields").and_then(json::Value::as_array) {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        fields.push(s.to_owned());
+                    }
+                }
+            }
+            remove_sources = val.get_bool("remove_sources").unwrap_or(false);
+        }
+        Self {
+            fields,
+            remove_sources,
+            raw_json: raw,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResearchSession {
+    pub status: String,
+    pub session_id: String,
+    pub conversation_id: String,
+    pub title: String,
+    pub markdown: String,
+    pub raw_json: String,
+}
+
+impl ResearchSession {
+    pub fn from_json(raw: String) -> Self {
+        let mut status = String::new();
+        let mut session_id = String::new();
+        let mut conversation_id = String::new();
+        let mut title = String::new();
+        let mut markdown = String::new();
+        if let Some(val) = json::parse(&raw) {
+            if let Some(s) = val.get_str("status") {
+                status = s.to_owned();
+            }
+            if let Some(sid) = val.get_str("session_id") {
+                session_id = sid.to_owned();
+            }
+            if let Some(cid) = val.get_str("conversation_id") {
+                conversation_id = cid.to_owned();
+            }
+            if let Some(t) = val.get_str("title") {
+                title = t.to_owned();
+            }
+            if let Some(md) = val.get_str("markdown") {
+                markdown = md.to_owned();
+            }
+        }
+        Self {
+            status,
+            session_id,
+            conversation_id,
+            title,
+            markdown,
+            raw_json: raw,
+        }
+    }
+}
+
 /// Minimal zero-dependency JSON parser and serializer used by typed SDK models and stores.
 pub(crate) mod json {
     use super::BTreeMap;

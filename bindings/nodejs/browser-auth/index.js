@@ -39,5 +39,29 @@ const extractCookiesFromProfile = (provider, family, cookiesPath, keyFilePath = 
   wrapAsync(native.extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath));
 const cdpExtractCookies = (provider, cdpHttpUrl, timeoutMs = 5000) =>
   wrapAsync(native.cdpExtractCookies(provider, cdpHttpUrl, timeoutMs));
+const loginInteractive = (provider, options = {}) => {
+  const {
+    browserSelector = "",
+    profileId = "",
+    timeoutMs = 120000,
+    headless = false,
+  } = options || {};
+  return wrapAsync(
+    native.loginInteractive(
+      provider,
+      browserSelector,
+      profileId,
+      timeoutMs,
+      Boolean(headless)
+    )
+  );
+};
 
-module.exports = { abiVersion, listProfiles, extractCookies, extractCookiesFromProfile, cdpExtractCookies };
+module.exports = {
+  abiVersion,
+  listProfiles,
+  extractCookies,
+  extractCookiesFromProfile,
+  cdpExtractCookies,
+  loginInteractive,
+};

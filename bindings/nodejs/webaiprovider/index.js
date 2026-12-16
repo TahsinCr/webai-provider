@@ -13,6 +13,8 @@ const {
   parseAttachment,
   parseAttachmentList,
   parseAudioLimits,
+  parseTranscriptionResult,
+  parseResearchSession,
 } = require("./models");
 const { MemoryCredentialStore, FileCredentialStore } = require("./store");
 
@@ -117,6 +119,143 @@ const MessageAction = Object.freeze({
   Retry: 2,
 });
 
+const AudioFormat = Object.freeze({
+  Unknown: 0,
+  Pcm16: 1,
+  Wav: 2,
+  Opus: 3,
+  WebmOpus: 4,
+  OggVorbis: 5,
+  Mp4Aac: 6,
+});
+
+const TranscriptionEventKind = Object.freeze({
+  SessionStarted: 1,
+  SpeechStarted: 2,
+  SpeechStopped: 3,
+  Partial: 4,
+  Final: 5,
+  Done: 6,
+  Warning: 7,
+  Error: 8,
+});
+
+const ResearchStatus = Object.freeze({
+  Planning: 0,
+  WaitingForApproval: 1,
+  Running: 2,
+  Paused: 3,
+  Completed: 4,
+  Cancelled: 5,
+  Failed: 6,
+});
+
+const AUDIO_FORMAT_BY_NAME = Object.freeze({
+  unknown: AudioFormat.Unknown,
+  pcm16: AudioFormat.Pcm16,
+  wav: AudioFormat.Wav,
+  opus: AudioFormat.Opus,
+  webm_opus: AudioFormat.WebmOpus,
+  "webm-opus": AudioFormat.WebmOpus,
+  ogg_vorbis: AudioFormat.OggVorbis,
+  "ogg-vorbis": AudioFormat.OggVorbis,
+  mp4_aac: AudioFormat.Mp4Aac,
+  "mp4-aac": AudioFormat.Mp4Aac,
+});
+
+function normalizeAudioConfig(config = {}) {
+  const rawFormat = config?.format ?? AudioFormat.Pcm16;
+  const format =
+    typeof rawFormat === "string"
+      ? AUDIO_FORMAT_BY_NAME[rawFormat.trim().toLowerCase()] ?? AudioFormat.Unknown
+      : Number(rawFormat);
+  return {
+    format,
+    sampleRateHz: Number(config?.sampleRateHz ?? config?.sampleRate ?? 16000),
+    channels: Number(config?.channels ?? 1),
+    bitsPerSample: Number(config?.bitsPerSample ?? 16),
+    languageHint: String(config?.languageHint ?? config?.language ?? ""),
+  };
+}
+
+function normalizeAttachments(attachments) {
+  if (attachments === undefined || attachments === null) return undefined;
+  if (!Array.isArray(attachments)) throw new TypeError("attachments must be an array");
+  return attachments.map((item) => {
+    if (typeof item === "string") return { path: item };
+    if (!item || typeof item !== "object") {
+      throw new TypeError("Each attachment must be a path string or object");
+    }
+    const out = {};
+    if (item.path != null) out.path = String(item.path);
+    if (item.name != null) out.name = String(item.name);
+    else if (item.filename != null) out.name = String(item.filename);
+    if (item.mimeType != null) out.mimeType = String(item.mimeType);
+    else if (item.mime_type != null) out.mimeType = String(item.mime_type);
+    if (item.data != null) {
+      out.data = typeof item.data === "string" ? item.data : asBuffer(item.data);
+    }
+    return out;
+  });
+}
+
+function createEventQueue(onEvent = null) {
+  let queue = [];
+  let wake;
+  let done = false;
+  let failure = null;
+  const notify = () => {
+    wake?.();
+    wake = undefined;
+  };
+  return {
+    push(ev) {
+      if (typeof onEvent === "function") onEvent(ev);
+      queue.push(ev);
+      notify();
+    },
+    finish(err = null) {
+      if (err && !failure) failure = err;
+      done = true;
+      notify();
+    },
+    async *iterate(onAbortEarly) {
+      try {
+        while (!done || queue.length) {
+          if (!queue.length) {
+            await new Promise((resolve) => { wake = resolve; });
+          }
+          const batch = queue;
+          queue = [];
+          for (const ev of batch) yield ev;
+        }
+        if (failure) throw failure;
+      } finally {
+        if (!done && typeof onAbortEarly === "function") {
+          await onAbortEarly();
+        }
+      }
+    },
+  };
+}
+
+function parseChatPageFromRaw(provider, raw) {
+  const parsed = safeParseJson(raw, {});
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.items)
+      ? parsed.items
+      : Array.isArray(parsed?.conversations)
+        ? parsed.conversations
+        : [];
+  const items = arr.map((entry) => Chat.fromJson(provider, entry)).filter((c) => c.id);
+  return {
+    items,
+    nextCursor: parsed?.cursor || parsed?.next_cursor || null,
+    raw: parsed,
+  };
+}
+
 const ASYNC_OP = {
   OPEN: 1,
   CLOSE: 2,
@@ -138,6 +277,13 @@ const ASYNC_OP = {
   PROJECTS_ATT_LIST: 18,
   PROJECTS_ATT_UPLOAD: 19,
   PROJECTS_ATT_DELETE: 20,
+  ACCOUNT_VERIFY: 21,
+  CHATS_PREPARE: 22,
+  PROJECTS_LIST_CHATS: 23,
+  PROJECTS_OPTIONS: 24,
+  RESEARCH_START: 25,
+  RESEARCH_APPROVE: 26,
+  RESEARCH_POLL: 27,
 };
 
 function wrapSync(fn) {
@@ -241,6 +387,76 @@ class JspbDecoder {
   }
 }
 
+class SentinelRuntime {
+  constructor() {
+    this._handle = wrapSync(() => native.sentinelCreate())();
+  }
+  buildRequirementToken(persona = "chatgpt-web", flow = "chatgpt_web_generic", userAgent = "") {
+    return wrapSync(() =>
+      native.sentinelBuildRequirementToken(
+        this._handle,
+        String(persona),
+        String(flow),
+        String(userAgent)
+      )
+    )();
+  }
+  solveChallenge(reqJson, userAgent = "", cachedToken = "") {
+    const reqStr = typeof reqJson === "string" ? reqJson : JSON.stringify(reqJson ?? {});
+    const out = wrapSync(() =>
+      native.sentinelSolveChallenge(this._handle, reqStr, String(userAgent), String(cachedToken))
+    )();
+    return safeParseJson(out, {});
+  }
+  clear() {
+    native.sentinelClear(this._handle);
+  }
+}
+
+class AudioStream {
+  constructor(handle, eventQueue, parseResult = false, cleanup = null) {
+    this._handle = handle;
+    this._eventQueue = eventQueue;
+    this._parseResult = parseResult;
+    this._cleanup = cleanup;
+    this._closed = false;
+  }
+  push(chunk) {
+    return wrapAsync(native.audioStreamPush(this._handle, asBuffer(chunk)));
+  }
+  async finish() {
+    try {
+      const raw = await wrapAsync(native.audioStreamFinish(this._handle));
+      this._closed = true;
+      this._eventQueue.finish();
+      return this._parseResult ? parseTranscriptionResult(raw) : raw;
+    } catch (err) {
+      this._closed = true;
+      this._eventQueue.finish(err);
+      throw err;
+    } finally {
+      if (this._cleanup) this._cleanup();
+    }
+  }
+  async cancel() {
+    try {
+      await wrapAsync(native.audioStreamCancel(this._handle));
+    } finally {
+      this._closed = true;
+      this._eventQueue.finish();
+      if (this._cleanup) this._cleanup();
+    }
+  }
+  [Symbol.asyncIterator]() {
+    return this._eventQueue.iterate(() => {
+      if (!this._closed) return this.cancel().catch(() => {});
+    });
+  }
+  async [Symbol.asyncDispose]() {
+    if (!this._closed) await this.cancel().catch(() => {});
+  }
+}
+
 class Client {
   constructor(runtime, account, options = {}) {
     this._handle = wrapSync(() =>
@@ -288,13 +504,15 @@ class Client {
       const temporary = options.temporary ?? false;
       const action = options.action ?? MessageAction.Send;
       const targetMessageId = options.targetMessageId ?? "";
+      const toolTimeoutMs = options.toolTimeoutMs ?? 0;
+      const projectId = options.projectId ?? "";
       if (typeof chatId !== "string" || typeof model !== "string" || typeof effort !== "string") {
         if (cleanup) cleanup();
         throw new TypeError("chatId, model and effort must be strings");
       }
-      if (typeof targetMessageId !== "string") {
+      if (typeof targetMessageId !== "string" || typeof projectId !== "string") {
         if (cleanup) cleanup();
-        throw new TypeError("targetMessageId must be a string");
+        throw new TypeError("targetMessageId and projectId must be strings");
       }
       if (typeof temporary !== "boolean") {
         if (cleanup) cleanup();
@@ -303,6 +521,13 @@ class Client {
       if (!Number.isInteger(tool) || tool < ToolKind.None || tool > ToolKind.DeepResearch) {
         if (cleanup) cleanup();
         throw new TypeError("Expected a valid ToolKind");
+      }
+      let attachments;
+      try {
+        attachments = normalizeAttachments(options.attachments);
+      } catch (err) {
+        if (cleanup) cleanup();
+        throw err;
       }
       let failure;
       const dispatch = (event) => {
@@ -325,7 +550,10 @@ class Client {
           temporary,
           token._handle,
           action,
-          targetMessageId
+          targetMessageId,
+          toolTimeoutMs,
+          projectId,
+          attachments
         );
       } catch (err) {
         throw failure ? failure.error : translateNativeError(err);
@@ -379,6 +607,10 @@ class Client {
         ),
       get: (chatId) =>
         wrapAsync(native.clientAsyncCall(this._handle, ASYNC_OP.CHATS_GET, chatId, "", 0, false)),
+      prepare: (chatId = "") =>
+        wrapAsync(
+          native.clientAsyncCall(this._handle, ASYNC_OP.CHATS_PREPARE, chatId || "", "", 0, false)
+        ),
       rename: (chatId, title) =>
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.CHATS_RENAME, chatId, title, 0, false)
@@ -432,6 +664,19 @@ class Client {
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.PROJECTS_LIST_PAGE, cursor, "", limit, false)
         ),
+      listChats: (projectId, cursor = "", limit = 50) =>
+        wrapAsync(
+          native.clientAsyncCall(
+            this._handle,
+            ASYNC_OP.PROJECTS_LIST_CHATS,
+            projectId,
+            cursor,
+            limit,
+            false
+          )
+        ),
+      options: () =>
+        wrapAsync(native.clientAsyncCall(this._handle, ASYNC_OP.PROJECTS_OPTIONS, "", "", 0, false)),
       get: (projectId) =>
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.PROJECTS_GET, projectId, "", 0, false)
@@ -496,14 +741,131 @@ class Client {
     this.audio = {
       limits: () =>
         wrapAsync(native.clientAsyncCall(this._handle, ASYNC_OP.AUDIO_LIMITS, "", "", 0, false)),
+      openStream: async (config = {}, onEventOrOptions = {}, cancelTokenOpt = null) => {
+        const opts =
+          typeof onEventOrOptions === "function"
+            ? { onEvent: onEventOrOptions, cancelToken: cancelTokenOpt }
+            : onEventOrOptions || {};
+        const tokenInfo = streamToken(opts);
+        const eq = createEventQueue(opts.onEvent || null);
+        try {
+          const handle = await wrapAsync(
+            native.audioOpenStream(
+              this._handle,
+              normalizeAudioConfig(config),
+              (ev) => eq.push(ev),
+              tokenInfo.token._handle
+            )
+          );
+          return new AudioStream(handle, eq, Boolean(opts._parseResult), tokenInfo.cleanup);
+        } catch (err) {
+          if (tokenInfo.cleanup) tokenInfo.cleanup();
+          throw err;
+        }
+      },
+      transcribe: async (audioBytes, config = {}, opts = {}) => {
+        const tokenInfo = streamToken(opts || {});
+        try {
+          return await wrapAsync(
+            native.audioTranscribe(
+              this._handle,
+              asBuffer(audioBytes),
+              normalizeAudioConfig(config),
+              tokenInfo.token._handle
+            )
+          );
+        } finally {
+          if (tokenInfo.cleanup) tokenInfo.cleanup();
+        }
+      },
+      transcribeStream: async (audioBytes, config = {}, onEvent = () => {}, opts = {}) => {
+        const tokenInfo = streamToken(opts || {});
+        try {
+          return await wrapAsync(
+            native.audioTranscribeStream(
+              this._handle,
+              asBuffer(audioBytes),
+              normalizeAudioConfig(config),
+              onEvent,
+              tokenInfo.token._handle
+            )
+          );
+        } finally {
+          if (tokenInfo.cleanup) tokenInfo.cleanup();
+        }
+      },
     };
 
     this.research = {
+      start: async (prompt, { chatId = "", modelId = "", cancelToken, signal } = {}) => {
+        const tokenInfo = streamToken({ cancelToken, signal });
+        try {
+          return await wrapAsync(
+            native.clientAsyncCall(
+              this._handle,
+              ASYNC_OP.RESEARCH_START,
+              prompt,
+              chatId,
+              0,
+              false,
+              modelId,
+              undefined,
+              tokenInfo.token._handle
+            )
+          );
+        } finally {
+          if (tokenInfo.cleanup) tokenInfo.cleanup();
+        }
+      },
+      approve: async (sessionId, { chatId = "", cancelToken, signal } = {}) => {
+        const tokenInfo = streamToken({ cancelToken, signal });
+        try {
+          return await wrapAsync(
+            native.clientAsyncCall(
+              this._handle,
+              ASYNC_OP.RESEARCH_APPROVE,
+              sessionId,
+              chatId,
+              0,
+              false,
+              "",
+              undefined,
+              tokenInfo.token._handle
+            )
+          );
+        } finally {
+          if (tokenInfo.cleanup) tokenInfo.cleanup();
+        }
+      },
+      poll: async (sessionId, { chatId = "", cancelToken, signal } = {}) => {
+        const tokenInfo = streamToken({ cancelToken, signal });
+        try {
+          return await wrapAsync(
+            native.clientAsyncCall(
+              this._handle,
+              ASYNC_OP.RESEARCH_POLL,
+              sessionId,
+              chatId,
+              0,
+              false,
+              "",
+              undefined,
+              tokenInfo.token._handle
+            )
+          );
+        } finally {
+          if (tokenInfo.cleanup) tokenInfo.cleanup();
+        }
+      },
       cancel: (sessionId) =>
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.RESEARCH_CANCEL, sessionId, "", 0, false)
         ),
     };
+  }
+
+  verifyAccount() {
+    return wrapAsync(native.clientAsyncCall(this._handle, ASYNC_OP.ACCOUNT_VERIFY, "", "", 0, false));
   }
 
   open() {
@@ -589,24 +951,11 @@ class WebAIProvider extends EventEmitter {
           targetMessageId: messageId,
         }),
       chat: (chatId) => new Chat(this, { id: chatId }),
+      prepare: async (chatId = "") =>
+        Chat.fromJson(this, await this.client.chats.prepare(chatId)),
       get: async (chatId) => Chat.fromJson(this, await this.client.chats.get(chatId)),
-      list: async ({ cursor = "", limit = 50 } = {}) => {
-        const raw = await this.client.chats.listPage(cursor, limit);
-        const parsed = safeParseJson(raw, {});
-        const arr = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed?.items)
-            ? parsed.items
-            : Array.isArray(parsed?.conversations)
-              ? parsed.conversations
-              : [];
-        const items = arr.map((entry) => Chat.fromJson(this, entry)).filter((c) => c.id);
-        return {
-          items,
-          nextCursor: parsed?.cursor || parsed?.next_cursor || null,
-          raw: parsed,
-        };
-      },
+      list: async ({ cursor = "", limit = 50 } = {}) =>
+        parseChatPageFromRaw(this, await this.client.chats.listPage(cursor, limit)),
       rename: (chatId, title) => this.client.chats.rename(chatId, title),
       delete: (chatId) => this.client.chats.delete(chatId),
       branch: async (chatId, messageId) =>
@@ -649,6 +998,9 @@ class WebAIProvider extends EventEmitter {
           raw: parsed,
         };
       },
+      listChats: async (projectId, { cursor = "", limit = 50 } = {}) =>
+        parseChatPageFromRaw(this, await this.client.projects.listChats(projectId, cursor, limit)),
+      options: async () => safeParseJson(await this.client.projects.options(), {}),
       get: async (projectId) => Project.fromJson(this, await this.client.projects.get(projectId)),
       create: async (name, instructions = "") =>
         Project.fromJson(this, await this.client.projects.create(name, instructions)),
@@ -667,11 +1019,45 @@ class WebAIProvider extends EventEmitter {
 
     this.audio = {
       limits: async () => parseAudioLimits(await this.client.audio.limits()),
+      openStream: (config = {}, onEventOrOptions = {}) => {
+        const opts =
+          typeof onEventOrOptions === "function"
+            ? { onEvent: onEventOrOptions, _parseResult: true }
+            : { ...onEventOrOptions, _parseResult: true };
+        return this.client.audio.openStream(config, opts);
+      },
+      transcribe: async (audioBytes, config = {}, options = {}) =>
+        parseTranscriptionResult(await this.client.audio.transcribe(audioBytes, config, options)),
+      transcribeStream: async function* (audioBytes, config = {}, options = {}) {
+        const eq = createEventQueue(options?.onEvent || null);
+        const run = self.client.audio
+          .transcribeStream(audioBytes, config, (ev) => eq.push(ev), options)
+          .catch((err) => {
+            eq.finish(err);
+            throw err;
+          })
+          .then((raw) => {
+            eq.finish();
+            return parseTranscriptionResult(raw);
+          });
+        yield* eq.iterate();
+        return await run;
+      },
     };
 
     this.research = {
+      start: async (prompt, options = {}) =>
+        parseResearchSession(await this.client.research.start(prompt, options)),
+      approve: async (sessionId, options = {}) =>
+        parseResearchSession(await this.client.research.approve(sessionId, options)),
+      poll: async (sessionId, options = {}) =>
+        parseResearchSession(await this.client.research.poll(sessionId, options)),
       cancel: (sessionId) => this.client.research.cancel(sessionId),
     };
+  }
+
+  async verifyAccount() {
+    return safeParseJson(await this.client.verifyAccount(), {});
   }
 
   static create(provider, cookies, options = {}) {
@@ -739,10 +1125,15 @@ module.exports = {
   StreamEventKind,
   ToolKind,
   MessageAction,
+  AudioFormat,
+  TranscriptionEventKind,
+  ResearchStatus,
   Runtime,
   CancelToken,
   Account,
   Client,
+  AudioStream,
+  SentinelRuntime,
   WebAIProvider,
   Chat,
   Project,

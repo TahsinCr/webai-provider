@@ -205,6 +205,59 @@ pub const WP_ACTION_SEND: wp_message_action_t = 0;
 pub const WP_ACTION_EDIT: wp_message_action_t = 1;
 pub const WP_ACTION_RETRY: wp_message_action_t = 2;
 
+pub type wp_audio_format_t = c_int;
+pub const WP_AUDIO_UNKNOWN: wp_audio_format_t = 0;
+pub const WP_AUDIO_PCM16: wp_audio_format_t = 1;
+pub const WP_AUDIO_WAV: wp_audio_format_t = 2;
+pub const WP_AUDIO_OPUS: wp_audio_format_t = 3;
+pub const WP_AUDIO_WEBM_OPUS: wp_audio_format_t = 4;
+pub const WP_AUDIO_OGG_VORBIS: wp_audio_format_t = 5;
+pub const WP_AUDIO_MP4_AAC: wp_audio_format_t = 6;
+
+pub type wp_transcription_event_kind_t = c_int;
+pub const WP_TRANSCRIBE_SESSION_STARTED: wp_transcription_event_kind_t = 1;
+pub const WP_TRANSCRIBE_SPEECH_STARTED: wp_transcription_event_kind_t = 2;
+pub const WP_TRANSCRIBE_SPEECH_STOPPED: wp_transcription_event_kind_t = 3;
+pub const WP_TRANSCRIBE_PARTIAL: wp_transcription_event_kind_t = 4;
+pub const WP_TRANSCRIBE_FINAL: wp_transcription_event_kind_t = 5;
+pub const WP_TRANSCRIBE_DONE: wp_transcription_event_kind_t = 6;
+pub const WP_TRANSCRIBE_WARNING: wp_transcription_event_kind_t = 7;
+pub const WP_TRANSCRIBE_ERROR: wp_transcription_event_kind_t = 8;
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct wp_attachment_input_t {
+    pub path: wp_str_view_t,
+    pub name: wp_str_view_t,
+    pub mime_type: wp_str_view_t,
+    pub data: *const u8,
+    pub data_len: usize,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct wp_audio_config_t {
+    pub format: wp_audio_format_t,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub bits_per_sample: u16,
+    pub language_hint: wp_str_view_t,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct wp_transcription_event_t {
+    pub kind: wp_transcription_event_kind_t,
+    pub text: wp_str_view_t,
+    pub utterance_id: wp_str_view_t,
+    pub language: wp_str_view_t,
+    pub error_message: wp_str_view_t,
+    pub is_final: c_int,
+}
+
+pub type wp_audio_event_fn =
+    Option<unsafe extern "C" fn(*const wp_transcription_event_t, *mut c_void)>;
+
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct wp_timing_snapshot_t {
@@ -329,12 +382,17 @@ pub struct wp_chat_send_options_t {
     pub cancel_token: *mut wp_cancel_token_t,
     pub action: wp_message_action_t,
     pub target_message_id: wp_str_view_t,
+    pub attachments: *const wp_attachment_input_t,
+    pub attachment_count: usize,
+    pub project_id: wp_str_view_t,
 }
 
 pub enum wp_runtime_t {}
 pub enum wp_cancel_token_t {}
 pub enum wp_account_t {}
 pub enum wp_client_t {}
+pub enum wp_audio_stream_t {}
+pub enum wp_sentinel_runtime_t {}
 pub enum wp_sse_decoder_t {}
 pub enum wp_jspb_decoder_t {}
 
@@ -539,11 +597,130 @@ extern "C" {
         out_limits_json: *mut wp_owned_str_t,
         err: *mut wp_error_t,
     ) -> wp_status_t;
+    pub fn wp_audio_open_stream(
+        client: *mut wp_client_t,
+        config: *const wp_audio_config_t,
+        on_event: wp_audio_event_fn,
+        user_data: *mut c_void,
+        cancel: *mut wp_cancel_token_t,
+        out_stream: *mut *mut wp_audio_stream_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_stream_push(
+        stream: *mut wp_audio_stream_t,
+        audio_bytes: *const u8,
+        audio_len: usize,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_stream_finish(
+        stream: *mut wp_audio_stream_t,
+        out_result_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_stream_cancel(
+        stream: *mut wp_audio_stream_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_stream_destroy(stream: *mut wp_audio_stream_t);
+    pub fn wp_audio_transcribe(
+        client: *mut wp_client_t,
+        audio_bytes: *const u8,
+        audio_len: usize,
+        config: *const wp_audio_config_t,
+        cancel: *mut wp_cancel_token_t,
+        out_result_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_transcribe_stream(
+        client: *mut wp_client_t,
+        audio_bytes: *const u8,
+        audio_len: usize,
+        config: *const wp_audio_config_t,
+        on_event: wp_audio_event_fn,
+        user_data: *mut c_void,
+        cancel: *mut wp_cancel_token_t,
+        out_result_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+
+    pub fn wp_account_verify(
+        client: *mut wp_client_t,
+        out_account_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_chats_prepare(
+        client: *mut wp_client_t,
+        chat_id: wp_str_view_t,
+        out_chat_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_list_chats(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        limit: u32,
+        cursor: wp_str_view_t,
+        out_chats_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_options(
+        client: *mut wp_client_t,
+        out_options_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+
+    pub fn wp_research_start(
+        client: *mut wp_client_t,
+        prompt: wp_str_view_t,
+        chat_id: wp_str_view_t,
+        model_id: wp_str_view_t,
+        cancel: *mut wp_cancel_token_t,
+        out_session_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_research_approve(
+        client: *mut wp_client_t,
+        session_id: wp_str_view_t,
+        chat_id: wp_str_view_t,
+        cancel: *mut wp_cancel_token_t,
+        out_session_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_research_poll(
+        client: *mut wp_client_t,
+        session_id: wp_str_view_t,
+        chat_id: wp_str_view_t,
+        cancel: *mut wp_cancel_token_t,
+        out_session_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
     pub fn wp_research_cancel(
         client: *mut wp_client_t,
         session_id: wp_str_view_t,
         err: *mut wp_error_t,
     ) -> wp_status_t;
+
+    pub fn wp_sentinel_runtime_create(
+        out_rt: *mut *mut wp_sentinel_runtime_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_sentinel_runtime_destroy(rt: *mut wp_sentinel_runtime_t);
+    pub fn wp_sentinel_runtime_build_requirement_token(
+        rt: *mut wp_sentinel_runtime_t,
+        persona: wp_str_view_t,
+        flow: wp_str_view_t,
+        user_agent: wp_str_view_t,
+        out_token: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_sentinel_runtime_solve_challenge(
+        rt: *mut wp_sentinel_runtime_t,
+        req_json: wp_str_view_t,
+        user_agent: wp_str_view_t,
+        cached_token: wp_str_view_t,
+        out_bundle_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_sentinel_runtime_clear(rt: *mut wp_sentinel_runtime_t) -> wp_status_t;
 
     pub fn wp_sse_config_init(cfg: *mut wp_sse_config_t);
     pub fn wp_sse_decoder_create(

@@ -6,8 +6,9 @@ use std::sync::{Arc, OnceLock};
 
 use crate::async_client::AsyncClient;
 use crate::models::{
-    AttachmentInfo, AudioLimits, ChatPage, DownloadedResource, MessageAction, ModelCatalog,
-    ProjectInfo, ProjectPage, Response,
+    AccountInfo, AttachmentInfo, AttachmentInput, AudioConfig, AudioLimits, ChatPage,
+    DownloadedResource, MessageAction, ModelCatalog, ProjectInfo, ProjectOptions, ProjectPage,
+    ResearchSession, Response, TranscriptionEvent, TranscriptionEventKind, TranscriptionResult,
 };
 use crate::sys;
 
@@ -299,10 +300,13 @@ pub struct ChatSendOptions<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub tool: ToolKind,
+    pub tool_timeout_ms: u32,
     pub temporary: bool,
     pub cancel_token: Option<&'a CancelToken>,
     pub action: MessageAction,
     pub target_message_id: Option<&'a str>,
+    pub project_id: Option<&'a str>,
+    pub attachments: &'a [AttachmentInput],
 }
 
 pub struct Client {
@@ -389,11 +393,34 @@ impl<'a> ChatsView<'a> {
             o.effort = str_view(eff);
         }
         o.tool = options.tool.to_raw();
+        o.tool_timeout_ms = options.tool_timeout_ms;
         o.temporary = u8::from(options.temporary);
         o.cancel_token = options.cancel_token.map_or(null_mut(), |c| c.raw());
         o.action = options.action.to_raw();
         if let Some(mid) = options.target_message_id {
             o.target_message_id = str_view(mid);
+        }
+        if let Some(pid) = options.project_id {
+            o.project_id = str_view(pid);
+        }
+        let raw_attachments: Vec<sys::wp_attachment_input_t> = options
+            .attachments
+            .iter()
+            .map(|att| sys::wp_attachment_input_t {
+                path: str_view(att.path.as_deref().unwrap_or("")),
+                name: str_view(att.name.as_deref().unwrap_or("")),
+                mime_type: str_view(att.mime_type.as_deref().unwrap_or("")),
+                data: att
+                    .data
+                    .as_ref()
+                    .filter(|b| !b.is_empty())
+                    .map_or(null(), |b| b.as_ptr()),
+                data_len: att.data.as_ref().map_or(0, Vec::len),
+            })
+            .collect();
+        if !raw_attachments.is_empty() {
+            o.attachments = raw_attachments.as_ptr();
+            o.attachment_count = raw_attachments.len();
         }
 
         let mut timing = sys::wp_timing_snapshot_t {
@@ -506,6 +533,24 @@ impl<'a> ChatsView<'a> {
         Ok(owned_str_to_string(out))
     }
 
+    pub fn prepare(&self, chat_id: &str) -> Result<String> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_chats_prepare(
+                self.client.raw,
+                str_view(chat_id),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(owned_str_to_string(out))
+    }
+
     /// Fluent builder for sending, editing, or retrying a message synchronously.
     pub fn send(&self, prompt: impl Into<String>) -> ChatSendBuilder<'a> {
         ChatSendBuilder {
@@ -515,10 +560,13 @@ impl<'a> ChatsView<'a> {
             model: None,
             effort: None,
             tool: ToolKind::None,
+            tool_timeout_ms: 0,
             temporary: false,
             cancel_token: None,
             action: MessageAction::Send,
             target_message_id: None,
+            project_id: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -594,10 +642,13 @@ pub struct ChatSendBuilder<'a> {
     model: Option<String>,
     effort: Option<String>,
     tool: ToolKind,
+    tool_timeout_ms: u32,
     temporary: bool,
     cancel_token: Option<&'a CancelToken>,
     action: MessageAction,
     target_message_id: Option<String>,
+    project_id: Option<String>,
+    attachments: Vec<AttachmentInput>,
 }
 
 impl<'a> ChatSendBuilder<'a> {
@@ -621,6 +672,11 @@ impl<'a> ChatSendBuilder<'a> {
         self
     }
 
+    pub fn tool_timeout_ms(mut self, timeout_ms: u32) -> Self {
+        self.tool_timeout_ms = timeout_ms;
+        self
+    }
+
     pub fn temporary(mut self, temporary: bool) -> Self {
         self.temporary = temporary;
         self
@@ -628,6 +684,21 @@ impl<'a> ChatSendBuilder<'a> {
 
     pub fn cancel_token(mut self, token: &'a CancelToken) -> Self {
         self.cancel_token = Some(token);
+        self
+    }
+
+    pub fn project_id(mut self, project_id: impl Into<String>) -> Self {
+        self.project_id = Some(project_id.into());
+        self
+    }
+
+    pub fn attachment(mut self, attachment: AttachmentInput) -> Self {
+        self.attachments.push(attachment);
+        self
+    }
+
+    pub fn attachments(mut self, attachments: Vec<AttachmentInput>) -> Self {
+        self.attachments = attachments;
         self
     }
 
@@ -651,10 +722,13 @@ impl<'a> ChatSendBuilder<'a> {
             model: self.model.as_deref(),
             effort: self.effort.as_deref(),
             tool: self.tool,
+            tool_timeout_ms: self.tool_timeout_ms,
             temporary: self.temporary,
             cancel_token: self.cancel_token,
             action: self.action,
             target_message_id: self.target_message_id.as_deref(),
+            project_id: self.project_id.as_deref(),
+            attachments: &self.attachments,
         };
         let timing = self.client.chats().send_stream(&self.prompt, &opts, |ev| {
             events.push(ev);
@@ -887,6 +961,43 @@ impl<'a> ProjectsView<'a> {
         Ok(AttachmentInfo::from_json(owned_str_to_string(out)))
     }
 
+    pub fn list_chats(
+        &self,
+        project_id: &str,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> Result<ChatPage> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_list_chats(
+                self.client.raw,
+                str_view(project_id),
+                limit,
+                str_view(cursor.unwrap_or("")),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ChatPage::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn options(&self) -> Result<ProjectOptions> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc =
+            unsafe { sys::wp_projects_options(self.client.raw, &mut out, err.as_mut_ptr()) };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ProjectOptions::from_json(owned_str_to_string(out)))
+    }
+
     pub fn delete_attachment(&self, project_id: &str, attachment_id: &str) -> Result<()> {
         let mut err = ErrorGuard::new();
         let rc = unsafe {
@@ -901,6 +1012,108 @@ impl<'a> ProjectsView<'a> {
             return Err(err.into_error(rc));
         }
         Ok(())
+    }
+}
+
+struct AudioCbState {
+    handler: Box<dyn FnMut(TranscriptionEvent) + Send>,
+}
+
+unsafe extern "C" fn on_rust_audio_event(
+    ev: *const sys::wp_transcription_event_t,
+    userdata: *mut c_void,
+) {
+    if userdata.is_null() || ev.is_null() {
+        return;
+    }
+    let state = &mut *(userdata as *mut AudioCbState);
+    let e = &*ev;
+    let parsed = TranscriptionEvent {
+        kind: TranscriptionEventKind::from_raw(e.kind),
+        text: view_to_string(e.text),
+        utterance_id: view_to_string(e.utterance_id),
+        language: view_to_string(e.language),
+        error_message: view_to_string(e.error_message),
+        is_final: e.is_final != 0,
+    };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (state.handler)(parsed)));
+}
+
+fn to_raw_audio_config(cfg: &AudioConfig) -> sys::wp_audio_config_t {
+    sys::wp_audio_config_t {
+        format: cfg.format.to_raw(),
+        sample_rate_hz: cfg.sample_rate_hz,
+        channels: cfg.channels,
+        bits_per_sample: cfg.bits_per_sample,
+        language_hint: str_view(cfg.language_hint.as_deref().unwrap_or("")),
+    }
+}
+
+pub struct AudioStream {
+    raw: *mut sys::wp_audio_stream_t,
+    cb_state: *mut AudioCbState,
+    finished: bool,
+}
+
+unsafe impl Send for AudioStream {}
+
+impl AudioStream {
+    pub fn push(&mut self, audio_bytes: &[u8]) -> Result<()> {
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_audio_stream_push(
+                self.raw,
+                if audio_bytes.is_empty() {
+                    null()
+                } else {
+                    audio_bytes.as_ptr()
+                },
+                audio_bytes.len(),
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<TranscriptionResult> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe { sys::wp_audio_stream_finish(self.raw, &mut out, err.as_mut_ptr()) };
+        self.finished = true;
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(TranscriptionResult::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn cancel(&mut self) -> Result<()> {
+        if self.raw.is_null() {
+            return Ok(());
+        }
+        let mut err = ErrorGuard::new();
+        let rc = unsafe { sys::wp_audio_stream_cancel(self.raw, err.as_mut_ptr()) };
+        self.finished = true;
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for AudioStream {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            unsafe { sys::wp_audio_stream_destroy(self.raw) };
+            self.raw = null_mut();
+        }
+        if !self.cb_state.is_null() {
+            unsafe { drop(Box::from_raw(self.cb_state)) };
+            self.cb_state = null_mut();
+        }
     }
 }
 
@@ -919,9 +1132,194 @@ impl<'a> AudioView<'a> {
     pub fn limits_info(&self) -> Result<AudioLimits> {
         Ok(AudioLimits::from_json(self.limits()?))
     }
+
+    pub fn open_stream<F>(
+        &self,
+        config: &AudioConfig,
+        cancel_token: Option<&CancelToken>,
+        on_event: F,
+    ) -> Result<AudioStream>
+    where
+        F: FnMut(TranscriptionEvent) + Send + 'static,
+    {
+        let raw_cfg = to_raw_audio_config(config);
+        let cb_ptr = Box::into_raw(Box::new(AudioCbState {
+            handler: Box::new(on_event),
+        }));
+        let mut raw_stream = null_mut();
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_audio_open_stream(
+                self.client.raw,
+                &raw_cfg,
+                Some(on_rust_audio_event),
+                cb_ptr.cast(),
+                cancel_token.map_or(null_mut(), |c| c.raw()),
+                &mut raw_stream,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { drop(Box::from_raw(cb_ptr)) };
+            return Err(err.into_error(rc));
+        }
+        Ok(AudioStream {
+            raw: raw_stream,
+            cb_state: cb_ptr,
+            finished: false,
+        })
+    }
+
+    pub fn transcribe(
+        &self,
+        audio_bytes: &[u8],
+        config: &AudioConfig,
+        cancel_token: Option<&CancelToken>,
+    ) -> Result<TranscriptionResult> {
+        let raw_cfg = to_raw_audio_config(config);
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_audio_transcribe(
+                self.client.raw,
+                if audio_bytes.is_empty() {
+                    null()
+                } else {
+                    audio_bytes.as_ptr()
+                },
+                audio_bytes.len(),
+                &raw_cfg,
+                cancel_token.map_or(null_mut(), |c| c.raw()),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(TranscriptionResult::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn transcribe_stream<F>(
+        &self,
+        audio_bytes: &[u8],
+        config: &AudioConfig,
+        cancel_token: Option<&CancelToken>,
+        on_event: F,
+    ) -> Result<TranscriptionResult>
+    where
+        F: FnMut(TranscriptionEvent) + Send + 'static,
+    {
+        let raw_cfg = to_raw_audio_config(config);
+        let mut cb_state = AudioCbState {
+            handler: Box::new(on_event),
+        };
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_audio_transcribe_stream(
+                self.client.raw,
+                if audio_bytes.is_empty() {
+                    null()
+                } else {
+                    audio_bytes.as_ptr()
+                },
+                audio_bytes.len(),
+                &raw_cfg,
+                Some(on_rust_audio_event),
+                (&mut cb_state as *mut AudioCbState).cast(),
+                cancel_token.map_or(null_mut(), |c| c.raw()),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(TranscriptionResult::from_json(owned_str_to_string(out)))
+    }
 }
 
 impl<'a> ResearchView<'a> {
+    pub fn start(
+        &self,
+        prompt: &str,
+        chat_id: Option<&str>,
+        model_id: Option<&str>,
+        cancel_token: Option<&CancelToken>,
+    ) -> Result<ResearchSession> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_research_start(
+                self.client.raw,
+                str_view(prompt),
+                str_view(chat_id.unwrap_or("")),
+                str_view(model_id.unwrap_or("")),
+                cancel_token.map_or(null_mut(), |c| c.raw()),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ResearchSession::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn approve(
+        &self,
+        session_id: &str,
+        chat_id: Option<&str>,
+        cancel_token: Option<&CancelToken>,
+    ) -> Result<ResearchSession> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_research_approve(
+                self.client.raw,
+                str_view(session_id),
+                str_view(chat_id.unwrap_or("")),
+                cancel_token.map_or(null_mut(), |c| c.raw()),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ResearchSession::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn poll(
+        &self,
+        session_id: &str,
+        chat_id: Option<&str>,
+        cancel_token: Option<&CancelToken>,
+    ) -> Result<ResearchSession> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_research_poll(
+                self.client.raw,
+                str_view(session_id),
+                str_view(chat_id.unwrap_or("")),
+                cancel_token.map_or(null_mut(), |c| c.raw()),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ResearchSession::from_json(owned_str_to_string(out)))
+    }
+
     pub fn cancel(&self, session_id: &str) -> Result<()> {
         let mut err = ErrorGuard::new();
         let rc = unsafe {
@@ -931,6 +1329,92 @@ impl<'a> ResearchView<'a> {
             return Err(err.into_error(rc));
         }
         Ok(())
+    }
+}
+
+pub struct SentinelRuntime {
+    raw: *mut sys::wp_sentinel_runtime_t,
+}
+
+unsafe impl Send for SentinelRuntime {}
+
+impl SentinelRuntime {
+    pub fn new() -> Result<Self> {
+        let mut raw = null_mut();
+        let mut err = ErrorGuard::new();
+        let rc = unsafe { sys::wp_sentinel_runtime_create(&mut raw, err.as_mut_ptr()) };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        Ok(Self { raw })
+    }
+
+    pub fn build_requirement_token(
+        &self,
+        persona: &str,
+        flow: &str,
+        user_agent: &str,
+    ) -> Result<String> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_sentinel_runtime_build_requirement_token(
+                self.raw,
+                str_view(persona),
+                str_view(flow),
+                str_view(user_agent),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(owned_str_to_string(out))
+    }
+
+    pub fn solve_challenge(
+        &self,
+        req_json: &str,
+        user_agent: &str,
+        cached_token: Option<&str>,
+    ) -> Result<String> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_sentinel_runtime_solve_challenge(
+                self.raw,
+                str_view(req_json),
+                str_view(user_agent),
+                str_view(cached_token.unwrap_or("")),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(owned_str_to_string(out))
+    }
+
+    pub fn clear(&self) -> Result<()> {
+        let rc = unsafe { sys::wp_sentinel_runtime_clear(self.raw) };
+        if rc != sys::WP_OK {
+            let err = ErrorGuard::new();
+            return Err(err.into_error(rc));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SentinelRuntime {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            unsafe { sys::wp_sentinel_runtime_destroy(self.raw) };
+            self.raw = null_mut();
+        }
     }
 }
 
@@ -1010,6 +1494,19 @@ impl Client {
 
     pub fn open(&mut self) -> Result<()> {
         self.open_shared()
+    }
+
+    pub fn verify_account(&self) -> Result<AccountInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe { sys::wp_account_verify(self.raw, &mut out, err.as_mut_ptr()) };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(AccountInfo {
+            raw_json: owned_str_to_string(out),
+        })
     }
 
     pub fn close(&mut self) -> Result<()> {
