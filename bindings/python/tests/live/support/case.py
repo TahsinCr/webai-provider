@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import atexit
 import json
-import logging
 import os
 import unittest
 from pathlib import Path
@@ -190,8 +189,6 @@ class LiveSession:
             if state and state["account"] != account.alias:
                 raise SafetyError("Pending cleanup belongs to a different account")
 
-            for logger_name in ("curl_cffi", "websockets", "urllib3"):
-                logging.getLogger(logger_name).setLevel(logging.WARNING)
             return self._new_context(account, state)
         except BaseException:
             self._release_lock()
@@ -326,13 +323,15 @@ class LiveSession:
 
     @staticmethod
     def _retryable_open_error(error: LiveApiError) -> bool:
-        from curl_cffi.requests.exceptions import Timeout as CurlTimeout
-
         if not str(error).startswith("session.open failed: "):
             return False
         cause = error.__context__
-        if isinstance(cause, (CurlTimeout, TimeoutError)):
+        if isinstance(cause, TimeoutError):
             return True
+        if isinstance(cause, Exception):
+            lowered = str(cause).casefold()
+            if "timed out" in lowered or "operation timeout" in lowered:
+                return True
         return isinstance(cause, Exception) and _provider_http_status(cause) in {
             "500",
             "502",

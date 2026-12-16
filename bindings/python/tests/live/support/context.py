@@ -10,8 +10,6 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from curl_cffi.requests.exceptions import Timeout as CurlTimeout
-
 from .actions import ActionGate
 from .config import LiveAccount
 from .errors import CleanupError, LiveApiError, SafetyError
@@ -33,24 +31,25 @@ def _provider_http_status(exc: Exception) -> str | None:
 
 
 def _safe_error_label(exc: Exception) -> str:
-    if isinstance(exc, CurlTimeout):
-        message = str(exc)
-        if "Resolving timed out" in message:
-            return "provider DNS resolution timeout"
-        if "Connection timed out" in message or "Connection timeout" in message:
-            return "provider connection timeout"
-        return "provider network timeout"
     if isinstance(exc, TimeoutError):
         return "operation timeout"
     kind = type(exc).__name__
+    message = str(exc)
+    if kind in {"WebAIProviderError", "RequestNotSentError"}:
+        lowered = message.casefold()
+        if "resolving timed out" in lowered:
+            return "provider DNS resolution timeout"
+        if "connection timed out" in lowered or "connection timeout" in lowered:
+            return "provider connection timeout"
+        if "timed out" in lowered or "operation timeout" in lowered:
+            return "provider network timeout"
     if status := _provider_http_status(exc):
         return f"{kind} (HTTP {status})"
     if (
         kind == "WebAIProviderError"
-        and str(exc) == "Claude workspace selection is invalid; reverify the account"
+        and message == "Claude workspace selection is invalid; reverify the account"
     ):
         return "Claude workspace selection could not be verified"
-    message = str(exc)
     if kind == "ChatGPTError":
         for prefix in ("ChatGPT returned HTTP ", "ChatGPT submission returned HTTP "):
             if message.startswith(prefix):
