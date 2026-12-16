@@ -30,9 +30,7 @@ def _find_streamed_turn(provider, response: Response, history):
     if provider != "claude":
         return None
 
-    from webaiprovider.providers.claude.records import stream_message_uuid
-
-    native_id = stream_message_uuid(response_id)
+    native_id = response_id.split(":")[-1] if ":" in response_id else None
     if native_id is not None:
         response_text = response.text.strip()
         for item in reversed(history):

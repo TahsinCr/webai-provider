@@ -289,12 +289,63 @@ static PyObject *py_cdp_extract_cookies(PyObject *self, PyObject *args, PyObject
     return out;
 }
 
+static PyObject *py_login_interactive(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {
+        "provider", "browser_selector", "profile_id", "timeout_ms", "headless", NULL
+    };
+    PyObject *prov_obj = NULL;
+    const char *sel = "";
+    Py_ssize_t sel_len = 0;
+    const char *pid = "";
+    Py_ssize_t pid_len = 0;
+    unsigned int timeout_ms = 120000u;
+    int headless = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "O|s#s#Ip", kwlist, &prov_obj, &sel, &sel_len, &pid, &pid_len, &timeout_ms,
+            &headless)) {
+        return NULL;
+    }
+    wp_provider_type_t prov = parse_provider_arg(prov_obj);
+    if (PyErr_Occurred()) return NULL;
+
+    wp_browser_cookie_list_t clist;
+    memset(&clist, 0, sizeof(clist));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t sview = str_view_from_c(sel, sel_len);
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+
+    Py_BEGIN_ALLOW_THREADS
+    wp_runtime_t *rt = NULL;
+    rc = wp_runtime_create(NULL, &rt, &err);
+    if (rc == WP_OK) {
+        rc = wp_browser_login_interactive(
+            rt, prov, sview, pview, (uint32_t)timeout_ms, headless ? 1 : 0, NULL, NULL, &clist,
+            &err
+        );
+        wp_runtime_destroy(rt);
+    }
+    Py_END_ALLOW_THREADS
+
+    if (rc != WP_OK) {
+        wp_browser_cookie_list_free(&clist);
+        return raise_ba_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    PyObject *out = cookies_to_py_list(&clist);
+    wp_browser_cookie_list_free(&clist);
+    return out;
+}
+
 static PyMethodDef ba_methods[] = {
     {"abi_version", py_abi_version, METH_NOARGS, "Return browser_auth C ABI version"},
     {"list_profiles", (PyCFunction)py_list_profiles, METH_VARARGS | METH_KEYWORDS, "List desktop browser profiles"},
     {"extract_cookies", (PyCFunction)py_extract_cookies, METH_VARARGS | METH_KEYWORDS, "Extract provider cookies from a discovered browser profile"},
     {"extract_cookies_from_profile", (PyCFunction)py_extract_cookies_from_profile, METH_VARARGS | METH_KEYWORDS, "Extract provider cookies from an explicit profile database"},
     {"cdp_extract_cookies", (PyCFunction)py_cdp_extract_cookies, METH_VARARGS | METH_KEYWORDS, "Extract provider cookies over local Chrome DevTools Protocol"},
+    {"login_interactive", (PyCFunction)py_login_interactive, METH_VARARGS | METH_KEYWORDS, "Launch browser for interactive provider login via CDP"},
     {NULL, NULL, 0, NULL}
 };
 

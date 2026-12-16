@@ -156,3 +156,11 @@ class BrowserAuthAddonTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_login_interactive_export_and_validation(self) -> None:
+        assert _browser_auth is not None
+        self.assertTrue(callable(_browser_auth.login_interactive))
+        with self.assertRaises(Exception):
+            _browser_auth.login_interactive(
+                "chatgpt", browser_selector="nonexistent-browser-id-xyz", timeout_ms=500
+            )

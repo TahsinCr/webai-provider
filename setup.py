@@ -1,4 +1,4 @@
-"""Build configuration for optional native C99 Sentinel and libwebaiprovider extensions."""
+"""Build configuration for native libwebaiprovider Python extension."""
 
 from __future__ import annotations
 
@@ -194,21 +194,6 @@ class _BuildExt(build_ext):
         super().build_extensions()
 
 
-_SENTINEL_EXTENSION = Extension(
-    "webaiprovider.providers.chatgpt.sentinel._native",
-    sources=[
-        "bindings/python/webaiprovider/providers/chatgpt/sentinel/_native.c",
-        "src/core/sentinel/base64.c",
-        "src/core/sentinel/clock.c",
-        "src/core/sentinel/fnv1a.c",
-        "src/core/sentinel/pow.c",
-        "src/core/sentinel/xor.c",
-    ],
-    include_dirs=["src/core/sentinel"],
-    define_macros=[("SENTINEL_STATIC", "1")],
-    optional=True,
-)
-
 _CORE_EXTENSION = Extension(
     "webaiprovider._core",
     sources=["bindings/python/webaiprovider/_core.c"],
@@ -218,6 +203,6 @@ _CORE_EXTENSION = Extension(
 )
 
 setup(
-    ext_modules=[_SENTINEL_EXTENSION, _CORE_EXTENSION],
+    ext_modules=[_CORE_EXTENSION],
     cmdclass={"build_ext": _BuildExt},
 )

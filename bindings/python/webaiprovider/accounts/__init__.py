@@ -1,9 +1,5 @@
 from .account import WebAIAccount, extract_cookie_map, session_fingerprint
 from .cookie_policy import ALLOWED_PROVIDER_ORIGINS, REQUIRED_PROVIDER_COOKIES
-from .cookies import (
-    import_cookies,
-    select_cookies,
-)
 from .credentials import (
     CredentialStore,
     FileCredentialStore,
@@ -20,18 +16,16 @@ from .filters import (
     filter_provider_cookies,
 )
 from .importer import (
-    CookieReader,
-    import_browser_session,
-)
-from .login import login_browser_session
-from .profiles import (
     BrowserProfile,
+    CookieReader,
     ProfileError,
     default_browser,
     default_profile,
+    import_browser_session,
+    import_cookies,
     list_all_profiles,
     list_profiles,
-    snapshot_sqlite_file,
+    login_browser_session,
 )
 from .status import SessionState, SessionStatus
 
@@ -56,8 +50,6 @@ __all__ = [
     "default_profile",
     "list_all_profiles",
     "list_profiles",
-    "snapshot_sqlite_file",
-    "select_cookies",
     "import_cookies",
     "ALLOWED_PROVIDER_ORIGINS",
     "REQUIRED_PROVIDER_COOKIES",

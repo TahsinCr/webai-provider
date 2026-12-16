@@ -13,7 +13,32 @@ from ...resources.model.model import (
 )
 from ...resources.model.types import StaticModelCatalog, effort_ref
 from .errors import GeminiCompatibilityError, GeminiError
-from .rpc import rpc_parts, rpc_value
+
+
+def rpc_value(value: Any, *indices: int, default: Any = None) -> Any:
+    current = value
+    for idx in indices:
+        if not isinstance(current, list) or idx < 0 or idx >= len(current):
+            return default
+        current = current[idx]
+    return current
+
+
+def rpc_parts(rpc_response: Any, rpc_id: str) -> list[Any]:
+    if not isinstance(rpc_response, list):
+        return []
+    out: list[Any] = []
+    for item in rpc_response:
+        if (
+            isinstance(item, list)
+            and len(item) >= 3
+            and item[0] == "wrb.fr"
+            and item[1] == rpc_id
+            and item[2] is not None
+        ):
+            out.append(item[2])
+    return out
+
 
 _THINKING_LEVELS_BY_CODE = {
     0: "THINKING_LEVEL_STANDARD",

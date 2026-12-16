@@ -207,27 +207,28 @@ class AccountsTests(unittest.TestCase):
         catalog = ModelCatalog(ModelCatalogState.AVAILABLE, (Model("fast", "Grok"),))
 
         first = WebAIProvider(account)
-        first.client.authenticate = Mock()
+        first._authenticate = Mock()
         first._load_catalog = Mock(return_value=catalog)
+        first._ensure_native_client = Mock(return_value=Mock())
         first.open()
         first.close()
-        first.client.authenticate.assert_called_once()
         first._load_catalog.assert_called_once()
 
         second = WebAIProvider(account)
-        second.client.authenticate = Mock()
+        second._authenticate = Mock()
         second._load_catalog = Mock(side_effect=AssertionError("expected cached catalog"))
+        second._ensure_native_client = Mock(return_value=Mock())
         second.open()
         self.assertEqual([item.id for item in second.models.list()], ["fast"])
-        second.client.authenticate.assert_not_called()
+        second._authenticate.assert_not_called()
 
         # Credential change invalidates the verified snapshot automatically.
         account.store().save({"sso": "token-2"})
         third = WebAIProvider(account)
-        third.client.authenticate = Mock()
+        third._authenticate = Mock()
         third._load_catalog = Mock(return_value=catalog)
+        third._ensure_native_client = Mock(return_value=Mock())
         third.open()
-        third.client.authenticate.assert_called_once()
         third._load_catalog.assert_called_once()
 
         # Explicit forget_session clears the cached verified snapshot.
@@ -236,96 +237,54 @@ class AccountsTests(unittest.TestCase):
         second.close()
         self.assertIsNone(account._verified_session)
 
-    def test_gemini_verified_bootstrap_is_reused_and_cleared_on_account_paused(self):
-        from webaiprovider.providers.gemini.client import GeminiClient
+    def test_gemini_verified_session_is_reused_and_cleared_on_account_paused(self):
+        from unittest.mock import Mock
+
         from webaiprovider.resources.model import Model, ModelCatalog, ModelCatalogState
 
         account = WebAIAccount.from_cookies(
             "gemini", {"__Secure-1PSID": "sid-1", "OSID": "o-1", "__Secure-OSID": "so-1"}
         )
         catalog = ModelCatalog(ModelCatalogState.AVAILABLE, (Model("gemini-hydrogen", "Hydrogen"),))
-        open_calls: list[dict[str, str] | None] = []
 
-        def fake_open(client, *, verified_bootstrap=None):
-            open_calls.append(verified_bootstrap)
-            if verified_bootstrap is not None:
-                client._apply_verified_bootstrap(verified_bootstrap)
-            else:
-                client._apply_bootstrap_html(
-                    '"SNlM0e":"tok-1","cfb2h":"bld-1","FdrFJe":"fsid-1","TuX5cc":"en"'
-                )
-            return client
+        first = WebAIProvider(account)
+        first._ensure_native_client = Mock(return_value=Mock())
+        first._load_catalog = Mock(return_value=catalog)
+        first.open()
+        first.close()
 
-        with (
-            patch.object(GeminiClient, "open", fake_open),
-            patch.object(GeminiClient, "discover_models", return_value=catalog.models) as discover,
-        ):
-            first = WebAIProvider(account)
-            first.open()
-            first.close()
+        second = WebAIProvider(account)
+        second._ensure_native_client = Mock(return_value=Mock())
+        second._load_catalog = Mock(side_effect=AssertionError("expected cached catalog"))
+        second.open()
+        self.assertEqual([item.id for item in second.models.list()], ["gemini-hydrogen"])
+        with self.assertRaises(AccountPaused):
+            with second._activity():
+                raise AccountPaused("expired")
+        second.close()
 
-            second = WebAIProvider(account)
-            second.open()
-            self.assertEqual([item.id for item in second.models.list()], ["gemini-hydrogen"])
-            self.assertEqual(second._client.token, "tok-1")
-            with self.assertRaises(AccountPaused):
-                with second._activity():
-                    raise AccountPaused("expired")
-            second.close()
-
-        self.assertEqual(discover.call_count, 1)
-        self.assertEqual(len(open_calls), 2)
-        self.assertIsNone(open_calls[0])
-        self.assertEqual(open_calls[1]["token"], "tok-1")
+        self.assertEqual(first._load_catalog.call_count, 1)
         self.assertIsNone(account._verified_session)
 
 
 class AuthTests(unittest.TestCase):
-    def test_browser_selection_and_import_share_provider_authentication_policy(self):
-        from webaiprovider.accounts.cookies import select_cookies
-        from webaiprovider.errors import ProfileSessionNotFoundError
+    def test_cookie_policy_validation_matches_c_abi(self):
+        from webaiprovider._native_bridge import _core
 
-        for provider, host, names in (
-            ("chatgpt", "chatgpt.com", ("__Secure-authjs.session-token",)),
-            ("grok", "grok.com", ("sso-rw",)),
-            (
-                "gemini",
-                "gemini.google.com",
-                (
-                    "__Secure-1PSID",
-                    "__Secure-1PSIDCC",
-                    "__Secure-3PSIDCC",
-                    "SIDCC",
-                    "OSID",
-                    "__Secure-OSID",
-                ),
-            ),
+        assert _core is not None
+        self.assertTrue(
+            _core.cookie_policy_validate("chatgpt", {"__Secure-authjs.session-token": "fixture"})
+        )
+        self.assertTrue(_core.cookie_policy_validate("grok", {"sso-rw": "fixture"}))
+        self.assertTrue(_core.cookie_policy_validate("gemini", {"__Secure-1PSID": "fixture"}))
+        self.assertFalse(_core.cookie_policy_validate("grok", {"unrelated": "fixture"}))
+        with patch.object(
+            CookieReader, "read_provider_cookies", return_value={"__Secure-1PSID": "fixture"}
         ):
-            with self.subTest(provider=provider):
-                cookies = [
-                    {
-                        "name": name,
-                        "value": "fixture",
-                        "domain": (
-                            host
-                            if provider != "gemini" or name in {"OSID", "__Secure-OSID"}
-                            else "google.com"
-                        ),
-                        "secure": True,
-                    }
-                    for name in names
-                ]
-                selected = select_cookies(cookies, provider)
-                self.assertEqual(selected, dict.fromkeys(names, "fixture"))
-                with patch.object(CookieReader, "read_provider_cookies", return_value=selected):
-                    self.assertEqual(import_browser_session(f"https://{host}"), selected)
-                with self.assertRaises(ProfileSessionNotFoundError):
-                    select_cookies(
-                        [dict(cookie, domain="example.test") for cookie in cookies], provider
-                    )
-                if provider == "grok":
-                    with self.assertRaises(ProfileSessionNotFoundError):
-                        select_cookies([dict(cookies[0], secure=False)], provider)
+            self.assertEqual(
+                import_browser_session("https://gemini.google.com"),
+                {"__Secure-1PSID": "fixture"},
+            )
 
     def test_origin_validation(self):
         for origin in ALLOWED_PROVIDER_ORIGINS:

@@ -22,11 +22,21 @@ from ...errors import (
     UnsupportedOperationError,
     WebAIProviderError,
 )
-from ...transport.downloader import DownloadSource, async_download_source, download_source
 from ..message.attachment import Attachment
 from ..operations import async_execute_with_hooks, execute_with_hooks
 from .project import AsyncProject, Project, _is_project_attachment
 from .types import ProjectData as ProviderProject
+
+
+def download_source(source: Any) -> bytes:
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        return bytes(source)
+    raise WebAIProviderError("Attachment could not be downloaded")
+
+
+async def async_download_source(source: Any) -> bytes:
+    return download_source(source)
+
 
 if TYPE_CHECKING:
     from ...async_provider import AsyncWebAIProvider
@@ -960,9 +970,7 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
                 raise WebAIProviderError("Project is not attached to an open provider")
             async with provider._activity():
                 provider._require_provider()
-                source: DownloadSource | None = await provider._resolve_download_data(
-                    item.remote_url
-                )
+                source = await provider._resolve_download_data(item.remote_url)
                 return await async_download_source(source)
         return self._read_local_attachment(item)
 
@@ -1220,6 +1228,6 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
                 raise WebAIProviderError("Project is not attached to an open provider")
             with provider._activity():
                 provider._require_provider()
-                source: DownloadSource | None = provider._resolve_download_data(item.remote_url)
+                source = provider._resolve_download_data(item.remote_url)
                 return download_source(source)
         return self._read_local_attachment(item)

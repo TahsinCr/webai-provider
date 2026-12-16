@@ -8,11 +8,23 @@ from ...collections import _async_publish_collection_change, _publish_collection
 from ...core.async_hooks import AsyncOperationHooks
 from ...core.hooks import OperationHooks
 from ...errors import UnsupportedOperationError, WebAIProviderError
-from ...transport.downloader import DownloadSource, async_download_source, download_source
 from ..operations import async_execute_with_hooks, execute_with_hooks
 from ..project.types import ProjectData
 from ..response.artifact import Artifact
 from .types import Conversation
+
+
+def download_source(source: Any) -> bytes:
+    """Resolve raw resource bytes returned by the native download bridge."""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        return bytes(source)
+    raise WebAIProviderError("Resource could not be downloaded")
+
+
+async def async_download_source(source: Any) -> bytes:
+    """Async wrapper for :func:`download_source`."""
+    return download_source(source)
+
 
 if TYPE_CHECKING:
     from ...async_provider import AsyncWebAIProvider
@@ -265,7 +277,7 @@ class AsyncChat(_BaseChat):
         if isinstance(target, Artifact) and target.content is not None and not target.download_url:
             return target.read_bytes()
         url = self._prepare_download_url(target)
-        source: DownloadSource | None = await self.provider._resolve_download_data(
+        source = await self.provider._resolve_download_data(
             url,
             conversation_id=self.remote_id,
         )
@@ -454,7 +466,7 @@ class Chat(_BaseChat):
         if isinstance(target, Artifact) and target.content is not None and not target.download_url:
             return target.read_bytes()
         url = self._prepare_download_url(target)
-        source: DownloadSource | None = self.provider._resolve_download_data(
+        source = self.provider._resolve_download_data(
             url,
             conversation_id=self.remote_id,
         )

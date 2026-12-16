@@ -986,7 +986,15 @@ static void PyClient_dealloc(PyClientObject *self) {
 
 static int PyClient_init(PyClientObject *self, PyObject *args, PyObject *kwds) {
     static char *kwlist[] = {
-        "runtime", "account", "origin_override", "allow_private_ips", "verify_tls", NULL
+        "runtime",
+        "account",
+        "origin_override",
+        "allow_private_ips",
+        "verify_tls",
+        "proxy_url",
+        "connect_timeout_ms",
+        "read_timeout_ms",
+        NULL
     };
     PyObject *rt_obj = NULL;
     PyObject *acc_obj = NULL;
@@ -994,10 +1002,14 @@ static int PyClient_init(PyClientObject *self, PyObject *args, PyObject *kwds) {
     Py_ssize_t origin_len = 0;
     int allow_private = 0;
     int verify_tls = 1;
+    const char *proxy_url = "";
+    Py_ssize_t proxy_len = 0;
+    unsigned int connect_timeout_ms = 0;
+    unsigned int read_timeout_ms = 0;
     if (!PyArg_ParseTupleAndKeywords(
             args,
             kwds,
-            "O!O!|s#pp",
+            "O!O!|s#pps#II",
             kwlist,
             &PyRuntimeType,
             &rt_obj,
@@ -1006,7 +1018,11 @@ static int PyClient_init(PyClientObject *self, PyObject *args, PyObject *kwds) {
             &origin,
             &origin_len,
             &allow_private,
-            &verify_tls)) {
+            &verify_tls,
+            &proxy_url,
+            &proxy_len,
+            &connect_timeout_ms,
+            &read_timeout_ms)) {
         return -1;
     }
 
@@ -1024,6 +1040,9 @@ static int PyClient_init(PyClientObject *self, PyObject *args, PyObject *kwds) {
     opts.origin_override = str_view_from_c(origin, origin_len);
     opts.transport.allow_private_ips = allow_private ? 1u : 0u;
     opts.transport.verify_tls = verify_tls ? 1u : 0u;
+    opts.transport.proxy_url = str_view_from_c(proxy_url, proxy_len);
+    if (connect_timeout_ms > 0) opts.transport.connect_timeout_ms = (uint32_t)connect_timeout_ms;
+    if (read_timeout_ms > 0) opts.transport.read_timeout_ms = (uint32_t)read_timeout_ms;
 
     wp_error_t err;
     wp_error_init(&err);
@@ -1280,6 +1299,1003 @@ static PyObject *PyClient_research_cancel(PyClientObject *self, PyObject *args) 
     Py_RETURN_NONE;
 }
 
+static PyObject *py_from_owned_bytes(wp_owned_bytes_t *owned) {
+    PyObject *out = PyBytes_FromStringAndSize(
+        (owned->data && owned->len > 0) ? (const char *)owned->data : "",
+        (Py_ssize_t)owned->len
+    );
+    wp_owned_bytes_free(owned);
+    return out;
+}
+
+static wp_cancel_token_t *parse_optional_cancel_token(PyObject *cancel_obj) {
+    if (!cancel_obj || cancel_obj == Py_None) return NULL;
+    if (!PyObject_TypeCheck(cancel_obj, &PyCancelTokenType)) {
+        PyErr_SetString(PyExc_TypeError, "cancel_token must be a CancelToken or None");
+        return NULL;
+    }
+    return ((PyCancelTokenObject *)cancel_obj)->handle;
+}
+
+static int parse_audio_format_arg(PyObject *obj, wp_audio_format_t *out_fmt) {
+    if (!obj || obj == Py_None) {
+        *out_fmt = WP_AUDIO_PCM16;
+        return 0;
+    }
+    if (PyLong_Check(obj)) {
+        long val = PyLong_AsLong(obj);
+        if (val == -1 && PyErr_Occurred()) return -1;
+        *out_fmt = (wp_audio_format_t)val;
+        return 0;
+    }
+    if (PyUnicode_Check(obj)) {
+        const char *s = PyUnicode_AsUTF8(obj);
+        if (!s) return -1;
+        if (strcmp(s, "pcm16") == 0) *out_fmt = WP_AUDIO_PCM16;
+        else if (strcmp(s, "wav") == 0) *out_fmt = WP_AUDIO_WAV;
+        else if (strcmp(s, "opus") == 0) *out_fmt = WP_AUDIO_OPUS;
+        else if (strcmp(s, "webm_opus") == 0 || strcmp(s, "webm") == 0) *out_fmt = WP_AUDIO_WEBM_OPUS;
+        else if (strcmp(s, "ogg_vorbis") == 0 || strcmp(s, "ogg") == 0) *out_fmt = WP_AUDIO_OGG_VORBIS;
+        else if (strcmp(s, "mp4_aac") == 0 || strcmp(s, "mp4") == 0) *out_fmt = WP_AUDIO_MP4_AAC;
+        else *out_fmt = WP_AUDIO_UNKNOWN;
+        return 0;
+    }
+    PyErr_SetString(PyExc_TypeError, "format must be an audio format string or integer");
+    return -1;
+}
+
+static PyObject *PyClient_capabilities(PyClientObject *self, PyObject *args) {
+    (void)args;
+    return PyLong_FromUnsignedLongLong((unsigned long long)wp_client_capabilities(self->handle));
+}
+
+static PyObject *PyClient_account_verify(PyClientObject *self, PyObject *args) {
+    (void)args;
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_account_verify(self->handle, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_chats_prepare(PyClientObject *self, PyObject *args) {
+    const char *cid = NULL;
+    Py_ssize_t cid_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &cid, &cid_len)) return NULL;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t cview = str_view_from_c(cid, cid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_chats_prepare(self->handle, cview, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_chats_move_to_project(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "project_id", NULL};
+    const char *cid = NULL;
+    Py_ssize_t cid_len = 0;
+    const char *pid = "";
+    Py_ssize_t pid_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#|s#", kwlist, &cid, &cid_len, &pid, &pid_len)) {
+        return NULL;
+    }
+
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t cview = str_view_from_c(cid, cid_len);
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_chats_move_to_project(self->handle, cview, pview, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_download_resource(PyClientObject *self, PyObject *args) {
+    const char *cid = "";
+    Py_ssize_t cid_len = 0;
+    const char *uri = NULL;
+    Py_ssize_t uri_len = 0;
+    if (!PyArg_ParseTuple(args, "s#s#", &cid, &cid_len, &uri, &uri_len)) return NULL;
+
+    wp_owned_bytes_t data;
+    memset(&data, 0, sizeof(data));
+    wp_owned_str_t mime;
+    memset(&mime, 0, sizeof(mime));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t cview = str_view_from_c(cid, cid_len);
+    wp_str_view_t uview = str_view_from_c(uri, uri_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_chats_download_resource(self->handle, cview, uview, &data, &mime, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_bytes_free(&data);
+        wp_owned_str_free(&mime);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    PyObject *bobj = py_from_owned_bytes(&data);
+    PyObject *mobj = py_from_owned_str(&mime);
+    if (!bobj || !mobj) {
+        Py_XDECREF(bobj);
+        Py_XDECREF(mobj);
+        return NULL;
+    }
+    return Py_BuildValue("(NN)", bobj, mobj);
+}
+
+static PyObject *PyClient_projects_get(PyClientObject *self, PyObject *args) {
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &pid, &pid_len)) return NULL;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_get(self->handle, pview, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_list_chats(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "limit", "cursor", NULL};
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    unsigned int limit = 50;
+    const char *cursor = "";
+    Py_ssize_t cursor_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|Is#", kwlist, &pid, &pid_len, &limit, &cursor, &cursor_len)) {
+        return NULL;
+    }
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    wp_str_view_t cview = str_view_from_c(cursor, cursor_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_list_chats(self->handle, pview, (uint32_t)limit, cview, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_options(PyClientObject *self, PyObject *args) {
+    (void)args;
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_options(self->handle, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_create(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"name", "instructions", NULL};
+    const char *name = NULL;
+    Py_ssize_t name_len = 0;
+    const char *instr = "";
+    Py_ssize_t instr_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#|s#", kwlist, &name, &name_len, &instr, &instr_len)) {
+        return NULL;
+    }
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t nview = str_view_from_c(name, name_len);
+    wp_str_view_t iview = str_view_from_c(instr, instr_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_create(self->handle, nview, iview, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_update(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "name", "instructions", NULL};
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    const char *name = "";
+    Py_ssize_t name_len = 0;
+    const char *instr = "";
+    Py_ssize_t instr_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#s#", kwlist, &pid, &pid_len, &name, &name_len, &instr, &instr_len)) {
+        return NULL;
+    }
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    wp_str_view_t nview = str_view_from_c(name, name_len);
+    wp_str_view_t iview = str_view_from_c(instr, instr_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_update(self->handle, pview, nview, iview, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_delete(PyClientObject *self, PyObject *args) {
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &pid, &pid_len)) return NULL;
+
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_delete(self->handle, pview, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_attachments_list(PyClientObject *self, PyObject *args) {
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &pid, &pid_len)) return NULL;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_attachments_list(self->handle, pview, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_attachments_upload(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "filename", "data", "mime_type", NULL};
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    const char *filename = NULL;
+    Py_ssize_t fname_len = 0;
+    Py_buffer data_view;
+    memset(&data_view, 0, sizeof(data_view));
+    const char *mime = "";
+    Py_ssize_t mime_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#y*|s#", kwlist, &pid, &pid_len, &filename, &fname_len, &data_view, &mime,
+            &mime_len)) {
+        return NULL;
+    }
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    wp_str_view_t fview = str_view_from_c(filename, fname_len);
+    wp_str_view_t mview = str_view_from_c(mime, mime_len);
+    wp_bytes_view_t dview = bytes_view_from_pybuf(&data_view);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_attachments_upload(self->handle, pview, fview, mview, dview, &out, &err);
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&data_view);
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_projects_attachments_delete(PyClientObject *self, PyObject *args) {
+    const char *pid = NULL;
+    Py_ssize_t pid_len = 0;
+    const char *aid = NULL;
+    Py_ssize_t aid_len = 0;
+    if (!PyArg_ParseTuple(args, "s#s#", &pid, &pid_len, &aid, &aid_len)) return NULL;
+
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(pid, pid_len);
+    wp_str_view_t aview = str_view_from_c(aid, aid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_projects_attachments_delete(self->handle, pview, aview, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_research_start(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"prompt", "chat_id", "model_id", "cancel_token", NULL};
+    const char *prompt = NULL;
+    Py_ssize_t prompt_len = 0;
+    const char *cid = "";
+    Py_ssize_t cid_len = 0;
+    const char *mid = "";
+    Py_ssize_t mid_len = 0;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#s#O", kwlist, &prompt, &prompt_len, &cid, &cid_len, &mid, &mid_len,
+            &cancel_obj)) {
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pview = str_view_from_c(prompt, prompt_len);
+    wp_str_view_t cview = str_view_from_c(cid, cid_len);
+    wp_str_view_t mview = str_view_from_c(mid, mid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_research_start(self->handle, pview, cview, mview, ctok, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_research_approve(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"session_id", "chat_id", "cancel_token", NULL};
+    const char *sid = NULL;
+    Py_ssize_t sid_len = 0;
+    const char *cid = "";
+    Py_ssize_t cid_len = 0;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#O", kwlist, &sid, &sid_len, &cid, &cid_len, &cancel_obj)) {
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t sview = str_view_from_c(sid, sid_len);
+    wp_str_view_t cview = str_view_from_c(cid, cid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_research_approve(self->handle, sview, cview, ctok, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_research_poll(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"session_id", "chat_id", "cancel_token", NULL};
+    const char *sid = NULL;
+    Py_ssize_t sid_len = 0;
+    const char *cid = "";
+    Py_ssize_t cid_len = 0;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#O", kwlist, &sid, &sid_len, &cid, &cid_len, &cancel_obj)) {
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t sview = str_view_from_c(sid, sid_len);
+    wp_str_view_t cview = str_view_from_c(cid, cid_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_research_poll(self->handle, sview, cview, ctok, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+/* --- AudioStream type --- */
+
+typedef struct {
+    PyObject *cb;
+    int has_py_err;
+} audio_cb_ctx_t;
+
+typedef struct {
+    PyObject_HEAD
+    PyObject *client_ref;
+    audio_cb_ctx_t ctx;
+    wp_audio_stream_t *handle;
+} PyAudioStreamObject;
+
+static void on_py_audio_event(const wp_transcription_event_t *ev, void *userdata) {
+    audio_cb_ctx_t *ctx = (audio_cb_ctx_t *)userdata;
+    if (!ctx || !ctx->cb || ctx->cb == Py_None || ctx->has_py_err) return;
+
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *dict = PyDict_New();
+    if (!dict) {
+        ctx->has_py_err = 1;
+        PyGILState_Release(gstate);
+        return;
+    }
+
+    PyObject *kind = PyLong_FromLong((long)ev->kind);
+    PyObject *text = py_from_str_view(ev->text);
+    PyObject *uid = py_from_str_view(ev->utterance_id);
+    PyObject *lang = py_from_str_view(ev->language);
+    PyObject *errmsg = py_from_str_view(ev->error_message);
+    PyObject *isfinal = PyBool_FromLong((long)ev->is_final);
+    if (!kind || !text || !uid || !lang || !errmsg || !isfinal) {
+        Py_XDECREF(kind);
+        Py_XDECREF(text);
+        Py_XDECREF(uid);
+        Py_XDECREF(lang);
+        Py_XDECREF(errmsg);
+        Py_XDECREF(isfinal);
+        Py_DECREF(dict);
+        ctx->has_py_err = 1;
+        PyGILState_Release(gstate);
+        return;
+    }
+
+    PyDict_SetItemString(dict, "kind", kind);
+    PyDict_SetItemString(dict, "text", text);
+    PyDict_SetItemString(dict, "utterance_id", uid);
+    PyDict_SetItemString(dict, "language", lang);
+    PyDict_SetItemString(dict, "error_message", errmsg);
+    PyDict_SetItemString(dict, "is_final", isfinal);
+    Py_DECREF(kind);
+    Py_DECREF(text);
+    Py_DECREF(uid);
+    Py_DECREF(lang);
+    Py_DECREF(errmsg);
+    Py_DECREF(isfinal);
+
+    PyObject *res = PyObject_CallOneArg(ctx->cb, dict);
+    Py_DECREF(dict);
+    if (!res) {
+        ctx->has_py_err = 1;
+        PyGILState_Release(gstate);
+        return;
+    }
+    Py_DECREF(res);
+    PyGILState_Release(gstate);
+}
+
+static void PyAudioStream_dealloc(PyAudioStreamObject *self) {
+    if (self->handle) {
+        wp_audio_stream_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_audio_stream_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_CLEAR(self->ctx.cb);
+    Py_CLEAR(self->client_ref);
+    Py_TYPE(self)->tp_free((PyObject *)self);
+}
+
+static PyObject *PyAudioStream_push(PyAudioStreamObject *self, PyObject *args) {
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "AudioStream is closed");
+        return NULL;
+    }
+    Py_buffer data_view;
+    memset(&data_view, 0, sizeof(data_view));
+    if (!PyArg_ParseTuple(args, "y*", &data_view)) return NULL;
+
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    const uint8_t *ptr = (data_view.len > 0) ? (const uint8_t *)data_view.buf : NULL;
+    size_t len = (data_view.len > 0) ? (size_t)data_view.len : 0u;
+    self->ctx.has_py_err = 0;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_audio_stream_push(self->handle, ptr, len, &err);
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&data_view);
+
+    if (self->ctx.has_py_err || PyErr_Occurred()) {
+        wp_error_reset(&err);
+        return NULL;
+    }
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyAudioStream_finish(PyAudioStreamObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "AudioStream is closed");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    self->ctx.has_py_err = 0;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_audio_stream_finish(self->handle, &out, &err);
+    Py_END_ALLOW_THREADS
+
+    if (self->ctx.has_py_err || PyErr_Occurred()) {
+        wp_owned_str_free(&out);
+        wp_error_reset(&err);
+        return NULL;
+    }
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyAudioStream_cancel(PyAudioStreamObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) Py_RETURN_NONE;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_audio_stream_cancel(self->handle, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyAudioStream_close(PyAudioStreamObject *self, PyObject *args) {
+    (void)args;
+    if (self->handle) {
+        wp_audio_stream_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_audio_stream_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_CLEAR(self->ctx.cb);
+    Py_CLEAR(self->client_ref);
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef PyAudioStream_methods[] = {
+    {"push", (PyCFunction)PyAudioStream_push, METH_VARARGS, "Push audio chunk into stream"},
+    {"finish", (PyCFunction)PyAudioStream_finish, METH_NOARGS, "Finish audio stream and return result JSON"},
+    {"cancel", (PyCFunction)PyAudioStream_cancel, METH_NOARGS, "Cancel active audio stream"},
+    {"close", (PyCFunction)PyAudioStream_close, METH_NOARGS, "Close and release native audio stream"},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyTypeObject PyAudioStreamType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "webaiprovider._core.AudioStream",
+    .tp_basicsize = sizeof(PyAudioStreamObject),
+    .tp_itemsize = 0,
+    .tp_dealloc = (destructor)PyAudioStream_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = "Native streaming audio transcription session",
+    .tp_methods = PyAudioStream_methods,
+    .tp_new = PyType_GenericNew,
+};
+
+static PyObject *PyClient_audio_open_stream(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "on_event", "format", "sample_rate", "channels", "bits_per_sample", "language", "cancel_token", NULL
+    };
+    PyObject *cb = Py_None;
+    PyObject *fmt_obj = Py_None;
+    unsigned int sample_rate = 16000u;
+    unsigned int channels = 1u;
+    unsigned int bits_per_sample = 16u;
+    const char *lang = "";
+    Py_ssize_t lang_len = 0;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "|OOIIIs#O", kwlist, &cb, &fmt_obj, &sample_rate, &channels, &bits_per_sample,
+            &lang, &lang_len, &cancel_obj)) {
+        return NULL;
+    }
+    if (cb != Py_None && !PyCallable_Check(cb)) {
+        PyErr_SetString(PyExc_TypeError, "on_event must be callable or None");
+        return NULL;
+    }
+    wp_audio_format_t fmt = WP_AUDIO_PCM16;
+    if (parse_audio_format_arg(fmt_obj, &fmt) < 0) return NULL;
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+
+    PyAudioStreamObject *stream_obj = PyObject_New(PyAudioStreamObject, &PyAudioStreamType);
+    if (!stream_obj) return NULL;
+    stream_obj->client_ref = NULL;
+    stream_obj->ctx.cb = NULL;
+    stream_obj->ctx.has_py_err = 0;
+    stream_obj->handle = NULL;
+    if (cb != Py_None) {
+        Py_INCREF(cb);
+        stream_obj->ctx.cb = cb;
+    }
+    Py_INCREF((PyObject *)self);
+    stream_obj->client_ref = (PyObject *)self;
+
+    wp_audio_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.format = fmt;
+    cfg.sample_rate_hz = (uint32_t)sample_rate;
+    cfg.channels = (uint16_t)channels;
+    cfg.bits_per_sample = (uint16_t)bits_per_sample;
+    cfg.language_hint = str_view_from_c(lang, lang_len);
+
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_audio_event_fn fn = (cb != Py_None) ? on_py_audio_event : NULL;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_audio_open_stream(
+        self->handle, &cfg, fn, &stream_obj->ctx, ctok, &stream_obj->handle, &err
+    );
+    Py_END_ALLOW_THREADS
+
+    if (stream_obj->ctx.has_py_err || PyErr_Occurred()) {
+        wp_error_reset(&err);
+        Py_DECREF(stream_obj);
+        return NULL;
+    }
+    if (rc != WP_OK) {
+        Py_DECREF(stream_obj);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return (PyObject *)stream_obj;
+}
+
+static PyObject *PyClient_audio_transcribe(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "audio", "format", "sample_rate", "channels", "bits_per_sample", "language", "cancel_token", NULL
+    };
+    Py_buffer data_view;
+    memset(&data_view, 0, sizeof(data_view));
+    PyObject *fmt_obj = Py_None;
+    unsigned int sample_rate = 16000u;
+    unsigned int channels = 1u;
+    unsigned int bits_per_sample = 16u;
+    const char *lang = "";
+    Py_ssize_t lang_len = 0;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "y*|OIIIs#O", kwlist, &data_view, &fmt_obj, &sample_rate, &channels,
+            &bits_per_sample, &lang, &lang_len, &cancel_obj)) {
+        return NULL;
+    }
+    wp_audio_format_t fmt = WP_AUDIO_PCM16;
+    if (parse_audio_format_arg(fmt_obj, &fmt) < 0) {
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) {
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+
+    wp_audio_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.format = fmt;
+    cfg.sample_rate_hz = (uint32_t)sample_rate;
+    cfg.channels = (uint16_t)channels;
+    cfg.bits_per_sample = (uint16_t)bits_per_sample;
+    cfg.language_hint = str_view_from_c(lang, lang_len);
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    const uint8_t *ptr = (data_view.len > 0) ? (const uint8_t *)data_view.buf : NULL;
+    size_t len = (data_view.len > 0) ? (size_t)data_view.len : 0u;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_audio_transcribe(self->handle, ptr, len, &cfg, ctok, &out, &err);
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&data_view);
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyClient_audio_transcribe_stream(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "audio", "on_event", "format", "sample_rate", "channels", "bits_per_sample", "language", "cancel_token", NULL
+    };
+    Py_buffer data_view;
+    memset(&data_view, 0, sizeof(data_view));
+    PyObject *cb = Py_None;
+    PyObject *fmt_obj = Py_None;
+    unsigned int sample_rate = 16000u;
+    unsigned int channels = 1u;
+    unsigned int bits_per_sample = 16u;
+    const char *lang = "";
+    Py_ssize_t lang_len = 0;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "y*O|OIIIs#O", kwlist, &data_view, &cb, &fmt_obj, &sample_rate, &channels,
+            &bits_per_sample, &lang, &lang_len, &cancel_obj)) {
+        return NULL;
+    }
+    if (cb != Py_None && !PyCallable_Check(cb)) {
+        PyBuffer_Release(&data_view);
+        PyErr_SetString(PyExc_TypeError, "on_event must be callable or None");
+        return NULL;
+    }
+    wp_audio_format_t fmt = WP_AUDIO_PCM16;
+    if (parse_audio_format_arg(fmt_obj, &fmt) < 0) {
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) {
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+
+    wp_audio_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.format = fmt;
+    cfg.sample_rate_hz = (uint32_t)sample_rate;
+    cfg.channels = (uint16_t)channels;
+    cfg.bits_per_sample = (uint16_t)bits_per_sample;
+    cfg.language_hint = str_view_from_c(lang, lang_len);
+
+    audio_cb_ctx_t actx;
+    actx.cb = (cb != Py_None) ? cb : NULL;
+    actx.has_py_err = 0;
+
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    const uint8_t *ptr = (data_view.len > 0) ? (const uint8_t *)data_view.buf : NULL;
+    size_t len = (data_view.len > 0) ? (size_t)data_view.len : 0u;
+    wp_audio_event_fn fn = (cb != Py_None) ? on_py_audio_event : NULL;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_audio_transcribe_stream(self->handle, ptr, len, &cfg, fn, &actx, ctok, &out, &err);
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&data_view);
+
+    if (actx.has_py_err || PyErr_Occurred()) {
+        wp_owned_str_free(&out);
+        wp_error_reset(&err);
+        return NULL;
+    }
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+/* --- SentinelRuntime type --- */
+
+typedef struct {
+    PyObject_HEAD
+    wp_sentinel_runtime_t *handle;
+} PySentinelRuntimeObject;
+
+static void PySentinelRuntime_dealloc(PySentinelRuntimeObject *self) {
+    if (self->handle) {
+        wp_sentinel_runtime_destroy(self->handle);
+        self->handle = NULL;
+    }
+    Py_TYPE(self)->tp_free((PyObject *)self);
+}
+
+static int PySentinelRuntime_init(PySentinelRuntimeObject *self, PyObject *args, PyObject *kwds) {
+    (void)kwds;
+    if (!PyArg_ParseTuple(args, "")) return -1;
+    if (self->handle) {
+        wp_sentinel_runtime_destroy(self->handle);
+        self->handle = NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_sentinel_runtime_create(&self->handle, &err);
+    if (rc != WP_OK) {
+        raise_wp_error(rc, &err);
+        return -1;
+    }
+    wp_error_reset(&err);
+    return 0;
+}
+
+static PyObject *PySentinelRuntime_build_requirement_token(
+    PySentinelRuntimeObject *self, PyObject *args, PyObject *kwds
+) {
+    static char *kwlist[] = {"persona", "flow", "user_agent", NULL};
+    const char *persona = "chatgpt-freeaccount";
+    Py_ssize_t persona_len = 19;
+    const char *flow = "chat_requirements";
+    Py_ssize_t flow_len = 17;
+    const char *ua = "";
+    Py_ssize_t ua_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "|s#s#s#", kwlist, &persona, &persona_len, &flow, &flow_len, &ua, &ua_len)) {
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t pv = str_view_from_c(persona, persona_len);
+    wp_str_view_t fv = str_view_from_c(flow, flow_len);
+    wp_str_view_t uv = str_view_from_c(ua, ua_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_sentinel_runtime_build_requirement_token(self->handle, pv, fv, uv, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PySentinelRuntime_solve_challenge(
+    PySentinelRuntimeObject *self, PyObject *args, PyObject *kwds
+) {
+    static char *kwlist[] = {"req_json", "user_agent", "cached_token", NULL};
+    const char *rj = NULL;
+    Py_ssize_t rj_len = 0;
+    const char *ua = "";
+    Py_ssize_t ua_len = 0;
+    const char *ct = "";
+    Py_ssize_t ct_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#s#", kwlist, &rj, &rj_len, &ua, &ua_len, &ct, &ct_len)) {
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    wp_str_view_t rv = str_view_from_c(rj, rj_len);
+    wp_str_view_t uv = str_view_from_c(ua, ua_len);
+    wp_str_view_t cv = str_view_from_c(ct, ct_len);
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_sentinel_runtime_solve_challenge(self->handle, rv, uv, cv, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PySentinelRuntime_clear(PySentinelRuntimeObject *self, PyObject *args) {
+    (void)args;
+    wp_status_t rc = wp_sentinel_runtime_clear(self->handle);
+    if (rc != WP_OK) return raise_wp_error(rc, NULL);
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef PySentinelRuntime_methods[] = {
+    {
+        "build_requirement_token",
+        (PyCFunction)PySentinelRuntime_build_requirement_token,
+        METH_VARARGS | METH_KEYWORDS,
+        "Build ChatGPT Sentinel requirements token",
+    },
+    {
+        "solve_challenge",
+        (PyCFunction)PySentinelRuntime_solve_challenge,
+        METH_VARARGS | METH_KEYWORDS,
+        "Solve ChatGPT Sentinel challenge bundle",
+    },
+    {"clear", (PyCFunction)PySentinelRuntime_clear, METH_NOARGS, "Clear cached Sentinel SDK spec"},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyTypeObject PySentinelRuntimeType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "webaiprovider._core.SentinelRuntime",
+    .tp_basicsize = sizeof(PySentinelRuntimeObject),
+    .tp_itemsize = 0,
+    .tp_dealloc = (destructor)PySentinelRuntime_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = "Native ChatGPT Sentinel VM and PoW runtime",
+    .tp_methods = PySentinelRuntime_methods,
+    .tp_init = (initproc)PySentinelRuntime_init,
+    .tp_new = PyType_GenericNew,
+};
+
 typedef struct {
     PyObject *cb;
     int has_py_err;
@@ -1347,6 +2363,61 @@ static int on_py_stream_event(const wp_stream_event_t *ev, void *userdata) {
     return cont ? 0 : 1;
 }
 
+typedef struct {
+    PyObject *path_obj;
+    PyObject *name_obj;
+    PyObject *mime_obj;
+    Py_buffer buf;
+    int has_buf;
+} py_attachment_pin_t;
+
+static void release_attachment_pins(py_attachment_pin_t *pins, Py_ssize_t count) {
+    if (!pins) return;
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        if (pins[i].has_buf) PyBuffer_Release(&pins[i].buf);
+        Py_XDECREF(pins[i].path_obj);
+        Py_XDECREF(pins[i].name_obj);
+        Py_XDECREF(pins[i].mime_obj);
+    }
+    free(pins);
+}
+
+static int parse_attachment_str_attr(
+    PyObject *item,
+    const char *dict_key,
+    PyObject **out_utf8,
+    wp_str_view_t *out_view
+) {
+    PyObject *val = PyMapping_Check(item) ? PyMapping_GetItemString(item, dict_key) : NULL;
+    if (!val) {
+        PyErr_Clear();
+        val = PyObject_GetAttrString(item, dict_key);
+        if (!val) {
+            PyErr_Clear();
+            return 0;
+        }
+    }
+    if (val == Py_None) {
+        Py_DECREF(val);
+        return 0;
+    }
+    PyObject *str_obj = PyUnicode_Check(val) ? val : PyObject_Str(val);
+    if (str_obj != val) Py_DECREF(val);
+    if (!str_obj) return -1;
+    PyObject *utf8 = PyUnicode_AsUTF8String(str_obj);
+    Py_DECREF(str_obj);
+    if (!utf8) return -1;
+    char *buf = NULL;
+    Py_ssize_t len = 0;
+    if (PyBytes_AsStringAndSize(utf8, &buf, &len) < 0) {
+        Py_DECREF(utf8);
+        return -1;
+    }
+    *out_utf8 = utf8;
+    *out_view = str_view_from_c(buf, len);
+    return 0;
+}
+
 static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args, PyObject *kwds) {
     static char *kwlist[] = {
         "prompt",
@@ -1357,6 +2428,11 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
         "tool",
         "temporary",
         "cancel_token",
+        "action",
+        "target_message_id",
+        "tool_timeout_ms",
+        "project_id",
+        "attachments",
         NULL
     };
     const char *prompt = NULL;
@@ -1371,11 +2447,18 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
     int tool = 0;
     int temporary = 0;
     PyObject *cancel_obj = Py_None;
+    int action = 0;
+    const char *target_message_id = "";
+    Py_ssize_t target_message_id_len = 0;
+    unsigned int tool_timeout_ms = 0;
+    const char *project_id = "";
+    Py_ssize_t project_id_len = 0;
+    PyObject *attachments_obj = Py_None;
 
     if (!PyArg_ParseTupleAndKeywords(
             args,
             kwds,
-            "s#O|s#s#s#ipO",
+            "s#O|s#s#s#ipOis#Is#O",
             kwlist,
             &prompt,
             &prompt_len,
@@ -1388,20 +2471,101 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
             &effort_len,
             &tool,
             &temporary,
-            &cancel_obj)) {
+            &cancel_obj,
+            &action,
+            &target_message_id,
+            &target_message_id_len,
+            &tool_timeout_ms,
+            &project_id,
+            &project_id_len,
+            &attachments_obj)) {
         return NULL;
     }
     if (!PyCallable_Check(cb)) {
         PyErr_SetString(PyExc_TypeError, "on_event must be callable");
         return NULL;
     }
-    wp_cancel_token_t *ctok = NULL;
-    if (cancel_obj != Py_None) {
-        if (!PyObject_TypeCheck(cancel_obj, &PyCancelTokenType)) {
-            PyErr_SetString(PyExc_TypeError, "cancel_token must be a CancelToken or None");
-            return NULL;
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+
+    wp_attachment_input_t *att_arr = NULL;
+    py_attachment_pin_t *att_pins = NULL;
+    Py_ssize_t att_count = 0;
+    if (attachments_obj && attachments_obj != Py_None) {
+        PyObject *seq = PySequence_Fast(attachments_obj, "attachments must be a sequence");
+        if (!seq) return NULL;
+        att_count = PySequence_Fast_GET_SIZE(seq);
+        if (att_count > 0) {
+            att_arr = (wp_attachment_input_t *)calloc((size_t)att_count, sizeof(wp_attachment_input_t));
+            att_pins = (py_attachment_pin_t *)calloc((size_t)att_count, sizeof(py_attachment_pin_t));
+            if (!att_arr || !att_pins) {
+                free(att_arr);
+                free(att_pins);
+                Py_DECREF(seq);
+                return PyErr_NoMemory();
+            }
+            PyObject **items = PySequence_Fast_ITEMS(seq);
+            for (Py_ssize_t i = 0; i < att_count; ++i) {
+                PyObject *item = items[i];
+                if (PyUnicode_Check(item)) {
+                    PyObject *utf8 = PyUnicode_AsUTF8String(item);
+                    if (!utf8) {
+                        free(att_arr);
+                        release_attachment_pins(att_pins, i);
+                        Py_DECREF(seq);
+                        return NULL;
+                    }
+                    char *pbuf = NULL;
+                    Py_ssize_t plen = 0;
+                    if (PyBytes_AsStringAndSize(utf8, &pbuf, &plen) < 0) {
+                        Py_DECREF(utf8);
+                        free(att_arr);
+                        release_attachment_pins(att_pins, i);
+                        Py_DECREF(seq);
+                        return NULL;
+                    }
+                    att_pins[i].path_obj = utf8;
+                    att_arr[i].path = str_view_from_c(pbuf, plen);
+                } else {
+                    if (parse_attachment_str_attr(item, "path", &att_pins[i].path_obj, &att_arr[i].path) < 0 ||
+                        parse_attachment_str_attr(item, "name", &att_pins[i].name_obj, &att_arr[i].name) < 0 ||
+                        parse_attachment_str_attr(item, "mime_type", &att_pins[i].mime_obj, &att_arr[i].mime_type) < 0) {
+                        free(att_arr);
+                        release_attachment_pins(att_pins, i + 1);
+                        Py_DECREF(seq);
+                        return NULL;
+                    }
+                    if (!att_pins[i].name_obj) {
+                        if (parse_attachment_str_attr(item, "filename", &att_pins[i].name_obj, &att_arr[i].name) < 0) {
+                            free(att_arr);
+                            release_attachment_pins(att_pins, i + 1);
+                            Py_DECREF(seq);
+                            return NULL;
+                        }
+                    }
+                    PyObject *data_obj = PyMapping_Check(item) ? PyMapping_GetItemString(item, "data") : NULL;
+                    if (!data_obj) {
+                        PyErr_Clear();
+                        data_obj = PyObject_GetAttrString(item, "data");
+                        if (!data_obj) PyErr_Clear();
+                    }
+                    if (data_obj && data_obj != Py_None) {
+                        if (PyObject_GetBuffer(data_obj, &att_pins[i].buf, PyBUF_SIMPLE) < 0) {
+                            Py_DECREF(data_obj);
+                            free(att_arr);
+                            release_attachment_pins(att_pins, i + 1);
+                            Py_DECREF(seq);
+                            return NULL;
+                        }
+                        att_pins[i].has_buf = 1;
+                        att_arr[i].data = (att_pins[i].buf.len > 0) ? (const uint8_t *)att_pins[i].buf.buf : NULL;
+                        att_arr[i].data_len = (att_pins[i].buf.len > 0) ? (size_t)att_pins[i].buf.len : 0u;
+                    }
+                    Py_XDECREF(data_obj);
+                }
+            }
         }
-        ctok = ((PyCancelTokenObject *)cancel_obj)->handle;
+        Py_DECREF(seq);
     }
 
     wp_chat_send_options_t opts;
@@ -1411,8 +2575,14 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
     opts.model = str_view_from_c(model, model_len);
     opts.effort = str_view_from_c(effort, effort_len);
     opts.tool = (wp_tool_kind_t)tool;
+    opts.tool_timeout_ms = (uint32_t)tool_timeout_ms;
     opts.temporary = temporary ? 1u : 0u;
     opts.cancel_token = ctok;
+    opts.action = (wp_message_action_t)action;
+    opts.target_message_id = str_view_from_c(target_message_id, target_message_id_len);
+    opts.attachments = att_arr;
+    opts.attachment_count = (size_t)att_count;
+    opts.project_id = str_view_from_c(project_id, project_id_len);
 
     wp_timing_snapshot_t timing;
     memset(&timing, 0, sizeof(timing));
@@ -1431,6 +2601,9 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
         self->handle, &opts, on_py_stream_event, &ctx, &timing, &err
     );
     Py_END_ALLOW_THREADS
+
+    free(att_arr);
+    release_attachment_pins(att_pins, att_count);
 
     if (ctx.has_py_err || PyErr_Occurred()) {
         wp_error_reset(&err);
@@ -1460,15 +2633,35 @@ static PyMethodDef PyClient_methods[] = {
     {"close", (PyCFunction)PyClient_close, METH_NOARGS, "Close client"},
     {"lifecycle_state", (PyCFunction)PyClient_lifecycle_state, METH_NOARGS, "Current lifecycle state"},
     {"provider", (PyCFunction)PyClient_provider, METH_NOARGS, "Provider canonical name"},
+    {"capabilities", (PyCFunction)PyClient_capabilities, METH_NOARGS, "Capability bitmask"},
     {"has_capability", (PyCFunction)PyClient_has_capability, METH_VARARGS, "Check capability flag"},
+    {"account_verify", (PyCFunction)PyClient_account_verify, METH_NOARGS, "Verify account and return JSON"},
     {"models_list", (PyCFunction)PyClient_models_list, METH_VARARGS | METH_KEYWORDS, "Fetch model catalog JSON"},
+    {"chats_prepare", (PyCFunction)PyClient_chats_prepare, METH_VARARGS, "Prepare chat and return JSON"},
     {"chats_list_page", (PyCFunction)PyClient_chats_list_page, METH_VARARGS | METH_KEYWORDS, "List conversations JSON"},
     {"chats_get", (PyCFunction)PyClient_chats_get, METH_VARARGS, "Get conversation JSON"},
     {"chats_rename", (PyCFunction)PyClient_chats_rename, METH_VARARGS, "Rename conversation"},
     {"chats_delete", (PyCFunction)PyClient_chats_delete, METH_VARARGS, "Delete conversation"},
     {"chats_branch", (PyCFunction)PyClient_chats_branch, METH_VARARGS, "Branch conversation"},
+    {"chats_move_to_project", (PyCFunction)PyClient_chats_move_to_project, METH_VARARGS | METH_KEYWORDS, "Move chat to project or detach"},
+    {"chats_download_resource", (PyCFunction)PyClient_chats_download_resource, METH_VARARGS, "Download chat resource bytes and MIME type"},
     {"projects_list_page", (PyCFunction)PyClient_projects_list_page, METH_VARARGS | METH_KEYWORDS, "List projects JSON"},
+    {"projects_get", (PyCFunction)PyClient_projects_get, METH_VARARGS, "Get project JSON"},
+    {"projects_list_chats", (PyCFunction)PyClient_projects_list_chats, METH_VARARGS | METH_KEYWORDS, "List chats in project JSON"},
+    {"projects_options", (PyCFunction)PyClient_projects_options, METH_NOARGS, "Get project options JSON"},
+    {"projects_create", (PyCFunction)PyClient_projects_create, METH_VARARGS | METH_KEYWORDS, "Create project JSON"},
+    {"projects_update", (PyCFunction)PyClient_projects_update, METH_VARARGS | METH_KEYWORDS, "Update project JSON"},
+    {"projects_delete", (PyCFunction)PyClient_projects_delete, METH_VARARGS, "Delete project"},
+    {"projects_attachments_list", (PyCFunction)PyClient_projects_attachments_list, METH_VARARGS, "List project attachments JSON"},
+    {"projects_attachments_upload", (PyCFunction)PyClient_projects_attachments_upload, METH_VARARGS | METH_KEYWORDS, "Upload project attachment JSON"},
+    {"projects_attachments_delete", (PyCFunction)PyClient_projects_attachments_delete, METH_VARARGS, "Delete project attachment"},
     {"audio_limits", (PyCFunction)PyClient_audio_limits, METH_NOARGS, "Get audio limits JSON"},
+    {"audio_open_stream", (PyCFunction)PyClient_audio_open_stream, METH_VARARGS | METH_KEYWORDS, "Open live transcription stream"},
+    {"audio_transcribe", (PyCFunction)PyClient_audio_transcribe, METH_VARARGS | METH_KEYWORDS, "Transcribe audio bytes"},
+    {"audio_transcribe_stream", (PyCFunction)PyClient_audio_transcribe_stream, METH_VARARGS | METH_KEYWORDS, "Transcribe audio bytes with event callbacks"},
+    {"research_start", (PyCFunction)PyClient_research_start, METH_VARARGS | METH_KEYWORDS, "Start deep research session"},
+    {"research_approve", (PyCFunction)PyClient_research_approve, METH_VARARGS | METH_KEYWORDS, "Approve deep research plan"},
+    {"research_poll", (PyCFunction)PyClient_research_poll, METH_VARARGS | METH_KEYWORDS, "Poll deep research session"},
     {"research_cancel", (PyCFunction)PyClient_research_cancel, METH_VARARGS, "Cancel deep research"},
     {"chats_send_stream", (PyCFunction)PyClient_chats_send_stream, METH_VARARGS | METH_KEYWORDS, "Stream response events"},
     {NULL, NULL, 0, NULL}
@@ -1610,6 +2803,24 @@ static int add_constants(PyObject *mod) {
         {"WP_TOOL_WEB_SEARCH", WP_TOOL_WEB_SEARCH},
         {"WP_TOOL_IMAGE_GENERATION", WP_TOOL_IMAGE_GENERATION},
         {"WP_TOOL_DEEP_RESEARCH", WP_TOOL_DEEP_RESEARCH},
+        {"WP_ACTION_SEND", WP_ACTION_SEND},
+        {"WP_ACTION_EDIT", WP_ACTION_EDIT},
+        {"WP_ACTION_RETRY", WP_ACTION_RETRY},
+        {"WP_AUDIO_UNKNOWN", WP_AUDIO_UNKNOWN},
+        {"WP_AUDIO_PCM16", WP_AUDIO_PCM16},
+        {"WP_AUDIO_WAV", WP_AUDIO_WAV},
+        {"WP_AUDIO_OPUS", WP_AUDIO_OPUS},
+        {"WP_AUDIO_WEBM_OPUS", WP_AUDIO_WEBM_OPUS},
+        {"WP_AUDIO_OGG_VORBIS", WP_AUDIO_OGG_VORBIS},
+        {"WP_AUDIO_MP4_AAC", WP_AUDIO_MP4_AAC},
+        {"WP_TRANSCRIBE_SESSION_STARTED", WP_TRANSCRIBE_SESSION_STARTED},
+        {"WP_TRANSCRIBE_SPEECH_STARTED", WP_TRANSCRIBE_SPEECH_STARTED},
+        {"WP_TRANSCRIBE_SPEECH_STOPPED", WP_TRANSCRIBE_SPEECH_STOPPED},
+        {"WP_TRANSCRIBE_PARTIAL", WP_TRANSCRIBE_PARTIAL},
+        {"WP_TRANSCRIBE_FINAL", WP_TRANSCRIBE_FINAL},
+        {"WP_TRANSCRIBE_DONE", WP_TRANSCRIBE_DONE},
+        {"WP_TRANSCRIBE_WARNING", WP_TRANSCRIBE_WARNING},
+        {"WP_TRANSCRIBE_ERROR", WP_TRANSCRIBE_ERROR},
     };
     for (size_t i = 0; i < sizeof(kConsts) / sizeof(kConsts[0]); ++i) {
         if (PyModule_AddIntConstant(mod, kConsts[i].name, kConsts[i].value) < 0) return -1;
@@ -1623,6 +2834,8 @@ PyMODINIT_FUNC PyInit__core(void) {
     if (PyType_Ready(&PyCancelTokenType) < 0) return NULL;
     if (PyType_Ready(&PyRuntimeType) < 0) return NULL;
     if (PyType_Ready(&PyAccountType) < 0) return NULL;
+    if (PyType_Ready(&PyAudioStreamType) < 0) return NULL;
+    if (PyType_Ready(&PySentinelRuntimeType) < 0) return NULL;
     if (PyType_Ready(&PyClientType) < 0) return NULL;
 
     PyObject *mod = PyModule_Create(&core_module);
@@ -1651,6 +2864,8 @@ PyMODINIT_FUNC PyInit__core(void) {
         {"CancelToken", &PyCancelTokenType},
         {"Runtime", &PyRuntimeType},
         {"Account", &PyAccountType},
+        {"AudioStream", &PyAudioStreamType},
+        {"SentinelRuntime", &PySentinelRuntimeType},
         {"Client", &PyClientType},
     };
     for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {

@@ -5,15 +5,14 @@ from typing import TYPE_CHECKING, Any
 from .. import resolve_lazy_export
 
 if TYPE_CHECKING:
-    from .async_client import AsyncChatGPTClient as AsyncChatGPTClient
+    from .async_provider import AsyncChatGPTAudio as AsyncChatGPTAudio
     from .async_provider import AsyncChatGPTWebAIProvider as AsyncChatGPTWebAIProvider
-    from .auth import BrowserSession as BrowserSession
     from .catalogs import ChatGPTModels as ChatGPTModels
-    from .client import ChatGPTClient as ChatGPTClient
     from .collections import AsyncChatGPTProjectsCollection as AsyncChatGPTProjectsCollection
     from .collections import ChatGPTProjectsCollection as ChatGPTProjectsCollection
     from .errors import ChatGPTError as ChatGPTError
     from .errors import SentinelCompatibilityError as SentinelCompatibilityError
+    from .provider import ChatGPTAudio as ChatGPTAudio
     from .provider import ChatGPTWebAIProvider as ChatGPTWebAIProvider
     from .resources import AsyncChatGPTChat as AsyncChatGPTChat
     from .resources import AsyncChatGPTMessage as AsyncChatGPTMessage
@@ -25,15 +24,10 @@ if TYPE_CHECKING:
     from .resources import ChatGPTProject as ChatGPTProject
     from .resources import ChatGPTResponse as ChatGPTResponse
     from .resources import ChatGPTSource as ChatGPTSource
-    from .speech import AsyncChatGPTAudio as AsyncChatGPTAudio
-    from .speech import ChatGPTAudio as ChatGPTAudio
 
 _EXPORTS = {
-    "AsyncChatGPTAudio": "speech",
-    "AsyncChatGPTClient": "async_client",
-    "BrowserSession": "auth",
-    "ChatGPTAudio": "speech",
-    "ChatGPTClient": "client",
+    "AsyncChatGPTAudio": "async_provider",
+    "ChatGPTAudio": "provider",
     "ChatGPTError": "errors",
     "SentinelCompatibilityError": "errors",
     "ChatGPTModels": "catalogs",

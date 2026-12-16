@@ -195,7 +195,7 @@ class WebAIAccount:
         id: str | None = None,
         name: str | None = None,
     ) -> WebAIAccount:
-        from .login import login_browser_session
+        from .importer import login_browser_session
 
         provider_type = WebAIProviderType.parse(provider)
         cookies = login_browser_session(
@@ -208,7 +208,7 @@ class WebAIAccount:
     @staticmethod
     def default_browser() -> str | None:
         """Return the canonical name of the OS default browser, or None if unknown."""
-        from .profiles import default_browser
+        from .importer import default_browser
 
         return default_browser()
 

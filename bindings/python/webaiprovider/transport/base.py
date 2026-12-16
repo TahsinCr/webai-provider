@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import unquote, urlsplit
 
+from .._native_bridge import _core
 from ..core.json import json_loads
 from ..core.timing import _STREAM_PAUSED
 from ..errors import (
@@ -23,7 +24,14 @@ from ..errors import (
     RemoteNotFound,
     WebAIProviderError,
 )
-from .retry import parse_retry_after
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    if not value or _core is None:
+        return None
+    ms = _core.parse_retry_after_ms(str(value))
+    return (ms / 1000.0) if ms is not None else None
+
 
 _CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 

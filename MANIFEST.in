@@ -12,4 +12,3 @@ recursive-include include *.h *.hpp
 recursive-include src/core *.h *.hpp *.c *.cpp
 recursive-include src/browser_auth *.h *.hpp *.c *.cpp
 include bindings/python/webaiprovider/_core.c
-recursive-include bindings/python/webaiprovider/providers/chatgpt/sentinel *.c

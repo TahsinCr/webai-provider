@@ -31,6 +31,7 @@ __all__ = [
     "extract_cookies",
     "extract_cookies_from_profile",
     "cdp_extract_cookies",
+    "login_interactive",
 ]
 
 _PROFILE_ERRORS = {
@@ -133,6 +134,24 @@ def cdp_extract_cookies(
     mod = _require_native()
     try:
         rows = mod.cdp_extract_cookies(provider, cdp_http_url, timeout_ms)
+    except mod.BrowserAuthError as exc:
+        raise _translate_error(exc) from None
+    return [BrowserCookie(**row) for row in rows]
+
+
+def login_interactive(
+    provider: str,
+    browser_selector: str = "",
+    profile_id: str = "",
+    timeout_ms: int = 120000,
+    *,
+    headless: bool = False,
+) -> list[BrowserCookie]:
+    mod = _require_native()
+    try:
+        rows = mod.login_interactive(
+            provider, browser_selector, profile_id, timeout_ms, bool(headless)
+        )
     except mod.BrowserAuthError as exc:
         raise _translate_error(exc) from None
     return [BrowserCookie(**row) for row in rows]

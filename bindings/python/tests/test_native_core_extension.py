@@ -21,7 +21,6 @@ from webaiprovider.errors import (
     PromptTooLong,
     RateLimited,
 )
-from webaiprovider.transport.frames import JSPBFrameDecoder, SSEFrameDecoder
 
 
 @unittest.skipUnless(has_native_core(), "Compiled _core extension is not present")
@@ -49,10 +48,50 @@ class NativeCoreExtensionTests(unittest.TestCase):
         self.assertTrue(parent.is_cancelled())
         self.assertTrue(child.is_cancelled())
 
-        sse = SSEFrameDecoder()
-        self.assertIsNotNone(sse._native)
-        jspb = JSPBFrameDecoder()
-        self.assertIsNotNone(jspb._native)
+        sse = _core.SseDecoder()
+        frames = sse.feed(b"event: message\ndata: hello\n\n", True)
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0][0], "hello")
+        self.assertEqual(frames[0][1], "message")
+
+        jspb = _core.JspbDecoder(prefix=")]}'\n")
+        jframes = jspb.feed(b")]}'\n3\n[1]\n", True)
+        self.assertEqual(jframes, ["[1]"])
+
+        sentinel_rt = _core.SentinelRuntime()
+        req_tok = sentinel_rt.build_requirement_token()
+        self.assertTrue(req_tok.startswith("gAAAAAC"))
+        bundle = sentinel_rt.solve_challenge(
+            '{"token":"tok","persona":"p","proofofwork":{"required":false},"turnstile":{"required":false}}',
+            cached_token=req_tok,
+        )
+        self.assertIn("tok", bundle)
+        sentinel_rt.clear()
+
+        for attr in (
+            "capabilities",
+            "account_verify",
+            "chats_prepare",
+            "chats_move_to_project",
+            "chats_download_resource",
+            "projects_get",
+            "projects_list_chats",
+            "projects_options",
+            "projects_create",
+            "projects_update",
+            "projects_delete",
+            "projects_attachments_list",
+            "projects_attachments_upload",
+            "projects_attachments_delete",
+            "audio_open_stream",
+            "audio_transcribe",
+            "audio_transcribe_stream",
+            "research_start",
+            "research_approve",
+            "research_poll",
+        ):
+            self.assertTrue(hasattr(_core.Client, attr), f"Missing Client.{attr}")
+        self.assertTrue(hasattr(_core, "AudioStream"))
 
         policy = _core.cookie_policy_info("gemini")
         self.assertEqual(policy["origin"], "https://gemini.google.com")

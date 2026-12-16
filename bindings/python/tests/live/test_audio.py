@@ -13,11 +13,11 @@ from webaiprovider import (
     TranscriptionResult,
 )
 from webaiprovider.base import Capability
-from webaiprovider.providers.chatgpt.speech import AsyncChatGPTAudio, ChatGPTAudio
-from webaiprovider.providers.claude.speech import AsyncClaudeAudio, ClaudeAudio
-from webaiprovider.providers.gemini.speech import AsyncGeminiAudio, GeminiAudio
-from webaiprovider.providers.grok.speech import AsyncGrokAudio, GrokAudio
-from webaiprovider.transport.audio import chunk_bytes, extract_wav_pcm16
+from webaiprovider.providers.chatgpt import AsyncChatGPTAudio, ChatGPTAudio
+from webaiprovider.providers.claude import AsyncClaudeAudio, ClaudeAudio
+from webaiprovider.providers.gemini import AsyncGeminiAudio, GeminiAudio
+from webaiprovider.providers.grok import AsyncGrokAudio, GrokAudio
+from webaiprovider.resources.audio.collections import chunk_bytes, extract_wav_pcm16
 
 from .support.case import LiveAsyncTestCase, LiveSyncTestCase
 

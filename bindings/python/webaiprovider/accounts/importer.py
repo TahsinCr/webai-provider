@@ -1,13 +1,123 @@
+"""Thin browser-auth addon facade for desktop cookie extraction and interactive login."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
+from ..errors import ProfileDependencyError, ProfileError
 from .cookie_policy import PROVIDER_COOKIE_POLICIES
-from .cookies import import_cookies
 from .credentials import CredentialStore, save_session
 from .filters import ProviderCookieFilter
-from .profiles import BrowserProfile, default_profile
 
 _ORIGIN_TO_PROVIDER = {rule.origin: name for name, rule in PROVIDER_COOKIE_POLICIES.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserProfile:
+    browser: str
+    family: str
+    name: str
+    path: Path
+    profile_dir: str = ""
+    key_file: Path | None = None
+    id: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.browser if not self.name else f"{self.browser} ({self.name})"
+
+
+def _require_browser_auth() -> Any:
+    try:
+        import webaiprovider_browser_auth as ba
+    except ImportError:
+        raise ProfileDependencyError(
+            "Install 'webai-provider[browser-auth]' (or build webaiprovider-browser-auth) for browser authentication."
+        ) from None
+    if not ba.has_native_addon():
+        raise ProfileDependencyError(
+            "webaiprovider_browser_auth native addon is missing; rebuild webaiprovider-browser-auth."
+        )
+    return ba
+
+
+def _to_profile(raw: Any) -> BrowserProfile:
+    cookies_path = Path(raw.cookies_path) if getattr(raw, "cookies_path", "") else Path(".")
+    key_path = Path(raw.key_file_path) if getattr(raw, "key_file_path", "") else None
+    return BrowserProfile(
+        browser=str(raw.browser),
+        family=str(raw.family),
+        name=str(raw.name),
+        path=cookies_path,
+        profile_dir=cookies_path.parent.name if cookies_path.name else "",
+        key_file=key_path,
+        id=str(raw.id),
+    )
+
+
+def default_browser() -> str | None:
+    profiles = list_profiles()
+    return profiles[0].browser if profiles else None
+
+
+def list_profiles(browser: str | None = None) -> list[BrowserProfile]:
+    ba = _require_browser_auth()
+    return [_to_profile(p) for p in ba.list_profiles(browser or "")]
+
+
+def list_all_profiles() -> list[BrowserProfile]:
+    return list_profiles()
+
+
+def default_profile(browser: str | None = None) -> BrowserProfile | None:
+    profiles = list_profiles(browser)
+    return profiles[0] if profiles else None
+
+
+def import_cookies(
+    provider: str,
+    *,
+    browser: str | None = None,
+    profile: BrowserProfile | str | None = None,
+) -> tuple[str, dict[str, str]]:
+    ba = _require_browser_auth()
+    prov = CookieReader.provider_for_origin(provider)
+    selector = browser or ""
+    profile_id = ""
+    if isinstance(profile, BrowserProfile):
+        profile_id = profile.id or profile.name
+        if not selector:
+            selector = profile.browser
+    elif isinstance(profile, str):
+        profile_id = profile
+    extracted = ba.extract_cookies(prov, selector, profile_id)
+    cookies = {c.name: c.value for c in extracted if c.value}
+    family = profile.family if isinstance(profile, BrowserProfile) else (selector or "chromium")
+    return family, cookies
+
+
+def login_browser_session(
+    provider: str,
+    *,
+    browser: str | None = None,
+    profile_id: str | None = None,
+    timeout: float = 300.0,
+    headless: bool = False,
+) -> dict[str, str]:
+    ba = _require_browser_auth()
+    prov = CookieReader.provider_for_origin(provider)
+    timeout_ms = max(1000, int(timeout * 1000))
+    extracted = ba.login_interactive(
+        prov,
+        browser or "",
+        profile_id or "",
+        timeout_ms,
+        headless=headless,
+    )
+    return {c.name: c.value for c in extracted if c.value}
 
 
 class CookieReader:
@@ -55,3 +165,17 @@ def import_browser_session(
     if target is not None:
         save_session(target, validated)
     return validated
+
+
+__all__ = [
+    "BrowserProfile",
+    "CookieReader",
+    "ProfileError",
+    "default_browser",
+    "default_profile",
+    "import_browser_session",
+    "import_cookies",
+    "list_all_profiles",
+    "list_profiles",
+    "login_browser_session",
+]

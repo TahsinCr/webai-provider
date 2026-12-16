@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING, Any
 from .. import resolve_lazy_export
 
 if TYPE_CHECKING:
-    from .async_client import AsyncClaudeClient as AsyncClaudeClient
+    from .async_provider import AsyncClaudeAudio as AsyncClaudeAudio
     from .async_provider import AsyncClaudeWebAIProvider as AsyncClaudeWebAIProvider
     from .catalogs import ClaudeModels as ClaudeModels
-    from .client import ClaudeClient as ClaudeClient
     from .errors import ClaudeCompatibilityError as ClaudeCompatibilityError
     from .errors import ClaudeError as ClaudeError
     from .errors import ClaudeRequestNotSent as ClaudeRequestNotSent
     from .errors import ClaudeStreamError as ClaudeStreamError
+    from .provider import ClaudeAudio as ClaudeAudio
     from .provider import ClaudeWebAIProvider as ClaudeWebAIProvider
     from .resources import AsyncClaudeChat as AsyncClaudeChat
     from .resources import AsyncClaudeMessage as AsyncClaudeMessage
@@ -24,14 +24,10 @@ if TYPE_CHECKING:
     from .resources import ClaudeProject as ClaudeProject
     from .resources import ClaudeResponse as ClaudeResponse
     from .resources import ClaudeSource as ClaudeSource
-    from .speech import AsyncClaudeAudio as AsyncClaudeAudio
-    from .speech import ClaudeAudio as ClaudeAudio
 
 _EXPORTS = {
-    "AsyncClaudeAudio": "speech",
-    "AsyncClaudeClient": "async_client",
-    "ClaudeAudio": "speech",
-    "ClaudeClient": "client",
+    "AsyncClaudeAudio": "async_provider",
+    "ClaudeAudio": "provider",
     "ClaudeCompatibilityError": "errors",
     "ClaudeError": "errors",
     "ClaudeRequestNotSent": "errors",

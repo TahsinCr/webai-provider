@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, Any
 from .. import resolve_lazy_export
 
 if TYPE_CHECKING:
-    from .async_client import AsyncGrokClient as AsyncGrokClient
+    from .async_provider import AsyncGrokAudio as AsyncGrokAudio
     from .async_provider import AsyncGrokWebAIProvider as AsyncGrokWebAIProvider
     from .catalogs import GrokModels as GrokModels
-    from .client import GrokClient as GrokClient
+    from .provider import GrokAudio as GrokAudio
     from .provider import GrokWebAIProvider as GrokWebAIProvider
     from .resources import AsyncGrokChat as AsyncGrokChat
     from .resources import AsyncGrokMessage as AsyncGrokMessage
@@ -20,14 +20,10 @@ if TYPE_CHECKING:
     from .resources import GrokProject as GrokProject
     from .resources import GrokResponse as GrokResponse
     from .resources import GrokSource as GrokSource
-    from .speech import AsyncGrokAudio as AsyncGrokAudio
-    from .speech import GrokAudio as GrokAudio
 
 _EXPORTS = {
-    "AsyncGrokAudio": "speech",
-    "AsyncGrokClient": "async_client",
-    "GrokAudio": "speech",
-    "GrokClient": "client",
+    "AsyncGrokAudio": "async_provider",
+    "GrokAudio": "provider",
     "GrokModels": "catalogs",
     "GrokChat": "resources",
     "AsyncGrokProject": "resources",
