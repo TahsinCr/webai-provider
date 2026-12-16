@@ -1,6 +1,6 @@
-# WebAI Provider Multi-Language Documentation (v3.0.0)
+# WebAI Provider Multi-Language Documentation
 
-**WebAI Provider (`v3.0.0`)** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by first-class bindings in **Python** (`webai-provider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) for local browser profile discovery and cookie extraction.
+**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webai-provider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
 
 > **Disclaimer:** Provider websites, private web protocols, and account limits can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
@@ -26,9 +26,9 @@ flowchart TB
         subgraph LangCore["Core Client Bindings"]
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
-            PY_SDK["Python 3.10+ (webai-provider + _core)"]
-            RS_SDK["Rust (webaiprovider + sys)"]
-            JS_SDK["Node.js 18+ (webaiprovider N-API v8 + TS)"]
+            PY_SDK["Python 3.10+ (webai-provider thin facade over _core)"]
+            RS_SDK["Rust (webaiprovider Sync + AsyncClient)"]
+            JS_SDK["Node.js 18+ (webaiprovider WebAIProvider N-API + TS)"]
         end
         subgraph AuthAddons["Optional Desktop Add-ons (WP_BUILD_ADDONS)"]
             direction TB
@@ -41,15 +41,15 @@ flowchart TB
 
     subgraph ABI["2 · Portable C99 ABI Boundary"]
         direction LR
-        CORE_ABI["Core C99 ABI: Runtime · CancelToken · Account · Client · Chats · Models · Frames · LZ4"]
-        AUTH_ABI["Browser-Auth C99 ABI (browser_auth.h): Profiles · SQLite Cookies · Loopback CDP"]
+        CORE_ABI["Core C99 ABI: Runtime · CancelToken · Account · Client · Chats · Projects · Audio · Research · Sentinel"]
+        AUTH_ABI["Browser-Auth C99 ABI (browser_auth.h): Profiles · SQLite Cookies · CDP · Interactive Login"]
     end
 
     subgraph Native["3 · Native C++20 & C99 Core (libwebaiprovider)"]
         direction LR
         CONC["Runtime, SingleFlight & CancelToken (CURLSH* Pool · 300s BoundedCache)"]
         TRANS["libcurl HTTP/2 & WebSocket (DNS-Pinned SSRF Guard · yyjson · LZ4)"]
-        ENGINES["Provider Engines & Decoders (ChatGPT Sentinel C99 · Claude · Gemini JSPB · Grok)"]
+        ENGINES["Providers, Sentinel VM, Audio & Research Engines (ChatGPT · Claude · Gemini JSPB · Grok)"]
     end
 
     subgraph External["4 · Providers & Local Browser Storage"]
@@ -120,17 +120,17 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 
 | Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
 | --- | --- | --- | --- | --- |
-| **Runtime, Account & Client Lifecycle** | `wp_runtime_t`, `wp_account_t`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` *(sync & runtime-agnostic async)* | `Runtime`, `Account`, `Client` |
-| **Cookie Policy & SHA-256 Fingerprint** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` *(native C fast path)* | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
-| **Streaming Responses & Cancellation** | `wp_chats_send_stream`, `wp_cancel_token_t` | `op.stream()`, `chat.ask()`, `op.cancel()` | `client.chats().send_stream()`, `async_client.chats().stream()` (`ChatStream`), `CancelToken` | `client.chats.stream()` (`async function*`), `sendStream()`, `CancelToken` |
-| **Chat List / Get / Rename / Delete / Branch** | `wp_chats_{list_page,get,rename,delete,branch}` | Full `ChatsCollection` + `chat.move_to()` | `client.chats().{list_page,get,rename,delete,branch}` | `client.chats.{listPage,get,rename,delete,branch}` |
-| **Model Catalog & Cache Refresh** | `wp_models_list(client, force_refresh, ...)` | `provider.models` + `Models` tiers + static catalogs | `client.models().list(force_refresh)` | `client.models.list(forceRefresh)` |
-| **Projects / Workspaces / Notebooks** | `wp_projects_list_page` *(JSON page)* | `list`, `create`, `update`, `delete`, `instruction`, `attachments` | `client.projects().list_page` *(JSON page)* | `client.projects.listPage` *(JSON page)* |
-| **Tools (`WebSearch`, `ImageGen`, `DeepResearch`)** | `wp_tool_kind_t` in `wp_chat_send_options_t` + `wp_research_cancel` | Typed `Tool` classes + `response.research` (`start`/`pause`/`wait`) | `ToolKind` in `ChatSendOptions` + `client.research().cancel` | `ToolKind` in `sendOpts` + `client.research.cancel` |
-| **Audio & Speech-to-Text** | `wp_audio_limits` | Full `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `inspect`, `validate`, `limits`) | `client.audio().limits()` | `client.audio.limits()` |
-| **SSE / JSPB Frame Decoders & LZ4** | `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `SSEFrameDecoder`, `JSPBFrameDecoder`, `.jsonlz4`, `parse_retry_after` *(uses `_core`)* | `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
-| **Low-Level HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`) | `ClientOptions` *(transport config & proxy)* | `Client` options *(origin, TLS, timeouts)* |
-| **Browser Cookie Add-on (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`browser_auth.h`) | `webaiprovider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()` | `webaiprovider-browser-auth` crate | `@webaiprovider/browser-auth` package |
+| **Runtime, Account & Client Lifecycle** | `wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` (`verify_account`) | `Runtime`, `Account`, `Client`, `WebAIProvider` (`verifyAccount`) |
+| **Cookie Policy & SHA-256 Fingerprint** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
+| **Streaming Responses, Attachments & Cancellation** | `wp_chats_send_stream` (`attachments`, `project_id`, `tool_timeout_ms`), `wp_cancel_token_t` | `op.stream()`, `chat.ask()`, `files=`, `op.cancel()` | `send()` builder (`attachment`, `project_id`, `tool_timeout_ms`), `ChatStream`, `CancelToken` | `chats.send()` / `stream()` (`attachments`, `projectId`, `toolTimeoutMs`), `CancelToken` / `AbortSignal` |
+| **Chat Prepare / List / Get / Rename / Delete / Branch / Move** | `wp_chats_{prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}` | Full `ChatsCollection` + `chat.move_to()` | `chats().{prepare,list_chats,get,rename,delete,branch,move_to_project,download_resource}` | `chats.{prepare,list,get,rename,delete,branch,moveToProject,download}` |
+| **Model Catalog & Cache Refresh** | `wp_models_list(client, force_refresh, ...)` | `provider.models` + `Models` tiers | `models().catalog()` / `list()` / `find()` | `models.{catalog,list,find}` |
+| **Projects / Workspaces / Notebooks & Attachments** | `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_*` | Full `ProjectsCollection` (`list`, `create`, `update`, `delete`, `attachments`, `chats`) | `projects().{list_projects,list_chats,options,get,create,update,delete,list/upload/delete_attachment}` | `projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` |
+| **Tools (`WebSearch`, `ImageGen`, `DeepResearch`)** | `wp_tool_kind_t` + `wp_research_{start,approve,poll,cancel}` | Typed `Tool` classes + `response.research` | `ToolKind` + `research().{start,approve,poll,cancel}` | `ToolKind` + `research.{start,approve,poll,cancel}` |
+| **Audio & Speech-to-Text** | `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,transcribe,transcribe_stream}` | `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `limits`) | `audio().{limits_info,open_stream,transcribe,transcribe_stream}` + `AudioStream` | `audio.{limits,openStream,transcribe,transcribeStream}` + `AudioStream` |
+| **Sentinel VM & SSE / JSPB / LZ4 Primitives** | `wp_sentinel_runtime_*`, `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `_core.SentinelRuntime`, `SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
+| **Low-Level HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `TransportConfig` + native `libcurl` engine | `ClientOptions` *(origin, proxy, timeouts, TLS)* | `ClientOptions` / `ProviderOptions` *(origin, proxy, timeouts, TLS)* |
+| **Browser Cookie Add-on (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) | `webaiprovider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()` | `webaiprovider-browser-auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) | `@webaiprovider/browser-auth` (`listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`) |
 
 [Back to top](#contents)
 
@@ -138,7 +138,7 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 
 ## Provider Feature Matrix
 
-At runtime, inspect `wp_client_capabilities` / `wp_client_has_capability` in C, `provider.capabilities` in Python, `client.has_capability` in Rust, or `client.hasCapability` in Node.js:
+At runtime, inspect `wp_client_capabilities` / `wp_client_has_capability` in C, `provider.capabilities` in Python, `client.has_capability` in Rust, or `client.hasCapability` in Node.js. All four language SDKs share identical native provider implementations:
 
 | Feature | ChatGPT | Claude | Gemini | Grok |
 | --- | :---: | :---: | :---: | :---: |
@@ -147,9 +147,9 @@ At runtime, inspect `wp_client_capabilities` / `wp_client_has_capability` in C, 
 | Reasoning effort selection (`CAP_EFFORT`) | Yes | Yes | Yes | No |
 | Edit & retry turns (`MESSAGE_EDIT` / `MESSAGE_RETRY`) | Yes | Yes | Yes | Yes |
 | Chat branching (`CHAT_BRANCH`) | Yes | No | Yes | No |
-| Projects & project attachments *(Python CRUD; native list)* | Yes | Yes | Yes *(Notebook)* | Yes *(Workspace)* |
-| Move chat into project *(Python SDK)* | Yes | Yes | No | Yes |
-| Detach chat from project *(Python SDK)* | Yes | No | No | No |
+| Projects, options & project attachments | Yes | Yes | Yes *(Notebook)* | Yes *(Workspace)* |
+| Move chat into project | Yes | Yes | No | Yes |
+| Detach chat from project | Yes | No | No | No |
 | Web search (`WEB_SEARCH`) | Yes | Yes | Yes | Yes |
 | Image generation (`IMAGE_GENERATION`) | Yes | No | Yes | Yes |
 | Deep Research (`DEEP_RESEARCH`) | Yes | No | Yes | No |
@@ -165,14 +165,13 @@ At runtime, inspect `wp_client_capabilities` / `wp_client_has_capability` in C, 
 Pick the binding and concurrency style that fits your host application:
 
 - **C99 (`libwebaiprovider`) & C++20 (`webaiprovider.hpp`):**
-  Calls such as `wp_chats_send_stream()` drive non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) on the caller thread and invoke your stream callback synchronously as frames decode. Multi-threaded C/C++ services can share one `wp_runtime_t*` (owning the shared `CURLSH*` connection/DNS/cookie pool and thread pool) across worker threads safely while cancelling any inflight transfer immediately from another thread via `wp_cancel_token_cancel()`.
+  Calls such as `wp_chats_send_stream()` drive non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) on the caller thread and invoke your stream callback synchronously as frames decode. Live audio (`wp_audio_open_stream`) runs an internal non-blocking worker and delivers `wp_transcription_event_t` callbacks cleanly.
 - **Python (`webai-provider`):**
-  - *Blocking (`WebAIProvider`, `ChatGPTWebAIProvider`, ...):* Runs directly on the calling thread without creating a hidden background event loop. Best for CLIs, scripts, Flask/Django, and worker threads.
-  - *Asynchronous (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...):* Built on `asyncio`. Best for FastAPI, aiohttp, bots, and parallel chat streams (coalesces overlapping `chat.responses.list()` calls automatically). Both sync and async layers transparently offload SSE/JSPB frame parsing, LZ4 decompression, fingerprinting, `Retry-After` parsing, Sentinel math, and optional browser cookie extraction to compiled C99 extensions (`webaiprovider._core`, `webaiprovider_browser_auth`).
+  - *Thin Native Facade:* Both blocking (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) and `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) interfaces delegate all protocol execution, Sentinel PoW/VM, speech-to-text engines, HTTP/WebSocket transport, and decryption directly to the compiled `webaiprovider._core` and `webaiprovider_browser_auth._native` C extensions while preserving Python's full object model, typed exceptions, and `flowevent`-backed `EventBus` / `AsyncEventBus`.
 - **Rust (`webaiprovider`):**
-  Provides **both synchronous (`Client`) and runtime-agnostic asynchronous (`AsyncClient`)** thread-safe (`Send + Sync`) wrappers with zero external async-runtime dependencies (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), alongside bundled `webaiprovider::sys` raw ABI access and `Result<T, WebAIError>`. Because `AsyncClient` and `ChatStream` depend only on `std`, `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops without locking your application to any single executor.
+  Provides **both synchronous (`Client`, `AudioStream`) and runtime-agnostic asynchronous (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** thread-safe (`Send + Sync`) APIs with zero external async-runtime dependencies (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), fluent builders (`ChatSendBuilder` / `AsyncChatSendBuilder`), bundled `webaiprovider::sys`, and `Result<T, WebAIError>`. Because async futures depend only on `std`, `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops.
 - **Node.js (`webaiprovider`):**
-  All I/O operations (`client.open()`, `client.close()`, `client.chats.stream()`, `sendStream()`, `listPage()`, `models.list()`, `projects.listPage()`, `audio.limits()`, `research.cancel()`) execute asynchronously on Node's **libuv worker pool** via Node-API (`napi_async_work` + `napi_threadsafe_function` for incremental stream events), keeping the V8 event loop completely non-blocking and yielding standard `Promise`s and `async function*` iterators.
+  Exposes both low-level `Client` and high-level `WebAIProvider` (`EventEmitter` hooks, `AbortSignal`, `[Symbol.asyncDispose]`, `AudioStream`, `SentinelRuntime`, typed models, and credential stores). All native I/O executes asynchronously on Node's **libuv worker pool** via Node-API (`napi_async_work` + `napi_threadsafe_function` for chat and audio streams), keeping V8 completely non-blocking.
 
 [Back to top](#contents)
 

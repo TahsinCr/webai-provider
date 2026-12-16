@@ -75,11 +75,11 @@ jobs:
         cmake --build /tmp/wp_core --target webaiprovider_static webaiprovider_browser_auth_static --parallel
       CIBW_ENVIRONMENT_LINUX: WP_ALLOW_FETCH_DEPS=1 WP_REQUIRE_NATIVE=1 WP_CORE_LIB_DIR=/tmp/wp_core
       CIBW_TEST_COMMAND_LINUX: >-
-        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
+        python -I -c "from webaiprovider import _core; from webaiprovider._native_bridge import has_native_core; assert has_native_core(); srt = _core.SentinelRuntime(); assert srt.build_requirement_token('free', 'chatgpt-send', 'Mozilla/5.0').startswith('gAAAAAC')"
       CIBW_TEST_COMMAND_MACOS: >-
-        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
+        python -I -c "from webaiprovider import _core; from webaiprovider._native_bridge import has_native_core; assert has_native_core(); srt = _core.SentinelRuntime(); assert srt.build_requirement_token('free', 'chatgpt-send', 'Mozilla/5.0').startswith('gAAAAAC')"
       CIBW_TEST_COMMAND_WINDOWS: >-
-        python -I -c "from webaiprovider.providers.chatgpt.sentinel import proof; from webaiprovider._native_bridge import has_native_core; assert proof._native is not None; assert has_native_core()"
+        python -I -c "from webaiprovider import _core; from webaiprovider._native_bridge import has_native_core; assert has_native_core(); srt = _core.SentinelRuntime(); assert srt.build_requirement_token('free', 'chatgpt-send', 'Mozilla/5.0').startswith('gAAAAAC')"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install native core build dependencies (macOS)

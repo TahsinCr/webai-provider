@@ -362,7 +362,7 @@ Belirli bir profil dizinini hedeflemek için `wp_browser_extract_cookies_from_pr
 
 #### 2. Python (`webai-provider` ve `webaiprovider-browser-auth`)
 
-`WebAIAccount.from_browser()` kuruluysa yerel `webaiprovider_browser_auth` C eklentisini kullanır (yoksa izole alt süreçte `browser_cookie3` yoluna düşer), yalnızca hedef sağlayıcıya ait izinli çerezleri bellek içi `MemoryCredentialStore`’a aktarır ve diske kendiliğinden dosya yazmaz:
+`WebAIAccount.from_browser()` doğrudan yerel `webaiprovider_browser_auth` C eklentisini kullanır, yalnızca hedef sağlayıcıya ait izinli çerezleri bellek içi `MemoryCredentialStore`’a aktarır ve diske kendiliğinden dosya yazmaz:
 
 ```python
 from webaiprovider import WebAIAccount, WebAIProviderType
@@ -432,18 +432,24 @@ Ayrıca `abiVersion()` ve `extractCookiesFromProfile(provider, family, cookiesPa
 
 ### Canlı CDP Çerez Okuma ve Etkileşimli Giriş
 
-Disk üzerindeki çerez şifresi çözülemediğinde (ör. Windows v20 App-Bound Encryption), Chromium’u `--remote-debugging-port=9222` ile başlatıp yalnızca loopback üzerindeki Chrome DevTools Protocol WebSocket’i (çekirdekteki `wp_ws_*` ile) üzerinden canlı çerez okuyabilir veya Python’da etkileşimli pencere açabilirsin:
+Disk üzerindeki çerez şifresi çözülemediğinde (ör. Windows v20 App-Bound Encryption), Chromium’u `--remote-debugging-port=9222` ile başlatıp yalnızca loopback üzerindeki Chrome DevTools Protocol WebSocket’i (çekirdekteki `wp_ws_*` ile) üzerinden canlı çerez okuyabilir veya dört dilde de yerel etkileşimli tarayıcı girişini kullanabilirsin:
 
 - **C (`browser_auth.h`):**
   ```c
   wp_browser_cdp_extract_cookies(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("http://127.0.0.1:9222"),
                                  10000, cancel_tok, NULL, &cdp_cookies, &err);
+
+  /* Veya C üzerinden doğrudan etkileşimli tarayıcı oturum penceresi aç: */
+  wp_browser_login_interactive(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("chrome"), WP_STR_LIT(""),
+                               120000, 0, cancel_tok, NULL, &login_cookies, &err);
   ```
-- **Python:**
-  - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` geçici bir Chromium profiliyle etkileşimli oturum açtırır ve çerezleri alır.
+- **Python (`webaiprovider` ve `webaiprovider_browser_auth`):**
+  - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` altta `webaiprovider_browser_auth.login_interactive(...)` ile geçici bir tarayıcı profili açıp etkileşimli oturum sonrasında çerezleri alır.
   - Veya doğrudan `webaiprovider_browser_auth.cdp_extract_cookies(provider, "http://127.0.0.1:9222", timeout_ms=10000)`.
-- **Rust:** `webaiprovider_browser_auth::cdp_extract_cookies(&rt, ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None)?` *(ve birebir aynı imzayla `cdp_extract_cookies_async(&rt, ...).await`)*
-- **Node.js:** `await cdpExtractCookies(ProviderType.ChatGPT, "http://127.0.0.1:9222", 10_000)`
+- **Rust (`webaiprovider-browser-auth`):**
+  `cdp_extract_cookies(&rt, ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None)?` ve `login_interactive(&rt, ProviderType::ChatGPT, Some("chrome"), None, 120_000, false, None)?` *(ayrıca `cdp_extract_cookies_async` / `login_interactive_async`)*.
+- **Node.js (`@webaiprovider/browser-auth`):**
+  `await cdpExtractCookies(ProviderType.ChatGPT, "http://127.0.0.1:9222", 10_000)` ve `await loginInteractive(ProviderType.ChatGPT, { browserSelector: "chrome", timeoutMs: 120_000, headless: false })`.
 
 [Yukarı dön](#konu-dizini)
 

@@ -265,6 +265,24 @@ async for event in op.stream():
 response = await op.wait()
 ```
 
+### Multi-Language Research Lifecycle (`C` → `Rust` → `Node.js`)
+
+The full Deep Research lifecycle (`start` → `approve` → `poll` → `cancel`) plus per-turn `tool_timeout_ms` runs in `libwebaiprovider` across all bindings:
+
+- **C (`C99 ABI`):** `wp_research_start(client, prompt, chat_id, model_id, cancel_tok, &session_json, &err)`, `wp_research_approve(...)`, `wp_research_poll(...)`, `wp_research_cancel(...)`
+- **Rust (`webaiprovider`):**
+  ```rust
+  let session = async_client.research().start("Compare async engines", None, None, None).await?;
+  let approved = async_client.research().approve(&session.session_id, Some(&session.chat_id), None).await?;
+  let updated = async_client.research().poll(&approved.session_id, Some(&approved.chat_id), None).await?;
+  ```
+- **Node.js (`webaiprovider`):**
+  ```ts
+  const session = await provider.research.start("Compare async engines");
+  const approved = await provider.research.approve(session.sessionId, { chatId: session.chatId });
+  const updated = await provider.research.poll(approved.sessionId, { chatId: approved.chatId });
+  ```
+
 [Back to top](#contents)
 
 ---

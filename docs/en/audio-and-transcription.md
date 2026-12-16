@@ -4,13 +4,14 @@
 
 Transcribe recorded audio (`bytes`, `Path`, or binary streams) and live microphone chunks across **ChatGPT**, **Claude**, **Gemini**, and **Grok** using your existing web sessions—with zero extra PortAudio/audio runtime dependencies.
 
-> All four SDKs can query provider audio limits. Python also supports transcription with `transcribe()`, `transcribe_stream()` and interactive `session()`, plus local checks with `inspect()` and `validate()`. Quotas and availability depend on your account.
+> All four SDKs (`C99`, `Python`, `Rust`, `Node.js`) share full native support for querying audio limits (`audio.limits`), batch transcription (`transcribe`), live chunk streaming (`transcribe_stream`), and interactive bi-directional sessions (`open_stream` / `AudioStream`), executed natively inside `src/core/audio/`. Quotas and availability depend on your account.
 
 ---
 
 ## Contents
 
 - [Inspecting Provider Audio Limits (`C` → `Python` → `Rust` → `Node.js`)](#inspecting-provider-audio-limits-c--python--rust--nodejs)
+- [Speech-to-Text Across Languages (`C` → `Python` → `Rust` → `Node.js`)](#speech-to-text-across-languages-c--python--rust--nodejs)
 - [Provider Comparison and Limits](#provider-comparison-and-limits)
 - [Python Speech-to-Text Guide (`provider.audio`)](#python-speech-to-text-guide-provideraudio)
   - [Quick Start (`transcribe()` on Files & Bytes — Async & Sync)](#quick-start-transcribe-on-files--bytes--async--sync)
@@ -35,8 +36,6 @@ if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
 }
 ```
 
-The C ABI reserves `wp_audio_open_stream` for future use. A valid call returns `WP_ERR_UNSUPPORTED_OPERATION` and leaves the stream pointer null. The `wp_ws_*` functions provide low-level WebSocket transport only.
-
 ### 2. Python (`webai-provider`)
 
 ```python
@@ -47,17 +46,83 @@ print(limits.formats, limits.default_sample_rate, limits.max_duration_seconds, l
 ### 3. Rust (`webaiprovider`)
 
 ```rust
-let limits_json = client.audio().limits()?;
+let limits = client.audio().limits_info()?;
 // Or async (`AsyncClient`):
-// let limits_json = async_client.audio().limits().await?;
-println!("Audio limits JSON: {limits_json}");
+// let limits = async_client.audio().limits_info().await?;
+println!("Formats: {:?}, default rate: {}", limits.supported_formats, limits.default_sample_rate);
 ```
 
 ### 4. Node.js (`webaiprovider`)
 
 ```js
-const limitsJson = await client.audio.limits();
-console.log("Audio limits:", JSON.parse(limitsJson));
+const limits = await provider.audio.limits();
+console.log(limits.provider, limits.defaultSampleRate, limits.supportedFormats);
+```
+
+[Back to top](#contents)
+
+---
+
+## Speech-to-Text Across Languages (`C` → `Python` → `Rust` → `Node.js`)
+
+### 1. C (`C99 ABI`)
+
+```c
+wp_audio_config_t cfg = {
+    .format = WP_AUDIO_WAV,
+    .sample_rate_hz = 16000,
+    .channels = 1,
+    .bits_per_sample = 16,
+    .language_hint = WP_STR_LIT("en"),
+};
+
+wp_owned_str_t result_json = {0};
+if (wp_audio_transcribe(client, wav_bytes, wav_len, &cfg, cancel_tok, &result_json, &err) == WP_OK) {
+    printf("Transcript: %.*s\n", (int)result_json.len, result_json.data);
+    wp_owned_str_free(&result_json);
+}
+
+/* Live interactive streaming: */
+wp_audio_stream_t *stream = NULL;
+wp_audio_open_stream(client, &cfg, on_audio_event, NULL, cancel_tok, &stream, &err);
+wp_audio_stream_push(stream, pcm_chunk, pcm_chunk_len, &err);
+wp_audio_stream_finish(stream, &result_json, &err);
+wp_audio_stream_destroy(stream);
+```
+
+### 2. Python (`webai-provider`)
+
+```python
+result = await provider.audio.transcribe(Path("voice-note.wav"), language="en")
+print(result.text)
+```
+
+### 3. Rust (`webaiprovider`)
+
+```rust
+use webaiprovider::{AudioConfig, AudioFormat};
+
+let cfg = AudioConfig { format: AudioFormat::Wav, ..Default::default() };
+let result = client.audio().transcribe(&wav_bytes, &cfg, None)?;
+println!("Transcript: {}", result.text);
+
+// Or interactive AsyncAudioStream:
+let mut stream = async_client.audio().open_stream(&cfg, None).await?;
+stream.push(&pcm_chunk).await?;
+let final_res = stream.finish().await?;
+```
+
+### 4. Node.js (`webaiprovider`)
+
+```ts
+import { AudioFormat, TranscriptionEventKind } from "webaiprovider";
+
+const res = await provider.audio.transcribe(wavBytes, { format: AudioFormat.Wav, languageHint: "en" });
+console.log(res.text);
+
+await using live = await provider.audio.openStream({ format: AudioFormat.Pcm16 });
+await live.push(pcmChunk);
+const done = await live.finish();
 ```
 
 [Back to top](#contents)

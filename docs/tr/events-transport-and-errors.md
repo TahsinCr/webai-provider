@@ -152,7 +152,7 @@ async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
 ```
 
 - Varsayılan `TransportConfig`: `timeout=(10.0, 50.0)`, `max_response_bytes=64 MiB`, `max_stream_bytes=None` *(sınırsız)*.
-- Erken çıkarken `stream()` bağlamını kapat; kalıtılan başlıkları göndermemek için `inherit_headers=False` kullan. `Claude` ve `Grok` `HttpSession`, `Gemini` ve `ChatGPT` ise `HTTPTransport` kullanır.
+- Erken çıkarken `stream()` bağlamını kapat; kalıtılan başlıkları göndermemek için `inherit_headers=False` kullan. Tüm ağ iletişimi ortak yerel `libcurl` motoru üzerinden origin ve DNS-sabitleme denetimleriyle yürür.
 
 ### Rust ve Node.js İstemci Transport Yapılandırması
 

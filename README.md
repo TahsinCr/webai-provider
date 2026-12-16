@@ -166,26 +166,30 @@ For blocking code, `ChatGPTWebAIProvider(account)` executes directly on the call
 
 ```rust
 use webaiprovider::{
-    Account, AsyncChatSendOptions, AsyncClient, ChatSendOptions, Client, ProviderType, Runtime,
-    StreamEventKind,
+    AsyncClient, ChatSendBuilder, Client, ProviderType, StreamEventKind, ToolKind,
 };
 
 // Blocking (zero dependencies, caller thread):
-let rt = Runtime::new()?;
-let account = Account::from_cookies(&rt, ProviderType::ChatGPT, &[("__Secure-next-auth.session-token", "<token>")])?;
-let mut client = Client::create(&rt, &account)?;
+let client = Client::from_cookies(
+    ProviderType::ChatGPT,
+    [("__Secure-next-auth.session-token", "<token>")],
+)?;
 client.open()?;
-
-client.chats().send_stream("Hello!", &ChatSendOptions::default(), |ev| {
-    if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
-    true
-})?;
+let reply = client
+    .chats()
+    .send("Hello!")
+    .tool(ToolKind::WebSearch)
+    .collect()?;
+println!("{}", reply.text);
 client.close()?;
 
 // Async (runtime-agnostic: works identically on tokio, smol, async-std, tauri, etc.):
-let async_client = AsyncClient::create(&rt, &account)?;
+let async_client = AsyncClient::from_cookies(
+    ProviderType::ChatGPT,
+    [("__Secure-next-auth.session-token", "<token>")],
+)?;
 async_client.open().await?;
-let mut stream = async_client.chats().stream("Hello!", &AsyncChatSendOptions::default());
+let mut stream = async_client.chats().send("Hello!").stream();
 while let Some(item) = stream.next().await {
     let ev = item?;
     if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
@@ -196,19 +200,15 @@ async_client.close().await?;
 ### Node.js (`webaiprovider`)
 
 ```ts
-import { Account, Client, ProviderType, Runtime, StreamEventKind } from "webaiprovider";
+import { ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
 
-const runtime = new Runtime(0);
-const account = new Account(runtime, ProviderType.ChatGPT, {
+await using provider = await WebAIProvider.open(ProviderType.ChatGPT, {
   "__Secure-next-auth.session-token": "<token>",
 });
-const client = new Client(runtime, account);
 
-await client.open();
-for await (const ev of client.chats.stream("Hello!")) {
+for await (const ev of provider.chats.stream("Hello!")) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
 }
-await client.close();
 ```
 
 ---
@@ -217,12 +217,12 @@ await client.close();
 
 - **Shared C99 / C++20 Foundation (`libwebaiprovider`):**
   - Native `Runtime` (`CURLSH*` shared connection/DNS/cookie pool), hierarchical `CancelToken` (`curl_multi_wakeup()` instant abort), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint`, and origin-bound `Client` lifecycle (`Created` → `Opening` → `Open` → `Closing` → `Closed`).
-  - Native C++20 engines for **ChatGPT** (SSE + C99 Sentinel PoW/FNV-1a/XOR), **Claude** (SSE + org discovery), **Gemini** (UTF-16 JSPB + anti-XSSI prefix), and **Grok** (NDJSON), sharing `BoundedCache` + `SingleFlight` model catalogs, paginated `chats` CRUD & branching, `projects.list_page`, `audio.limits`, and `research.cancel`.
-  - Standalone incremental `SseDecoder` and `JspbDecoder`, bounded `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, origin-pinned HTTP & WebSocket transport (`wp_transport_*`, `wp_ws_*` with RFC 6455 raw fallback), and pluggable `wp_allocator_t` / `wp_transport_vtable_t`.
+  - Native C++20 provider engines for **ChatGPT** (SSE + C++ Sentinel VM + PoW/FNV-1a/XOR), **Claude** (SSE + org discovery), **Gemini** (UTF-16 JSPB + anti-XSSI prefix), and **Grok** (NDJSON), sharing `BoundedCache` + `SingleFlight` model catalogs, `verify_account`, `chats` CRUD (`prepare`, `edit`, `retry`, `branch`, `move_to_project`, `download_resource`), attachments, full `projects` CRUD (`list_chats`, `options`, `attachments`), Deep Research (`start`, `approve`, `poll`, `cancel`), and unified speech-to-text audio engines (`audio.open_stream`, `transcribe`, `transcribe_stream`, `limits`).
+  - Standalone incremental `SseDecoder` and `JspbDecoder`, bounded `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, origin-pinned HTTP & WebSocket transport (`wp_transport_*`, `wp_ws_*` with RFC 6455 raw fallback), `SentinelRuntime`, and pluggable `wp_allocator_t` / `wp_transport_vtable_t`.
 - **Optional `browser-auth` Desktop Add-ons:**
-  - Profile discovery (`list_profiles`), Chromium `Local State` & Firefox SQLite snapshot cookie extraction (`extract_cookies`, `extract_cookies_from_profile`), and live loopback CDP cookie capture (`cdp_extract_cookies`) across C, Python, Rust, and Node.js.
-- **High-Level Python SDK (`webai-provider`):**
-  - Dual sync (`WebAIProvider`) and async (`AsyncWebAIProvider`) OOP API backed transparently by `webaiprovider._core` when compiled, adding `Chat` / `Message` / `Response` / `ResponseParts`, `MessageOperation`, full `Project` & `project.attachments` CRUD, `flowevent`-backed `EventBus` / `AsyncEventBus`, `WebSearchTool` / `ImageGenerationTool` / `DeepResearchTool`, and zero-dependency `provider.audio` speech-to-text ([Audio docs][audio-docs]).
+  - Profile discovery (`list_profiles`), Chromium `Local State` & Firefox SQLite snapshot cookie extraction (`extract_cookies`, `extract_cookies_from_profile`), live loopback CDP cookie capture (`cdp_extract_cookies`), and automated interactive browser login (`login_interactive`) across C, Python, Rust, and Node.js.
+- **Idiomatic Language SDKs (`Python`, `Rust`, `Node.js`):**
+  - Thin, zero-duplication language facades over `libwebaiprovider` achieving full capability parity across **C/C++20**, **Python** (sync & `asyncio` OOP API + `flowevent` `EventBus`), **Rust** (`Client` / runtime-agnostic `AsyncClient` + `AudioStream` + fluent builders), and **Node.js** (`WebAIProvider` with `EventEmitter`, `AbortSignal`, `Symbol.asyncDispose`, `AudioStream`, and full TypeScript definitions).
 
 See [Native Core Architecture][arch-docs] and [Events, Transport, and Errors][events-docs] for detailed internals.
 
@@ -263,7 +263,7 @@ For the offline pure-C99 performance & invariant suite, see [benchmarks/README.m
 ## Dependencies & Licensing
 
 - **Native Core (`libwebaiprovider`):** C99/C++20, `libcurl` (or `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(optional desktop `browser_auth` only)*.
-- **Python (`webai-provider`):** `curl-cffi`, `orjson`, `lz4`, `browser-cookie3`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo].
+- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webaiprovider-browser-auth` extra for local cookie/CDP/interactive browser login)*.
 
 Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyright].
 

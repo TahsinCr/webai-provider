@@ -107,6 +107,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `wp_browser_list_profiles(browser, &out_profiles, &err)` · `wp_browser_profile_list_free(&list)`
 - `wp_browser_extract_cookies(provider, browser, &out_cookies, &err)` · `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &out_cookies, &err)`
 - `wp_browser_cdp_extract_cookies(rt, provider, cdp_http_url, timeout_ms, cancel_token, alloc, &out_cookies, &err)`
+- `wp_browser_login_interactive(rt, provider, browser_selector, profile_id, timeout_ms, headless, cancel_token, alloc, &out_cookies, &err)`
 - `wp_browser_cookie_list_free(&list)`
 
 ### 2. Python (`webaiprovider` & `webaiprovider-browser-auth`)
@@ -124,8 +125,8 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 - `abi_version() -> u32`
 - Structs: `BrowserProfile { family, browser, id, name, cookies_path, key_file_path }`, `BrowserCookie { name, value, domain, path, expires_unix, secure }`
-- **Sync:** `list_profiles(Option<&str>)`, `extract_cookies(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`
-- **Async (runtime-agnostic):** `list_profiles_async(Option<&str>)`, `extract_cookies_async(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile_async(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies_async(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`
+- **Sync:** `list_profiles(Option<&str>)`, `extract_cookies(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`, `login_interactive(&Runtime, ProviderType, Option<&str>, Option<&str>, u32, bool, Option<&CancelToken>)`
+- **Async (runtime-agnostic):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`, `login_interactive_async(...)`
 
 ### 4. Node.js (`@webaiprovider/browser-auth`)
 
@@ -135,6 +136,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `extractCookies(provider: number | string, browserSelector?: string, profileId?: string): Promise<BrowserCookie[]>`
 - `extractCookiesFromProfile(provider: number | string, family: string, cookiesPath: string, keyFilePath?: string): Promise<BrowserCookie[]>`
 - `cdpExtractCookies(provider: number | string, cdpHttpUrl: string, timeoutMs?: number): Promise<BrowserCookie[]>`
+- `loginInteractive(provider: number | string, options?: LoginInteractiveOptions): Promise<BrowserCookie[]>`
 
 [Back to top](#contents)
 
@@ -187,13 +189,15 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ### 1. C (`C99 ABI`)
 
-- `wp_chat_send_options_t` (`prompt`, `chat_id`, `model`, `effort`, `tool`, `temporary`, `cancel_token`) · `wp_chat_send_options_init(&opts)`
+- `wp_chat_send_options_t` (`prompt`, `chat_id`, `model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `cancel_token`, `action`, `target_message_id`, `attachments`, `attachment_count`, `project_id`) · `wp_chat_send_options_init(&opts)`
+- `wp_account_verify(client, &out_json, &err)` · `wp_chats_prepare(client, chat_id, &out_json, &err)`
 - `wp_chats_send_stream(client, &opts, cb, userdata, &timing_out, &err)`
 - `wp_chats_list_page(client, cursor, limit, &out_json, &err)`
 - `wp_chats_get(client, chat_id, &out_json, &err)`
 - `wp_chats_rename(client, chat_id, title, &err)`
 - `wp_chats_delete(client, chat_id, &err)`
 - `wp_chats_branch(client, chat_id, message_id, &out_json, &err)`
+- `wp_chats_move_to_project(client, chat_id, project_id, &err)` · `wp_chats_download_resource(client, chat_id, uri, &out_bytes, &out_mime, &err)`
 - `wp_stream_event_t` (`kind`, `operation_state`, `part_id`, `text`, `metadata_json`, `research_status`) · `wp_timing_snapshot_t`
 
 ### 2. Python (`webaiprovider`)
@@ -206,21 +210,17 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ### 3. Rust (`webaiprovider`)
 
-- **Sync:** `ChatSendOptions<'a>`, `client.chats()` (`send_stream`, `list_page`, `get`, `rename`, `delete`, `branch`), `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
-- **Async (runtime-agnostic):** `AsyncChatSendOptions` *(implements `From<&ChatSendOptions<'_>>` preserving `cancel_token`)*, `async_client.chats()`:
+- **Sync:** `Client::from_cookies`, `verify_account()`, `ChatSendOptions<'a>` + `ChatSendBuilder` (`model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `project_id`, `attachment`, `attachments`), `client.chats()` (`prepare`, `send`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+- **Async (runtime-agnostic):** `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()`:
   - `stream(prompt, &AsyncChatSendOptions) -> ChatStream` (`next().await`, `collect_text().await`, `finish().await`, `try_next()`, `cancel()`, `timing()`, auto-cancels on `Drop`)
-  - `send_stream(prompt, &AsyncChatSendOptions, on_event).await` · `list_page(cursor, limit).await` · `get(chat_id).await` · `rename(chat_id, title).await` · `delete(chat_id).await` · `branch(chat_id, message_id).await`
+  - `prepare`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`
 
 ### 4. Node.js (`webaiprovider`)
 
-- `client.chats`:
-  - `stream(prompt, options?): AsyncGenerator<StreamEvent>`
-  - `sendStream(prompt, onEvent, options?): Promise<TimingSnapshot>`
-  - `listPage(cursor?, limit?): Promise<string>`
-  - `get(chatId): Promise<string>`
-  - `rename(chatId, title): Promise<void>`
-  - `delete(chatId): Promise<void>`
-  - `branch(chatId, messageId): Promise<string>`
+- `WebAIProvider` (`EventEmitter` hooks: `open`, `send`, `event`, `error`, `close`; `Symbol.asyncDispose`; `verifyAccount()`):
+  - `chats.{send, stream, edit, retry, chat, prepare, get, list, rename, delete, branch, moveToProject, download}`
+  - Supports `ChatSendOptions`: `chatId`, `model`, `effort`, `tool`, `toolTimeoutMs`, `temporary`, `cancelToken`, `signal` (`AbortSignal`), `action`, `targetMessageId`, `projectId`, `attachments`
+- Low-level `client.chats`: `sendStream`, `stream`, `listPage`, `prepare`, `get`, `rename`, `delete`, `branch`, `moveToProject`, `downloadResource`
 
 [Back to top](#contents)
 
@@ -240,15 +240,15 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ## Models & Projects
 
-- **C (`C99 ABI`):** `wp_models_list(client, force_refresh, &out_json, &err)` · `wp_projects_list_page(client, cursor, limit, &out_json, &err)`
+- **C (`C99 ABI`):** `wp_models_list`, `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_{list,upload,delete}`
 - **Python (`webaiprovider`):**
   - `Models` (`AUTO`, `LOW`, `MEDIUM`, `HIGH`), `ModelsCollection` (`ttl = 300.0`, `list`, `get`, `find`, `search`, `resolve`, `refresh`), `ModelRef` (`default_effort_id`, `select()`), `EffortRef`, `ModelSelection`
   - Static catalogs: `ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`
-  - `ProjectsCollection`: `create(title, *, instruction=None)` *(ChatGPT: `memory_share=True`)*, `update`, `delete` · `Project` (`instruction`: `get`, `edit`, `clear`; `chats`; `attachments`: `create`, `create_many`, `delete`, `delete_many`, `download`, `update`)
+  - `ProjectsCollection`: `create(title, *, instruction=None)`, `update`, `delete`, `options()` · `Project` (`instruction`: `get`, `edit`, `clear`; `chats`; `attachments`: `create`, `create_many`, `delete`, `delete_many`, `download`, `update`)
 - **Rust (`webaiprovider`):**
-  - Sync: `client.models().list(force_refresh: bool) -> Result<String>` · `client.projects().list_page(cursor: Option<&str>, limit: u32) -> Result<String>`
-  - Async: `async_client.models().list(force_refresh).await` · `async_client.projects().list_page(cursor, limit).await`
-- **Node.js (`webaiprovider`):** `client.models.list(forceRefresh?: boolean): Promise<string>` · `client.projects.listPage(cursor?: string, limit?: number): Promise<string>`
+  - Sync & Async: `models().{list,catalog,find}`, `projects().{list_page,list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}`, `ModelCatalog`, `ProjectInfo`, `ProjectOptions`, `AttachmentInfo`
+- **Node.js (`webaiprovider`):**
+  - `provider.models.{catalog,list,find}`, `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` (`Project`, `ModelCatalog`)
 
 [Back to top](#contents)
 
@@ -256,12 +256,12 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ## Tools & Deep Research
 
-- **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t` (`WP_RESEARCH_PLANNING`..`WP_RESEARCH_FAILED`), `wp_research_cancel(client, session_id, &err)`
+- **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t` (`WP_RESEARCH_PLANNING`..`WP_RESEARCH_FAILED`), `wp_research_{start,approve,poll,cancel}`
 - **Python (`webaiprovider`):**
   - Tools: `Tool`, `WebSearchTool()`, `ImageGenerationTool()`, `DeepResearchTool(auto_start=False)`, `GeminiDeepResearchTool(auto_start=False, sources=DeepResearchSources.WEB)` (`webaiprovider.providers.gemini`: `DeepResearchSources.WEB | CHAT | WEB_AND_CHAT`)
   - Research state: `ResearchStatus`, `ResearchPlan`, `ResearchState`, plus `ResearchPlanReady` / `ResearchProgressEvent` stream events & `Response.{start,pause,cancel,wait}_research()`
-- **Rust (`webaiprovider`):** `ToolKind` (`None`, `WebSearch`, `ImageGeneration`, `DeepResearch`), `ResearchStatus`, `client.research().cancel(session_id: &str) -> Result<()>` · `async_client.research().cancel(session_id).await`
-- **Node.js (`webaiprovider`):** `ToolKind`, `client.research.cancel(sessionId: string): Promise<void>`
+- **Rust (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `ResearchSession`, `client.research().{start,approve,poll,cancel}` · `async_client.research().{start,approve,poll,cancel}`
+- **Node.js (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `provider.research.{start,approve,poll,cancel}`
 
 [Back to top](#contents)
 
@@ -269,12 +269,12 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ## Audio & Speech-to-Text
 
-- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits(client, &out_json, &err)`. `wp_audio_open_stream` is reserved and returns `WP_ERR_UNSUPPORTED_OPERATION`.
+- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_config_t`, `wp_transcription_event_t`, `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,stream_destroy,transcribe,transcribe_stream}`
 - **Python (`webaiprovider`):**
-  - `provider.audio` (`AudioCollection` / `AsyncAudioCollection`, provider subclasses `ChatGPTAudio`, `ClaudeAudio`, `GeminiAudio`, `GrokAudio`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
+  - `provider.audio` (`AudioCollection` / `AsyncAudioCollection`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
   - Types: `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
-- **Rust (`webaiprovider`):** `client.audio().limits() -> Result<String>` · `async_client.audio().limits().await`
-- **Node.js (`webaiprovider`):** `client.audio.limits(): Promise<string>`
+- **Rust (`webaiprovider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
+- **Node.js (`webaiprovider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`
 
 [Back to top](#contents)
 
@@ -287,22 +287,23 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - **Transport & VTable:** `wp_transport_config_t`, `wp_http_request_t`, `wp_http_response_t`, `wp_http_head_t`, `wp_transport_vtable_t`, `wp_transport_create`, `wp_transport_origin`, `wp_transport_send`, `wp_transport_stream`, `wp_transport_record_rate_limit`, `wp_transport_destroy`
 - **WebSockets:** `wp_ws_frame_flags_t`, `wp_ws_connect`, `wp_ws_send`, `wp_ws_recv`, `wp_ws_close`, `wp_ws_destroy`
 - **Frame Decoders:** `wp_sse_config_t`, `wp_sse_frame_t`, `wp_sse_decoder_create`, `wp_sse_decoder_feed`, `wp_sse_decoder_destroy`, `wp_jspb_config_t`, `wp_jspb_decoder_create`, `wp_jspb_decoder_feed`, `wp_jspb_decoder_destroy`
-- **Compression, Timing & Sentinel:** `wp_lz4_compress`, `wp_lz4_decompress`, `wp_retry_after_parse`, `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free`
+- **Compression, Timing & Sentinel:** `wp_lz4_compress`, `wp_lz4_decompress`, `wp_retry_after_parse`, `wp_sentinel_runtime_{create,destroy,prepare_turn,build_requirement_token,solve_challenge,clear}`, `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free`
 
 ### 2. Python (`webaiprovider.transport` & `_core`)
 
-- **HTTP:** `TransportConfig`, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `DownloadSource`, `parse_retry_after`
+- **HTTP & Sentinel:** `TransportConfig`, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `DownloadSource`, `parse_retry_after`, `_core.SentinelRuntime`
 - **Frames:** `SSEFrameDecoder`, `SSEFrame`, `JSPBFrameDecoder`
 
 ### 3. Rust (`webaiprovider`)
 
 - `SseDecoder` (`new`, `with_limits`, `feed`; implements `Send`), `SseFrame`
 - `JspbDecoder` (`new`, `feed`; implements `Send`)
+- `SentinelRuntime` (`new`, `build_requirement_token`, `solve_challenge`, `clear`)
 - `lz4_compress`, `lz4_decompress`, `parse_retry_after_ms`, `sentinel_fnv1a_utf8`
 
 ### 4. Node.js (`webaiprovider`)
 
-- `SseDecoder`, `JspbDecoder`
+- `SseDecoder`, `JspbDecoder`, `SentinelRuntime` (`buildRequirementToken`, `solveChallenge`, `clear`)
 - `lz4Compress`, `lz4Decompress`, `parseRetryAfterMs`, `sentinelFnv1aUtf8`
 
 [Back to top](#contents)

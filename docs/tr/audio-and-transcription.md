@@ -4,13 +4,14 @@
 
 Kayıtlı ses dosyalarını (`bytes`, `Path`, ikili akışlar) ve canlı mikrofon parçalarını **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumların üzerinden — sıfır ek PortAudio bağımlılığıyla — yazıya dök.
 
-> Dört dilde de sağlayıcının ses sınırlarını sorgulayabilirsiniz. Python’da ayrıca `transcribe()`, `transcribe_stream()` ve etkileşimli `session()` ile sesi metne çevirebilir, `inspect()` ve `validate()` ile dosyaları yerel olarak denetleyebilirsiniz. Kullanım hakkı ve kotalar hesabınıza bağlıdır.
+> Dört dilin tamamı (`C99`, `Python`, `Rust`, `Node.js`), `src/core/audio/` içindeki yerel motorlar sayesinde ses limitlerini (`audio.limits`), toplu çözümü (`transcribe`), canlı akışı (`transcribe_stream`) ve çift yönlü etkileşimli ses oturumlarını (`open_stream` / `AudioStream`) tam olarak destekler. Kotalar hesabına bağlıdır.
 
 ---
 
 ## Konu Dizini
 
 - [Sağlayıcı Ses Limitlerini Sorgulama (`C` → `Python` → `Rust` → `Node.js`)](#sağlayıcı-ses-limitlerini-sorgulama-c--python--rust--nodejs)
+- [Diller Arası Konuşmadan Metne Çevirme (`C` → `Python` → `Rust` → `Node.js`)](#diller-arası-konuşmadan-metne-çevirme-c--python--rust--nodejs)
 - [Sağlayıcı Karşılaştırması ve Limitler](#sağlayıcı-karşılaştırması-ve-limitler)
 - [Python Konuşmayı Metne Çevirme Rehberi (`provider.audio`)](#python-konuşmayı-metne-çevirme-rehberi-provideraudio)
   - [Hızlı Başlangıç (`transcribe()` — Asenkron ve Senkron)](#hızlı-başlangıç-transcribe--asenkron-ve-senkron)
@@ -33,8 +34,6 @@ if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
 }
 ```
 
-C arayüzündeki `wp_audio_open_stream` henüz kullanıma açık değildir. Geçerli bir çağrı `WP_ERR_UNSUPPORTED_OPERATION` döndürür ve akış işaretçisi boş kalır. `wp_ws_*` işlevleri yalnızca düşük seviyeli WebSocket iletişimini sağlar.
-
 ### 2. Python (`webai-provider`)
 
 ```python
@@ -45,17 +44,83 @@ print(limits.formats, limits.default_sample_rate, limits.max_duration_seconds, l
 ### 3. Rust (`webaiprovider`)
 
 ```rust
-let limits_json = client.audio().limits()?;
+let limits = client.audio().limits_info()?;
 // Veya asenkron (`AsyncClient`):
-// let limits_json = async_client.audio().limits().await?;
-println!("Ses limitleri JSON: {limits_json}");
+// let limits = async_client.audio().limits_info().await?;
+println!("Biçimler: {:?}, varsayılan hız: {}", limits.supported_formats, limits.default_sample_rate);
 ```
 
 ### 4. Node.js (`webaiprovider`)
 
 ```js
-const limitsJson = await client.audio.limits();
-console.log("Ses limitleri:", JSON.parse(limitsJson));
+const limits = await provider.audio.limits();
+console.log(limits.provider, limits.defaultSampleRate, limits.supportedFormats);
+```
+
+[Yukarı dön](#konu-dizini)
+
+---
+
+## Diller Arası Konuşmadan Metne Çevirme (`C` → `Python` → `Rust` → `Node.js`)
+
+### 1. C (`C99 ABI`)
+
+```c
+wp_audio_config_t cfg = {
+    .format = WP_AUDIO_WAV,
+    .sample_rate_hz = 16000,
+    .channels = 1,
+    .bits_per_sample = 16,
+    .language_hint = WP_STR_LIT("tr"),
+};
+
+wp_owned_str_t result_json = {0};
+if (wp_audio_transcribe(client, wav_bytes, wav_len, &cfg, cancel_tok, &result_json, &err) == WP_OK) {
+    printf("Metin: %.*s\n", (int)result_json.len, result_json.data);
+    wp_owned_str_free(&result_json);
+}
+
+/* Canlı etkileşimli ses akışı: */
+wp_audio_stream_t *stream = NULL;
+wp_audio_open_stream(client, &cfg, on_audio_event, NULL, cancel_tok, &stream, &err);
+wp_audio_stream_push(stream, pcm_chunk, pcm_chunk_len, &err);
+wp_audio_stream_finish(stream, &result_json, &err);
+wp_audio_stream_destroy(stream);
+```
+
+### 2. Python (`webai-provider`)
+
+```python
+result = await provider.audio.transcribe(Path("ses-notu.wav"), language="tr")
+print(result.text)
+```
+
+### 3. Rust (`webaiprovider`)
+
+```rust
+use webaiprovider::{AudioConfig, AudioFormat};
+
+let cfg = AudioConfig { format: AudioFormat::Wav, ..Default::default() };
+let result = client.audio().transcribe(&wav_bytes, &cfg, None)?;
+println!("Metin: {}", result.text);
+
+// Veya asenkron AsyncAudioStream:
+let mut stream = async_client.audio().open_stream(&cfg, None).await?;
+stream.push(&pcm_chunk).await?;
+let final_res = stream.finish().await?;
+```
+
+### 4. Node.js (`webaiprovider`)
+
+```ts
+import { AudioFormat } from "webaiprovider";
+
+const res = await provider.audio.transcribe(wavBytes, { format: AudioFormat.Wav, languageHint: "tr" });
+console.log(res.text);
+
+await using live = await provider.audio.openStream({ format: AudioFormat.Pcm16 });
+await live.push(pcmChunk);
+const done = await live.finish();
 ```
 
 [Yukarı dön](#konu-dizini)

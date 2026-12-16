@@ -137,12 +137,9 @@ use webaiprovider::{
 
 pub fn run_stream(client: &Client) -> webaiprovider::Result<()> {
     let opts = ChatSendOptions {
-        chat_id: None,
         model: Some("gpt-5"),
-        effort: None,
-        tool: ToolKind::None,
         temporary: true,
-        cancel_token: None,
+        ..Default::default()
     };
 
     let timing = client.chats().send_stream(

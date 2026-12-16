@@ -160,9 +160,9 @@ async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
 
 | Python Class | Mode & Role |
 | --- | --- |
-| `AsyncTransport` / `Transport` | Abstract extension interfaces (`send`, `stream`, `close`) |
-| `AsyncHTTPTransport` / `HTTPTransport` | Origin-pinned `curl_cffi` HTTP transport (used by ChatGPT & Gemini) |
-| `AsyncHttpSession` / `HttpSession` | Origin-pinned HTTP + automatic account cookie persistence (used by Claude & Grok) |
+| `AsyncTransport` / `Transport` | Native-backed transport configuration interfaces (`send`, `stream`, `close`) |
+| `AsyncHTTPTransport` / `HTTPTransport` | Origin-pinned native `libcurl` HTTP/2+TLS transport wrapper |
+| `AsyncHttpSession` / `HttpSession` | Origin-pinned native `libcurl` HTTP + cookie session transport wrapper |
 
 - Default `TransportConfig`: `timeout=(10.0, 50.0)`, `max_response_bytes=64 MiB`, `max_stream_bytes=None` *(unbounded unless explicitly set)*.
 - Always exit `stream()` contexts promptly when stopping early so underlying responses and workers are released. Use `inherit_headers=False` when calling auth-refresh endpoints without inheriting session headers. `client_factory` clients are closed with the transport; `client_getter` borrowed clients stay owned by their caller.

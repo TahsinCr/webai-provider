@@ -368,7 +368,7 @@ To target a specific profile directory directly, pass it to `wp_browser_extract_
 
 #### 2. Python (`webai-provider` + `webaiprovider-browser-auth`)
 
-`WebAIAccount.from_browser()` automatically uses the native `webaiprovider_browser_auth` C extension when installed (falling back to isolated subprocess `browser_cookie3`), reads only allowlisted provider domains into an in-memory `MemoryCredentialStore`, and never writes cookie files automatically:
+`WebAIAccount.from_browser()` uses the native `webaiprovider_browser_auth` C extension, reads only allowlisted provider domains into an in-memory `MemoryCredentialStore`, and never writes cookie files automatically:
 
 ```python
 from webaiprovider import WebAIAccount, WebAIProviderType
@@ -439,32 +439,46 @@ Also exported: `abiVersion()`, `extractCookiesFromProfile(provider, family, cook
 
 ### Live CDP Extraction & Interactive Login
 
-When Chromium encrypts cookies on disk (such as Windows v20 App-Bound Encryption), start Chromium with `--remote-debugging-port=9222` (loopback only!) and extract live cookies via Chrome DevTools Protocol WebSocket (reusing native core `wp_ws_*` transport), OR launch Python's interactive login window:
+When Chromium encrypts cookies on disk (such as Windows v20 App-Bound Encryption), start Chromium with `--remote-debugging-port=9222` (loopback only!) and extract live cookies via Chrome DevTools Protocol WebSocket (reusing native core `wp_ws_*` transport), OR launch native interactive browser login across any language:
 
 - **C (`browser_auth.h`):**
   ```c
   wp_browser_cookie_list_t cdp_cookies = {0};
   wp_browser_cdp_extract_cookies(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("http://127.0.0.1:9222"),
                                  10000, cancel_tok, NULL, &cdp_cookies, &err);
+
+  /* Or launch an interactive browser login window directly from C: */
+  wp_browser_cookie_list_t login_cookies = {0};
+  wp_browser_login_interactive(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("chrome"), WP_STR_LIT(""),
+                               120000, 0, cancel_tok, NULL, &login_cookies, &err);
   ```
 - **Python (`webaiprovider` & `webaiprovider_browser_auth`):**
-  - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` opens a temporary Chromium profile, lets the user authenticate interactively (useful when OS disk decryption fails), and extracts session cookies cleanly.
+  - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` opens a temporary browser profile via `webaiprovider_browser_auth.login_interactive(...)`, lets the user authenticate interactively, and extracts session cookies cleanly.
   - Or call `webaiprovider_browser_auth.cdp_extract_cookies(provider, "http://127.0.0.1:9222", timeout_ms=10000)`.
 - **Rust (`webaiprovider-browser-auth`):**
   ```rust
   let cookies = webaiprovider_browser_auth::cdp_extract_cookies(
       &rt, ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None,
   )?;
-  // Async (identical signature, runtime-agnostic):
-  // let cookies = webaiprovider_browser_auth::cdp_extract_cookies_async(
-  //     &rt, ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None,
-  // ).await?;
+  let login_cookies = webaiprovider_browser_auth::login_interactive(
+      &rt, ProviderType::ChatGPT, Some("chrome"), None, 120_000, false, None,
+  )?;
+  // Async (identical signatures, runtime-agnostic):
+  // let cookies = webaiprovider_browser_auth::cdp_extract_cookies_async(...).await?;
+  // let login_cookies = webaiprovider_browser_auth::login_interactive_async(...).await?;
   ```
 - **Node.js (`@webaiprovider/browser-auth`):**
   ```js
-  const cookies = await cdpExtractCookies(
+  import { cdpExtractCookies, loginInteractive } from "@webaiprovider/browser-auth";
+
+  const cdpCookies = await cdpExtractCookies(
     ProviderType.ChatGPT, "http://127.0.0.1:9222", 10_000
   );
+  const loginCookies = await loginInteractive(ProviderType.ChatGPT, {
+    browserSelector: "chrome",
+    timeoutMs: 120_000,
+    headless: false,
+  });
   ```
 
 [Back to top](#contents)

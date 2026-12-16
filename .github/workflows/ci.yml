@@ -23,8 +23,63 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install -e ".[dev]"
+      - name: Install native dependencies and build core (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev liblz4-dev libyyjson-dev libssl-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/wp_core" -G Ninja -DCMAKE_BUILD_TYPE=Release -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --build "$RUNNER_TEMP/wp_core" --target webaiprovider_static --parallel
+          echo "WP_CORE_LIB_DIR=$RUNNER_TEMP/wp_core" >> "$GITHUB_ENV"
+          echo "WP_ALLOW_FETCH_DEPS=1" >> "$GITHUB_ENV"
+          echo "WP_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
+      - name: Install native dependencies and build core (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          [ -d "$(brew --prefix openssl@3 2>/dev/null)" ] || brew install openssl@3
+          [ -d "$(brew --prefix lz4 2>/dev/null)" ] || brew install lz4
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          LZ4_PREFIX="$(brew --prefix lz4)"
+          export MACOSX_DEPLOYMENT_TARGET=15.0
+          cmake -S . -B "$RUNNER_TEMP/wp_core" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWP_ALLOW_FETCH_DEPS=ON -DCMAKE_PREFIX_PATH="${OPENSSL_PREFIX};${LZ4_PREFIX}"
+          cmake --build "$RUNNER_TEMP/wp_core" --target webaiprovider_static --parallel
+          echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
+          echo "WP_CORE_LIB_DIR=$RUNNER_TEMP/wp_core" >> "$GITHUB_ENV"
+          echo "WP_EXTRA_INCLUDE_DIRS=${OPENSSL_PREFIX}/include:${LZ4_PREFIX}/include" >> "$GITHUB_ENV"
+          echo "WP_EXTRA_LIB_DIRS=${OPENSSL_PREFIX}/lib:${LZ4_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "WP_ALLOW_FETCH_DEPS=1" >> "$GITHUB_ENV"
+          echo "WP_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
+      - name: Cache Windows vcpkg packages
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.VCPKG_INSTALLATION_ROOT }}\installed\x64-windows-static-md
+            ~\AppData\Local\vcpkg\archives
+          key: vcpkg-win-x64-v1
+      - name: Install native dependencies and build core (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          $inst = "$vcpkg\installed\x64-windows-static-md"
+          if (!(Test-Path "$inst\include\curl\curl.h")) {
+            & "$vcpkg\vcpkg.exe" install curl:x64-windows-static-md lz4:x64-windows-static-md openssl:x64-windows-static-md
+          }
+          $wpCore = "$env:RUNNER_TEMP\wp_core"
+          cmake -S . -B "$wpCore" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$vcpkg\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=OFF -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --build "$wpCore" --config Release --target webaiprovider_static --parallel
+          $coreDir = "$wpCore\Release".Replace("\", "/")
+          $incDir = "$inst\include".Replace("\", "/")
+          $libDir = "$inst\lib".Replace("\", "/")
+          "WP_CORE_LIB_DIR=$coreDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WP_EXTRA_INCLUDE_DIRS=$incDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WP_EXTRA_LIB_DIRS=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WP_ALLOW_FETCH_DEPS=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WP_REQUIRE_NATIVE=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: python -m pip install --upgrade pip setuptools wheel
+      - run: python -m pip install --no-build-isolation -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
       - run: python scripts/run_tests.py
@@ -73,16 +128,23 @@ jobs:
 
   package:
     runs-on: ubuntu-latest
+    env:
+      WP_ALLOW_FETCH_DEPS: "1"
+      WP_REQUIRE_NATIVE: "1"
     strategy:
       fail-fast: false
       matrix:
         python: ['3.10', '3.14']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install native C/C++ dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev liblz4-dev libyyjson-dev libssl-dev ninja-build
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install --upgrade pip build twine
+      - run: python -m pip install --upgrade pip setuptools wheel build twine
       - run: python -m build --sdist --wheel
       - run: python -m twine check dist/*
       - run: python -m pip install --force-reinstall dist/*.whl

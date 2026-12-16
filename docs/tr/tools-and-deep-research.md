@@ -209,6 +209,24 @@ async with AsyncGeminiWebAIProvider(account) as provider:
 
 `operation.stream()` akışında araştırma aşamaları `ResearchPlanReady(plan, state)` ve `ResearchProgressEvent(status, message, state)` olaylarıyla izlenir.
 
+### Çok Dilli Araştırma Yaşam Döngüsü (`C` → `Rust` → `Node.js`)
+
+Tam Derin Araştırma yaşam döngüsü (`start` → `approve` → `poll` → `cancel`) ve tur başı `tool_timeout_ms` tüm dillerde doğrudan `libwebaiprovider` üzerinde yürür:
+
+- **C (`C99 ABI`):** `wp_research_start(client, prompt, chat_id, model_id, cancel_tok, &session_json, &err)`, `wp_research_approve(...)`, `wp_research_poll(...)`, `wp_research_cancel(...)`
+- **Rust (`webaiprovider`):**
+  ```rust
+  let session = async_client.research().start("Asenkron motorları karşılaştır", None, None, None).await?;
+  let approved = async_client.research().approve(&session.session_id, Some(&session.chat_id), None).await?;
+  let updated = async_client.research().poll(&approved.session_id, Some(&approved.chat_id), None).await?;
+  ```
+- **Node.js (`webaiprovider`):**
+  ```ts
+  const session = await provider.research.start("Asenkron motorları karşılaştır");
+  const approved = await provider.research.approve(session.sessionId, { chatId: session.chatId });
+  const updated = await provider.research.poll(approved.sessionId, { chatId: approved.chatId });
+  ```
+
 [Yukarı dön](#konu-dizini)
 
 ---

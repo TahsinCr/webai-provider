@@ -1,6 +1,6 @@
-# WebAI Provider Çok Dilli Belgeleri (v3.0.0)
+# WebAI Provider Çok Dilli Belgeleri
 
-**WebAI Provider (`v3.0.0`)**; **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla çalışmak için geliştirilmiş çok dilli bir istemci paketidir. Çekirdek katmanda saf **C99 ABI sunan ortak bir C++20 yerel motoru (`libwebaiprovider`)** yer alır; üzerinde ise **Python** (`webai-provider`), **Rust** (`webaiprovider`) ve **Node.js** (`webaiprovider`) bağlamaları ile yerel tarayıcı profili keşfi ve çerez okuma için isteğe bağlı masaüstü **browser-auth** eklentileri (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) bulunur.
+**WebAI Provider**; **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla çalışmak için geliştirilmiş çok dilli bir istemci paketidir. Çekirdek katmanda saf **C99 ABI sunan ortak bir C++20 yerel motoru (`libwebaiprovider`)** yer alır; üzerinde ise tam özellik denkliğine sahip ince **Python** (`webai-provider`), **Rust** (`webaiprovider`) ve **Node.js** (`webaiprovider`) bağlamaları ile yerel tarayıcı profili keşfi, çerez/CDP çıkarma ve etkileşimli giriş için isteğe bağlı masaüstü **browser-auth** eklentileri (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) bulunur.
 
 > **Sorumluluk Notu:** Sağlayıcıların web siteleri, kapalı web protokolleri ve hesap limitleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır; OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
 
@@ -26,9 +26,9 @@ flowchart TB
         subgraph LangCore["Ana İstemci Bağlamaları"]
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
-            PY_SDK["Python 3.10+ (webai-provider + _core)"]
-            RS_SDK["Rust (webaiprovider + sys)"]
-            JS_SDK["Node.js 18+ (webaiprovider N-API v8 + TS)"]
+            PY_SDK["Python 3.10+ (webai-provider ince _core cephesi)"]
+            RS_SDK["Rust (webaiprovider Senkron + AsyncClient)"]
+            JS_SDK["Node.js 18+ (webaiprovider WebAIProvider N-API + TS)"]
         end
         subgraph AuthAddons["İsteğe Bağlı Masaüstü Eklentileri (WP_BUILD_ADDONS)"]
             direction TB
@@ -41,15 +41,15 @@ flowchart TB
 
     subgraph ABI["2 · Taşınabilir C99 ABI Sınırı"]
         direction LR
-        CORE_ABI["Çekirdek C99 ABI: Runtime · CancelToken · Account · Client · Chats · Models · Frames · LZ4"]
-        AUTH_ABI["Tarayıcı Yetki C99 ABI (browser_auth.h): Profiller · SQLite Çerez · Loopback CDP"]
+        CORE_ABI["Çekirdek C99 ABI: Runtime · CancelToken · Account · Client · Chats · Projects · Audio · Research · Sentinel"]
+        AUTH_ABI["Tarayıcı Yetki C99 ABI (browser_auth.h): Profiller · SQLite Çerez · CDP · Etkileşimli Giriş"]
     end
 
     subgraph Native["3 · Yerel C++20 ve C99 Çekirdek (libwebaiprovider)"]
         direction LR
         CONC["Runtime, SingleFlight ve CancelToken (CURLSH* Havuzu · 300 sn BoundedCache)"]
         TRANS["libcurl HTTP/2 ve WebSocket (DNS-Sabitli SSRF · yyjson · LZ4)"]
-        ENGINES["Sağlayıcı Motorları ve Çözücüler (ChatGPT Sentinel C99 · Claude · Gemini JSPB · Grok)"]
+        ENGINES["Sağlayıcılar, Sentinel VM, Ses ve Araştırma Motorları (ChatGPT · Claude · Gemini JSPB · Grok)"]
     end
 
     subgraph External["4 · Sağlayıcılar ve Yerel Tarayıcı Depoları"]
@@ -120,17 +120,17 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 
 | Özellik Alanı | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
 | --- | --- | --- | --- | --- |
-| **Runtime, Account ve Client Yaşam Döngüsü** | `wp_runtime_t`, `wp_account_t`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` *(senkron & motordan bağımsız asenkron)* | `Runtime`, `Account`, `Client` |
-| **Çerez Politikası ve SHA-256 Parmak İzi** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` *(yerel C hızlı yolu)* | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
-| **Canlı Akış ve İşbirlikli İptal** | `wp_chats_send_stream`, `wp_cancel_token_t` | `op.stream()`, `chat.ask()`, `op.cancel()` | `client.chats().send_stream()`, `async_client.chats().stream()` (`ChatStream`), `CancelToken` | `client.chats.stream()` (`async function*`), `sendStream()`, `CancelToken` |
-| **Sohbet Listeleme / Okuma / Ad / Sil / Dallandırma** | `wp_chats_{list_page,get,rename,delete,branch}` | Tam `ChatsCollection` + `chat.move_to()` | `client.chats().{list_page,get,rename,delete,branch}` | `client.chats.{listPage,get,rename,delete,branch}` |
-| **Model Kataloğu ve Yenileme** | `wp_models_list(client, force_refresh, ...)` | `provider.models` + `Models` + statik kataloglar | `client.models().list(force_refresh)` | `client.models.list(forceRefresh)` |
-| **Projeler / Workspace / Notebook** | `wp_projects_list_page` *(JSON sayfası)* | `list`, `create`, `update`, `delete`, `instruction`, `attachments` | `client.projects().list_page` *(JSON sayfası)* | `client.projects.listPage` *(JSON sayfası)* |
-| **Araçlar (`WebSearch`, `ImageGen`, `DeepResearch`)** | `wp_tool_kind_t` + `wp_research_cancel` | Tipli `Tool` sınıfları + `response.research` | `ToolKind` + `client.research().cancel` | `ToolKind` + `client.research.cancel` |
-| **Ses ve Konuşmayı Metne Çevirme** | `wp_audio_limits` | Tam `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `inspect`, `validate`, `limits`) | `client.audio().limits()` | `client.audio.limits()` |
-| **SSE / JSPB Çözücüler ve LZ4** | `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `SSEFrameDecoder`, `JSPBFrameDecoder`, `.jsonlz4`, `parse_retry_after` *(`_core` kullanır)* | `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
-| **Alt Seviye HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `provider.transport` (`HTTPTransport`, `HttpSession`, `TransportConfig`) | `ClientOptions` *(transport ayarları & proxy)* | `Client` seçenekleri *(origin, TLS, zaman aşımı)* |
-| **Tarayıcı Çerez Eklentisi (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`browser_auth.h`) | `webaiprovider-browser-auth` + `from_browser()` / `from_login()` | `webaiprovider-browser-auth` crate | `@webaiprovider/browser-auth` paketi |
+| **Runtime, Account ve Client Yaşam Döngüsü** | `wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` (`verify_account`) | `Runtime`, `Account`, `Client`, `WebAIProvider` (`verifyAccount`) |
+| **Çerez Politikası ve SHA-256 Parmak İzi** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
+| **Canlı Akış, Ekler ve İşbirlikli İptal** | `wp_chats_send_stream` (`attachments`, `project_id`, `tool_timeout_ms`), `wp_cancel_token_t` | `op.stream()`, `chat.ask()`, `files=`, `op.cancel()` | `send()` builder (`attachment`, `project_id`, `tool_timeout_ms`), `ChatStream`, `CancelToken` | `chats.send()` / `stream()` (`attachments`, `projectId`, `toolTimeoutMs`), `CancelToken` / `AbortSignal` |
+| **Sohbet Hazırlama / Liste / Okuma / Ad / Sil / Dal / Taşı** | `wp_chats_{prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}` | Tam `ChatsCollection` + `chat.move_to()` | `chats().{prepare,list_chats,get,rename,delete,branch,move_to_project,download_resource}` | `chats.{prepare,list,get,rename,delete,branch,moveToProject,download}` |
+| **Model Kataloğu ve Yenileme** | `wp_models_list(client, force_refresh, ...)` | `provider.models` + `Models` | `models().catalog()` / `list()` / `find()` | `models.{catalog,list,find}` |
+| **Projeler / Workspace / Notebook ve Ekler** | `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_*` | Tam `ProjectsCollection` (`list`, `create`, `update`, `delete`, `attachments`, `chats`) | `projects().{list_projects,list_chats,options,get,create,update,delete,list/upload/delete_attachment}` | `projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` |
+| **Araçlar (`WebSearch`, `ImageGen`, `DeepResearch`)** | `wp_tool_kind_t` + `wp_research_{start,approve,poll,cancel}` | Tipli `Tool` sınıfları + `response.research` | `ToolKind` + `research().{start,approve,poll,cancel}` | `ToolKind` + `research.{start,approve,poll,cancel}` |
+| **Ses ve Konuşmayı Metne Çevirme** | `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,transcribe,transcribe_stream}` | `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `limits`) | `audio().{limits_info,open_stream,transcribe,transcribe_stream}` + `AudioStream` | `audio.{limits,openStream,transcribe,transcribeStream}` + `AudioStream` |
+| **Sentinel VM ve SSE / JSPB / LZ4 Bileşenleri** | `wp_sentinel_runtime_*`, `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `_core.SentinelRuntime`, `SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
+| **Alt Seviye HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `TransportConfig` + yerel `libcurl` motoru | `ClientOptions` *(origin, proxy, zaman aşımı, TLS)* | `ClientOptions` / `ProviderOptions` *(origin, proxy, zaman aşımı, TLS)* |
+| **Tarayıcı Çerez Eklentisi (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) | `webaiprovider-browser-auth` + `from_browser()` / `from_login()` | `webaiprovider-browser-auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) | `@webaiprovider/browser-auth` (`listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`) |
 
 [Yukarı dön](#konu-dizini)
 
@@ -138,7 +138,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 
 ## Sağlayıcı Özellik Matrisi
 
-Çalışma anında açık bir istemcide yetenekleri `wp_client_has_capability` (C), `provider.capabilities` (Python), `client.has_capability` (Rust) veya `client.hasCapability` (Node.js) ile denetleyebilirsin:
+Çalışma anında açık bir istemcide yetenekleri `wp_client_has_capability` (C), `provider.capabilities` (Python), `client.has_capability` (Rust) veya `client.hasCapability` (Node.js) ile denetleyebilirsin; dört dil SDK'sı da aynı yerel çekirdek motorlarını kullanır:
 
 | Özellik | ChatGPT | Claude | Gemini | Grok |
 | --- | :---: | :---: | :---: | :---: |
@@ -147,9 +147,9 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 | Efor seçimi (`CAP_EFFORT`) | Evet | Evet | Evet | Hayır |
 | Mesaj düzenleme ve yeniden deneme (`MESSAGE_EDIT` / `MESSAGE_RETRY`) | Evet | Evet | Evet | Evet |
 | Sohbet dallandırma (`CHAT_BRANCH`) | Evet | Hayır | Evet | Hayır |
-| Projeler ve proje ekleri *(Python CRUD; yerel listeleme)* | Evet | Evet | Evet *(Notebook)* | Evet *(Workspace)* |
-| Sohbeti projeye taşıma *(Python SDK)* | Evet | Evet | Hayır | Evet |
-| Sohbeti projeden çıkarma *(Python SDK)* | Evet | Hayır | Hayır | Hayır |
+| Projeler, seçenekler ve proje ekleri | Evet | Evet | Evet *(Notebook)* | Evet *(Workspace)* |
+| Sohbeti projeye taşıma | Evet | Evet | Hayır | Evet |
+| Sohbeti projeden çıkarma | Evet | Hayır | Hayır | Hayır |
 | Web araması (`WEB_SEARCH`) | Evet | Evet | Evet | Evet |
 | Görsel üretimi (`IMAGE_GENERATION`) | Evet | Hayır | Evet | Evet |
 | Derin araştırma (`DEEP_RESEARCH`) | Evet | Hayır | Evet | Hayır |
@@ -163,14 +163,13 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 ## Dillere Göre Çalışma Modelleri
 
 - **C99 (`libwebaiprovider`) ve C++20 (`webaiprovider.hpp`):**
-  `wp_chats_send_stream()` çağıran thread üzerinde non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) sürer ve frame’ler çözüldükçe geri çağırmanı anında tetikler. Çok thread’li servisler tek bir `wp_runtime_t*` nesnesini (`CURLSH*` bağlantı/DNS/çerez havuzunu) thread’ler arasında paylaşabilir ve başka bir thread’den `wp_cancel_token_cancel()` ile aktif aktarımı milisaniyeler içinde kesebilir.
+  `wp_chats_send_stream()` çağıran thread üzerinde non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) sürer ve frame’ler çözüldükçe geri çağırmanı anında tetikler. Canlı ses akışı (`wp_audio_open_stream`) arka plan iş parçacığında çalışır ve `wp_transcription_event_t` olaylarını güvenle iletir.
 - **Python (`webai-provider`):**
-  - *Senkron (`WebAIProvider`, `ChatGPTWebAIProvider`, ...):* Arka planda gizli bir `asyncio` olay döngüsü açmaz; doğrudan çağıran thread üzerinde çalışır. CLI araçları, Flask/Django ve düz Python script’leri için idealdir.
-  - *Asenkron (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...):* `asyncio` tabanlıdır; paralel sohbet akışları ve FastAPI/aiohttp için uygundur (örtüşen `chat.responses.list()` çağrılarını tek ağ isteğinde birleştirir). İki mod da SSE/JSPB çözümleme, LZ4, SHA-256 parmak izi, `Retry-After`, Sentinel ve isteğe bağlı tarayıcı çerez okumayı derlenmiş `webaiprovider._core` / `webaiprovider_browser_auth` C uzantılarına aktarır.
+  - *İnce Yerel Cephe:* Hem senkron (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) hem `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) katmanları tüm protokol yürütmeyi, Sentinel PoW/VM hesaplarını, konuşmadan metne ses motorlarını, HTTP/WebSocket taşımayı ve çerez çözmeyi doğrudan derlenmiş `webaiprovider._core` ve `webaiprovider_browser_auth._native` C uzantılarına devreder; nesne modelini, tipli hataları ve `flowevent` tabanlı `EventBus` / `AsyncEventBus` yapısını bozmadan korur.
 - **Rust (`webaiprovider`):**
-  Hem **senkron (`Client`)** hem de harici çalıştırıcı bağımlılığı olmadan **motordan bağımsız asenkron (`AsyncClient` / `ChatStream`)** `Send + Sync` sarmalayıcıları, gömülü `webaiprovider::sys` modülünü ve `Result<T, WebAIError>` dönüşlerini sunar. Yalnızca standart `std::future::Future` + `std::task::Waker` ve `CancelToken` (`Drop` üzerinde anında iptal) kullandığı için `tokio`, `smol`, `async-std`, `tauri` ve tüm GUI döngülerinde `.await` doğrudan çalışır.
+  Hem **senkron (`Client`, `AudioStream`)** hem de harici çalıştırıcı bağımlılığı olmadan **motordan bağımsız asenkron (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** `Send + Sync` API'leri, zincirleme builder'ları (`ChatSendBuilder` / `AsyncChatSendBuilder`), gömülü `webaiprovider::sys` modülünü ve `Result<T, WebAIError>` dönüşlerini sunar. Yalnızca standart `std::future::Future` + `std::task::Waker` ve `CancelToken` (`Drop` üzerinde anında iptal) kullandığı için `tokio`, `smol`, `async-std`, `tauri` ve tüm GUI döngülerinde `.await` doğrudan çalışır.
 - **Node.js (`webaiprovider`):**
-  Tüm G/Ç çağrıları (`client.open()`, `client.close()`, `client.chats.stream()`, `sendStream()`, `listPage()`, `models.list()`, `projects.listPage()`, `audio.limits()`, `research.cancel()`) Node-API (`napi_async_work` + `napi_threadsafe_function`) üzerinden **libuv işçi havuzunda** yürür; V8 ana olay döngüsünü kilitlemeden standart `Promise` ve `async function*` üreteçleri sunar.
+  Hem alt seviye `Client` hem de üst seviye `WebAIProvider` (`EventEmitter` olayları, `AbortSignal`, `[Symbol.asyncDispose]`, `AudioStream`, `SentinelRuntime`, tipli modeller ve kimlik bilgi depoları) sunar. Tüm G/Ç işlemleri Node-API (`napi_async_work` + akışlar için `napi_threadsafe_function`) üzerinden **libuv işçi havuzunda** yürür ve V8 olay döngüsünü kilitlemez.
 
 [Yukarı dön](#konu-dizini)
 

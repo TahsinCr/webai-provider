@@ -204,6 +204,14 @@ with ClaudeWebAIProvider(account) as provider:
 | `delete` / `delete_many` | `(attachment)` / `(*attachments)` | Projeden bir veya daha fazla eki siler. |
 | `update` | `(attachment, **options)` | Yalnızca gönderilmemiş yerel taslaklarda çalışır. |
 
+### Çok Dilli Yerel Eşitlik (`C` → `Rust` → `Node.js`)
+
+Proje CRUD, proje seçenekleri, projedeki sohbetleri listeleme ve proje ekleri C, Rust ve Node.js katmanlarında da doğrudan sunulur:
+
+- **C (`C99 ABI`):** `wp_projects_{list_page,list_chats,options,get,create,update,delete}` ve `wp_projects_attachments_{list,upload,delete}`
+- **Rust (`webaiprovider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (senkron `Client` ve `AsyncClient`)
+- **Node.js (`webaiprovider`):** `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` ile `project.listChats()` / `project.attachments.*`
+
 [Yukarı dön](#konu-dizini)
 
 ---

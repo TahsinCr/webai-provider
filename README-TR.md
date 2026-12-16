@@ -165,27 +165,29 @@ Bloklayan kodda `ChatGPTWebAIProvider(account)` arka planda ayrı bir olay döng
 ### Rust (`webaiprovider`)
 
 ```rust
-use webaiprovider::{
-    Account, AsyncChatSendOptions, AsyncClient, ChatSendOptions, Client, ProviderType, Runtime,
-    StreamEventKind,
-};
+use webaiprovider::{AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
 
 // Bloklayan (sıfır bağımlılık, çağıran iş parçacığı):
-let rt = Runtime::new()?;
-let account = Account::from_cookies(&rt, ProviderType::ChatGPT, &[("__Secure-next-auth.session-token", "<token>")])?;
-let mut client = Client::create(&rt, &account)?;
+let client = Client::from_cookies(
+    ProviderType::ChatGPT,
+    [("__Secure-next-auth.session-token", "<token>")],
+)?;
 client.open()?;
-
-client.chats().send_stream("Merhaba!", &ChatSendOptions::default(), |ev| {
-    if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
-    true
-})?;
+let reply = client
+    .chats()
+    .send("Merhaba!")
+    .tool(ToolKind::WebSearch)
+    .collect()?;
+println!("{}", reply.text);
 client.close()?;
 
 // Asenkron (çalışma zamanından bağımsız: tokio, smol, async-std, tauri vb.):
-let async_client = AsyncClient::create(&rt, &account)?;
+let async_client = AsyncClient::from_cookies(
+    ProviderType::ChatGPT,
+    [("__Secure-next-auth.session-token", "<token>")],
+)?;
 async_client.open().await?;
-let mut stream = async_client.chats().stream("Merhaba!", &AsyncChatSendOptions::default());
+let mut stream = async_client.chats().send("Merhaba!").stream();
 while let Some(item) = stream.next().await {
     let ev = item?;
     if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
@@ -196,19 +198,15 @@ async_client.close().await?;
 ### Node.js (`webaiprovider`)
 
 ```ts
-import { Account, Client, ProviderType, Runtime, StreamEventKind } from "webaiprovider";
+import { ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
 
-const runtime = new Runtime(0);
-const account = new Account(runtime, ProviderType.ChatGPT, {
+await using provider = await WebAIProvider.open(ProviderType.ChatGPT, {
   "__Secure-next-auth.session-token": "<token>",
 });
-const client = new Client(runtime, account);
 
-await client.open();
-for await (const ev of client.chats.stream("Merhaba!")) {
+for await (const ev of provider.chats.stream("Merhaba!")) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
 }
-await client.close();
 ```
 
 ---
@@ -217,12 +215,12 @@ await client.close();
 
 - **Ortak C99 / C++20 Çekirdeği (`libwebaiprovider`):**
   - Yerel `Runtime` (`CURLSH*` paylaşımlı bağlantı/DNS/çerez havuzu), hiyerarşik `CancelToken` (`curl_multi_wakeup()` anlık iptal), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` ve kökene bağlı `Client` yaşam döngüsü (`Created` → `Opening` → `Open` → `Closing` → `Closed`).
-  - **ChatGPT** (SSE + C99 Sentinel PoW/FNV-1a/XOR), **Claude** (SSE + organizasyon keşfi), **Gemini** (UTF-16 JSPB + anti-XSSI öneki) ve **Grok** (NDJSON) için ortak `BoundedCache` + `SingleFlight` model kataloğu, sayfalanmış `chats` CRUD ve dallanma, `projects.list_page`, `audio.limits` ve `research.cancel`.
-  - Bağımsız artımlı `SseDecoder` ve `JspbDecoder`, sınırlı `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, kökene sabitlenmiş HTTP ve WebSocket taşıma katmanı (`wp_transport_*`, RFC 6455 ham yedekli `wp_ws_*`) ile takılabilir `wp_allocator_t` / `wp_transport_vtable_t`.
+  - **ChatGPT** (SSE + C++ Sentinel VM + PoW/FNV-1a/XOR), **Claude** (SSE + organizasyon keşfi), **Gemini** (UTF-16 JSPB + anti-XSSI öneki) ve **Grok** (NDJSON) için ortak `BoundedCache` + `SingleFlight` model kataloğu, `verify_account`, `chats` CRUD (`prepare`, `edit`, `retry`, `branch`, `move_to_project`, `download_resource`), ek dosyalar (`attachments`), tam `projects` CRUD (`list_chats`, `options`, `attachments`), Derin Araştırma (`start`, `approve`, `poll`, `cancel`) ve birleşik konuşmadan metne ses motorları (`audio.open_stream`, `transcribe`, `transcribe_stream`, `limits`).
+  - Bağımsız artımlı `SseDecoder` ve `JspbDecoder`, sınırlı `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, kökene sabitlenmiş HTTP ve WebSocket taşıma katmanı (`wp_transport_*`, RFC 6455 ham yedekli `wp_ws_*`), `SentinelRuntime` ile takılabilir `wp_allocator_t` / `wp_transport_vtable_t`.
 - **İsteğe Bağlı `browser-auth` Masaüstü Eklentileri:**
-  - C, Python, Rust ve Node.js'te profil keşfi (`list_profiles`), Chromium `Local State` ve Firefox SQLite anlık görüntü çerez çıkarma (`extract_cookies`, `extract_cookies_from_profile`) ve canlı loopback CDP çerez yakalama (`cdp_extract_cookies`).
-- **Yüksek Seviyeli Python SDK (`webai-provider`):**
-  - Derlendiğinde `webaiprovider._core` ile hızlanan çift senkron (`WebAIProvider`) ve asenkron (`AsyncWebAIProvider`) nesne yönelimli API; `Chat` / `Message` / `Response` / `ResponseParts`, `MessageOperation`, tam `Project` ve `project.attachments` CRUD, `flowevent` tabanlı `EventBus` / `AsyncEventBus`, `WebSearchTool` / `ImageGenerationTool` / `DeepResearchTool` ve sıfır bağımlılıklı `provider.audio` konuşmadan metne çevirme ([Ses belgeleri][audio-docs]).
+  - C, Python, Rust ve Node.js'te profil keşfi (`list_profiles`), Chromium `Local State` ve Firefox SQLite anlık görüntü çerez çıkarma (`extract_cookies`, `extract_cookies_from_profile`), canlı loopback CDP çerez yakalama (`cdp_extract_cookies`) ve etkileşimli tarayıcı girişi (`login_interactive`).
+- **İdiyomatik Dil SDK'ları (`Python`, `Rust`, `Node.js`):**
+  - Yalnızca `libwebaiprovider` üzerinde çalışan ince ve tekrarsız dil cepheleri; **C/C++20**, **Python** (senkron/`asyncio` OOP API + `flowevent` `EventBus`), **Rust** (`Client` / runtime-bağımsız `AsyncClient` + `AudioStream`) ve **Node.js** (`WebAIProvider`, `EventEmitter`, `AbortSignal`, `Symbol.asyncDispose`, `AudioStream`, TypeScript) genelinde tam özellik eşitliği sunar.
 
 Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma Katmanı ve Hatalar][events-docs] belgelerine bakın.
 
@@ -263,7 +261,7 @@ python -m build --sdist --wheel && twine check dist/*
 ## Bağımlılıklar ve Lisans
 
 - **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (veya `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(yalnızca isteğe bağlı masaüstü `browser_auth` için)*.
-- **Python (`webai-provider`):** `curl-cffi`, `orjson`, `lz4`, `browser-cookie3`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo].
+- **Python (`webai-provider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webaiprovider-browser-auth`)*.
 
 **GPL-3.0-only** ile lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 

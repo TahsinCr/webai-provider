@@ -233,6 +233,14 @@ with GeminiWebAIProvider(account) as provider:
     nb.delete()
 ```
 
+### Native Multi-Language Parity (`C` → `Rust` → `Node.js`)
+
+Project CRUD, project options, listing chats inside a project, and project attachments are also native across C, Rust, and Node.js:
+
+- **C (`C99 ABI`):** `wp_projects_{list_page,list_chats,options,get,create,update,delete}` and `wp_projects_attachments_{list,upload,delete}`
+- **Rust (`webaiprovider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (both sync `Client` and `AsyncClient`)
+- **Node.js (`webaiprovider`):** `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` and `project.listChats()` / `project.attachments.*`
+
 [Back to top](#contents)
 
 ---

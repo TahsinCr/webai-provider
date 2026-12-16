@@ -100,6 +100,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_browser_list_profiles(browser, &out_profiles, &err)` · `wp_browser_profile_list_free(&list)`
 - `wp_browser_extract_cookies(provider, browser, &out_cookies, &err)` · `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &out_cookies, &err)`
 - `wp_browser_cdp_extract_cookies(rt, provider, cdp_http_url, timeout_ms, cancel_token, alloc, &out_cookies, &err)`
+- `wp_browser_login_interactive(rt, provider, browser_selector, profile_id, timeout_ms, headless, cancel_token, alloc, &out_cookies, &err)`
 - `wp_browser_cookie_list_free(&list)`
 
 ### 2. Python (`webaiprovider` ve `webaiprovider-browser-auth`)
@@ -109,12 +110,12 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ### 3. Rust (`webaiprovider-browser-auth`)
 
-- **Senkron:** `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles(Option<&str>)`, `extract_cookies(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`
-- **Asenkron (motordan bağımsız):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`
+- **Senkron:** `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles(...)`, `extract_cookies(...)`, `extract_cookies_from_profile(...)`, `cdp_extract_cookies(...)`, `login_interactive(...)`
+- **Asenkron (motordan bağımsız):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(...)`, `login_interactive_async(...)`
 
 ### 4. Node.js (`@webaiprovider/browser-auth`)
 
-- `abiVersion()`, `BrowserProfile`, `BrowserCookie`, `listProfiles(browserSelector?): Promise`, `extractCookies(provider, browserSelector?, profileId?): Promise`, `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?): Promise`, `cdpExtractCookies(provider, cdpHttpUrl, timeoutMs?): Promise`
+- `abiVersion()`, `BrowserProfile`, `BrowserCookie`, `listProfiles(browserSelector?): Promise`, `extractCookies(provider, browserSelector?, profileId?): Promise`, `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?): Promise`, `cdpExtractCookies(provider, cdpHttpUrl, timeoutMs?): Promise`, `loginInteractive(provider, options?): Promise`
 
 [Yukarı dön](#konu-dizini)
 
@@ -159,12 +160,12 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ## Sohbetler, Akış ve Dallandırma
 
-- **C (`C99 ABI`):** `wp_chat_send_options_t`, `wp_chat_send_options_init`, `wp_chats_send_stream`, `wp_chats_list_page`, `wp_chats_get`, `wp_chats_rename`, `wp_chats_delete`, `wp_chats_branch`, `wp_stream_event_t`, `wp_timing_snapshot_t`
-- **Python (`webaiprovider`):** `ChatsCollection` / `AsyncChatsCollection` (`create`, `get`, `get_with_responses`, `list`, `update`, `delete`, `first`, `last`, `single`, `find`, `search`), `Chat` / `AsyncChat` (`ask`, `stream`, `prepare`, `get`, `rename`, `delete`, `download`, `branch`, `move_to`), `MessageOperation` / `AsyncMessageOperation` (`stream`, `wait`, `start`, `wait_for`, `cancel`), `OperationHooks`, `EventBus` / `AsyncEventBus`
+- **C (`C99 ABI`):** `wp_chat_send_options_t` (`attachments`, `attachment_count`, `project_id`, `tool_timeout_ms`, `action`, `target_message_id`), `wp_account_verify`, `wp_chats_{send_stream,prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}`, `wp_stream_event_t`, `wp_timing_snapshot_t`
+- **Python (`webaiprovider`):** `ChatsCollection` / `AsyncChatsCollection` (`create`, `get`, `get_with_responses`, `list`, `update`, `delete`, `first`, `last`, `single`, `find`, `search`), `Chat` / `AsyncChat` (`ask`, `stream`, `prepare`, `get`, `rename`, `delete`, `download`, `branch`, `move_to`), `MessageOperation` / `AsyncMessageOperation`, `OperationHooks`, `EventBus` / `AsyncEventBus`
 - **Rust (`webaiprovider`):**
-  - Senkron: `ChatSendOptions`, `client.chats()` (`send_stream`, `list_page`, `get`, `rename`, `delete`, `branch`), `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
-  - Asenkron: `AsyncChatSendOptions` *(`From<&ChatSendOptions<'_>>` ile `cancel_token` dahil korunur)*, `async_client.chats()` (`stream` → `ChatStream::next().await` / `collect_text().await` / `finish().await` / `try_next()` / `cancel()` / `timing()`, `send_stream().await`, `list_page().await`, `get().await`, `rename().await`, `delete().await`, `branch().await`)
-- **Node.js (`webaiprovider`):** `client.chats` (`stream`, `sendStream`, `listPage`, `get`, `rename`, `delete`, `branch`), `StreamEventKind`, `OperationState`, `TimingSnapshot`
+  - Senkron: `Client::from_cookies`, `verify_account`, `ChatSendOptions` + `ChatSendBuilder`, `client.chats()` (`prepare`, `send`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+  - Asenkron: `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()` (`stream` → `ChatStream`, `prepare`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`)
+- **Node.js (`webaiprovider`):** `WebAIProvider` (`verifyAccount`, `chats.{send,stream,edit,retry,chat,prepare,get,list,rename,delete,branch,moveToProject,download}`, `attachments`, `projectId`, `toolTimeoutMs`, `AbortSignal`), `client.chats`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
 
 [Yukarı dön](#konu-dizini)
 
@@ -183,12 +184,10 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ## Modeller ve Projeler
 
-- **C (`C99 ABI`):** `wp_models_list`, `wp_projects_list_page`
-- **Python (`webaiprovider`):** `Models` (`AUTO`, `LOW`, `MEDIUM`, `HIGH`), `ModelsCollection` (`ttl = 300.0`), `ModelRef`, `EffortRef`, `ModelSelection`, statik kataloglar (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`), `ProjectsCollection` (`create`, `update`, `delete`), `Project` (`instruction`, `chats`, `attachments`)
-- **Rust (`webaiprovider`):**
-  - Senkron: `client.models().list(force_refresh)`, `client.projects().list_page(cursor, limit)`
-  - Asenkron: `async_client.models().list(force_refresh).await`, `async_client.projects().list_page(cursor, limit).await`
-- **Node.js (`webaiprovider`):** `client.models.list(forceRefresh)`, `client.projects.listPage(cursor, limit)`
+- **C (`C99 ABI`):** `wp_models_list`, `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_{list,upload,delete}`
+- **Python (`webaiprovider`):** `Models`, `ModelsCollection` (`ttl = 300.0`), `ModelRef`, `EffortRef`, `ModelSelection`, statik kataloglar (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`), `ProjectsCollection` (`create`, `update`, `delete`, `options`), `Project` (`instruction`, `chats`, `attachments`)
+- **Rust (`webaiprovider`):** `models().{list,catalog,find}`, `projects().{list_page,list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}`, `ProjectOptions`, `ProjectInfo`, `AttachmentInfo`
+- **Node.js (`webaiprovider`):** `provider.models.{catalog,list,find}`, `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` (`Project`, `ModelCatalog`)
 
 [Yukarı dön](#konu-dizini)
 
@@ -196,10 +195,10 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ## Araçlar ve Derin Araştırma
 
-- **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t`, `wp_research_cancel`
+- **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t`, `wp_research_{start,approve,poll,cancel}`
 - **Python (`webaiprovider`):** `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `DeepResearchSources`, `ResearchStatus`, `ResearchPlan`, `ResearchState`, `ResearchPlanReady`, `ResearchProgressEvent`
-- **Rust (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `client.research().cancel(session_id)`, `async_client.research().cancel(session_id).await`
-- **Node.js (`webaiprovider`):** `ToolKind`, `client.research.cancel(sessionId)`
+- **Rust (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `ResearchSession`, `research().{start,approve,poll,cancel}` (senkron & asenkron)
+- **Node.js (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `provider.research.{start,approve,poll,cancel}`
 
 [Yukarı dön](#konu-dizini)
 
@@ -207,10 +206,10 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ## Ses ve Konuşmayı Metne Çevirme
 
-- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_limits`. `wp_audio_open_stream` henüz kullanıma açık olmadığı için `WP_ERR_UNSUPPORTED_OPERATION` döndürür.
+- **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_config_t`, `wp_transcription_event_t`, `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,stream_destroy,transcribe,transcribe_stream}`
 - **Python (`webaiprovider`):** `provider.audio` (`limits`, `inspect`, `validate`, `transcribe`, `transcribe_stream`, `session`), `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
-- **Rust (`webaiprovider`):** `client.audio().limits()`, `async_client.audio().limits().await`
-- **Node.js (`webaiprovider`):** `client.audio.limits()`
+- **Rust (`webaiprovider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
+- **Node.js (`webaiprovider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`
 
 [Yukarı dön](#konu-dizini)
 
@@ -221,10 +220,10 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **C (`include/webaiprovider/transport.h` & `webaiprovider.h`):**
   - Transport & VTable: `wp_transport_config_t`, `wp_http_request_t`, `wp_http_response_t`, `wp_http_head_t`, `wp_transport_vtable_t`, `wp_transport_create`, `wp_transport_origin`, `wp_transport_send`, `wp_transport_stream`, `wp_transport_record_rate_limit`, `wp_transport_destroy`
   - WebSocket: `wp_ws_frame_flags_t`, `wp_ws_connect`, `wp_ws_send`, `wp_ws_recv`, `wp_ws_close`, `wp_ws_destroy`
-  - Çözücüler, LZ4 ve Sentinel: `wp_sse_decoder_{create,feed,destroy}`, `wp_jspb_decoder_{create,feed,destroy}`, `wp_lz4_{compress,decompress}`, `wp_retry_after_parse`, `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free`
-- **Python:** `TransportConfig`, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `DownloadSource`, `parse_retry_after`, `SSEFrameDecoder`, `SSEFrame`, `JSPBFrameDecoder`
-- **Rust:** `SseDecoder` (`Send`), `SseFrame`, `JspbDecoder` (`Send`), `lz4_compress`, `lz4_decompress`, `parse_retry_after_ms`, `sentinel_fnv1a_utf8`
-- **Node.js:** `SseDecoder`, `JspbDecoder`, `lz4Compress`, `lz4Decompress`, `parseRetryAfterMs`, `sentinelFnv1aUtf8`
+  - Çözücüler, LZ4 ve Sentinel: `wp_sse_decoder_{create,feed,destroy}`, `wp_jspb_decoder_{create,feed,destroy}`, `wp_lz4_{compress,decompress}`, `wp_retry_after_parse`, `wp_sentinel_runtime_{create,destroy,prepare_turn,build_requirement_token,solve_challenge,clear}`, `wp_sentinel_fnv1a_utf8`, `wp_sentinel_solve_pow`, `wp_sentinel_pow_result_free`
+- **Python:** `TransportConfig`, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `DownloadSource`, `parse_retry_after`, `SSEFrameDecoder`, `SSEFrame`, `JSPBFrameDecoder`, `_core.SentinelRuntime`
+- **Rust:** `SseDecoder` (`Send`), `SseFrame`, `JspbDecoder` (`Send`), `SentinelRuntime`, `lz4_compress`, `lz4_decompress`, `parse_retry_after_ms`, `sentinel_fnv1a_utf8`
+- **Node.js:** `SseDecoder`, `JspbDecoder`, `SentinelRuntime`, `lz4Compress`, `lz4Decompress`, `parseRetryAfterMs`, `sentinelFnv1aUtf8`
 
 [Yukarı dön](#konu-dizini)
 
