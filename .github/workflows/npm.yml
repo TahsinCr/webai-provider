@@ -199,8 +199,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           EXPECTED="${RELEASE_TAG#v}"
-          test -f "npm-dist/webaiprovider-${EXPECTED}.tgz"
-          test -f "npm-dist/webaiprovider-browser-auth-${EXPECTED}.tgz"
+          test -f "npm-dist/webai-provider-${EXPECTED}.tgz"
+          test -f "npm-dist/webai-provider-browser-auth-${EXPECTED}.tgz"
 
       - name: Upgrade npm CLI for OIDC trusted publishing
         run: npm install -g npm@latest
@@ -210,5 +210,5 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           EXPECTED="${RELEASE_TAG#v}"
-          npm publish "npm-dist/webaiprovider-${EXPECTED}.tgz" --access public
-          npm publish "npm-dist/webaiprovider-browser-auth-${EXPECTED}.tgz" --access public
+          npm publish "npm-dist/webai-provider-${EXPECTED}.tgz" --access public
+          npm publish "npm-dist/webai-provider-browser-auth-${EXPECTED}.tgz" --access public

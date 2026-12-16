@@ -80,7 +80,7 @@ void send_chat_message(wp_client_t *client, wp_cancel_token_t *cancel) {
 }
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 import asyncio
@@ -126,7 +126,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 Sync (`Client`) and runtime-agnostic async (`AsyncClient` / `ChatStream`, where dropping `ChatStream` early automatically triggers `CancelToken::cancel()`):
 
@@ -185,12 +185,12 @@ pub async fn run_stream_async(client: &AsyncClient) -> webaiprovider::Result<()>
 
 > **Note the callback polarity:** In C, `wp_stream_event_cb` returns `0` to continue and non-zero to abort. In Rust's idiomatic closure `FnMut(StreamEvent) -> bool`, returning `true` continues and `false` aborts (translating automatically to C `1`).
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 Node.js provides **two** ergonomic consumption APIs over the non-blocking libuv stream: an ES `async function*` generator (`client.chats.stream`) and a callback-driven `sendStream` (which returns the `TimingSnapshot` once settled):
 
 ```js
-import { StreamEventKind, ToolKind } from "webaiprovider";
+import { StreamEventKind, ToolKind } from "webai-provider";
 
 // Option A: async iterator (`for await`)
 for await (const ev of client.chats.stream("Explain zero-copy frame parsing.", {
@@ -258,16 +258,16 @@ C, Rust, and Node.js support thread-safe hierarchical `CancelToken` trees backed
   /* On another thread (e.g., user presses Stop): */
   wp_cancel_token_cancel(parent); /* immediately marks parent + child cancelled & wakes libcurl */
   ```
-- **Python (`webaiprovider`):**
+- **Python (`webai-provider`):**
   Call `operation.cancel()` (or break out of `operation.stream()`, triggering `GeneratorExit` → automatic cancellation). In `async` code, await `operation` completion after cancelling.
-- **Rust (`webaiprovider`):**
+- **Rust (`webai-provider`):**
   ```rust
   let parent = CancelToken::new()?;
   let child = parent.child()?;
   parent.cancel();
   assert!(child.is_cancelled());
   ```
-- **Node.js (`webaiprovider`):**
+- **Node.js (`webai-provider`):**
   ```js
   const token = new CancelToken();
   setTimeout(() => token.cancel(), 5000);
@@ -310,7 +310,7 @@ if (wp_chats_branch(client, WP_STR_LIT("<chat_id>"), WP_STR_LIT("<msg_id>"), &br
 wp_chats_delete(client, WP_STR_LIT("<chat_id>"), &err);
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 Python provides typed `Chat` objects and rich collection queries (see detailed Python section below):
 
@@ -322,7 +322,7 @@ branched = await chat.branch(responses[-1].remote_id, title="What-If Branch")
 await chat.delete()
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 Sync (`Client`) — and identical methods on `AsyncClient` simply with `.await`:
 
@@ -341,7 +341,7 @@ client.chats().delete("<chat_id>")?;
 // async_client.chats().delete("<chat_id>").await?;
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```js
 const pageJson = await client.chats.listPage("", 20);

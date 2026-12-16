@@ -2,7 +2,7 @@
 
 # 08 · Çok Dilli API Başvuru Kartı (v3.0.0)
 
-Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart sırayla listelenir: **C (`C99 ABI` & `C++20`) → Python (`webaiprovider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
+Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart sırayla listelenir: **C (`C99 ABI` & `C++20`) → Python (`webai-provider`) → Rust (`webai-provider`) → Node.js (`webai-provider`)**, ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
 
 ---
 
@@ -33,13 +33,13 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **İptal:** `wp_cancel_token_create(alloc, &tok, &err)`, `wp_cancel_token_create_child(parent, alloc, &child, &err)`, `wp_cancel_token_cancel(tok)`, `wp_cancel_token_is_cancelled(tok)`, `wp_cancel_token_destroy(tok)`
 - **C++20 RAII (`include/webaiprovider/webaiprovider.hpp`):** `wp::Runtime`, `wp::CancelToken`, `wp::Account`, `wp::Client`, `wp::SseDecoder`, `wp::JspbDecoder`, `wp::Result<T>`, `wp::Error`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 - **Yerel Hızlandırma Köprüsü:** `webaiprovider._native_bridge` (`has_native_core()`, `default_runtime()`, `webaiprovider._core`)
 - **Zamanlama (`webaiprovider.core.timing`):** `SendTiming(provider_id="unknown")`, `use_send_timing(timing)`, `current_send_timing()`
 - **İptal:** `MessageOperation.cancel()` / `AsyncMessageOperation.cancel()`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - **Sürüm:** `abi_version() -> u32`, `version_string() -> &'static str`
 - **Runtime:** `Runtime::new() -> Result<Self>`, `Runtime::with_worker_threads(worker_threads: u32) -> Result<Self>` *(`Clone + Send + Sync`)*
@@ -47,7 +47,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **Motordan Bağımsız Asenkron Yardımcı:** `spawn_c_task(cancel_on_drop: Option<CancelToken>, work) -> impl Future<Output = Result<T>> + Send + 'static`
 - **Ham ABI modülü:** `webaiprovider::sys` *(tüm `wp_*` tipleri ve fonksiyonları)*
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - **Sürüm:** `abiVersion(): number`, `versionString(): string`
 - **Runtime:** `new Runtime(workerThreads?: number)`
@@ -67,21 +67,21 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_account_options_t` · `wp_account_options_init(&opts)` · `wp_account_create(rt, &opts, &acc, &err)` · `wp_account_destroy(acc)`
 - İnceleme: `wp_account_provider`, `wp_account_id`, `wp_account_name`, `wp_account_session_fingerprint(acc, &wp_owned_str_t, &err)`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 - `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`)
 - `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`:
   - `from_cookies(provider, cookies, *, id=None, name=None)`, `fingerprint_for(provider, data)`, `session_fingerprint()`, `same_session(other)`, `store()`
 - `CredentialStore` *(Protocol)*, `FileCredentialStore(path)` *(maks. 1 MiB, atomik `0o600`)*, `MemoryCredentialStore(initial=None)`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - `ProviderType`: `ChatGPT`, `Claude`, `Gemini`, `Grok` (`FromStr`, `as_str()`)
 - `cookie_policy_info(provider)` · `cookie_policy_validate(provider, &[(&str, &str)])`
 - `AccountOptions<'a> { id, name, is_active }`
 - `Account::from_cookies`, `Account::with_options`, `.provider()`, `.id()`, `.name()`, `.session_fingerprint()`
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - `ProviderType`: `Unknown`, `ChatGPT`, `Claude`, `Gemini`, `Grok`
 - `cookiePolicyInfo(provider)` · `cookiePolicyValidate(provider, cookies)`
@@ -103,18 +103,18 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_browser_login_interactive(...)` ve tek adımlı hesap yardımcıları `wp_browser_account_from_{browser,cdp,login}(...)`
 - `wp_browser_cookie_list_free(&list)`
 
-### 2. Python (`webaiprovider` ve `webaiprovider-browser-auth`)
+### 2. Python (`webai-provider` ve `webai-provider-browser-auth`)
 
 - `WebAIAccount.from_cookies(...)`, `from_browser(...)`, `from_cdp(...)`, `from_login(...)`, `from_store(...)`, `WebAIAccount.default_browser()`
 - İsteğe bağlı eklenti (`webaiprovider_browser_auth`): `has_native_addon()`, `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles()`, `extract_cookies()`, `extract_cookies_from_profile()`, `cdp_extract_cookies()`
 
-### 3. Rust (`webaiprovider-browser-auth`)
+### 3. Rust (`webai-provider-browser-auth`)
 
 - **Senkron:** `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles(...)`, `extract_cookies(...)`, `extract_cookies_from_profile(...)`, `cdp_extract_cookies(...)`, `login_interactive(...)`
 - **Asenkron (motordan bağımsız):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(...)`, `login_interactive_async(...)`
 - **Tek Satır Uzantı Trait'leri (`use webaiprovider_browser_auth::prelude::*;`):** `Account` / `Client` / `AsyncClient` üzerinde `from_browser`, `from_cdp`, `from_login` (`_async` dahil), `default_browser` ile çekirdekte `from_shared_cookies` / `from_store` / `from_file`
 
-### 4. Node.js (`@webaiprovider/browser-auth`)
+### 4. Node.js (`webai-provider-browser-auth`)
 
 - `abiVersion()`, `BrowserProfile`, `BrowserCookie`, `listProfiles(browserSelector?): Promise`, `extractCookies(provider, browserSelector?, profileId?): Promise`, `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?): Promise`, `cdpExtractCookies(provider, cdpHttpUrl, timeoutMs?): Promise`, `loginInteractive(provider, options?): Promise`
 - **Tek Satır `webaiprovider` Yardımcıları:** `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
@@ -130,7 +130,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_client_options_t`, `wp_client_options_init`, `wp_client_create`, `wp_client_open`, `wp_client_close`, `wp_client_destroy`
 - `wp_client_lifecycle_state`, `wp_client_provider`, `wp_client_capabilities`, `wp_client_has_capability`, `wp_lifecycle_state_name`, `wp_capability_name`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 | Sınıf | Kurucu İmzası |
 | --- | --- |
@@ -142,12 +142,12 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 - Özellikler ve Metotlar: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`; `open()`, `close()`, `ask()`, `authenticate()`, `session_status()`, `forget_session()`, `attachment_policy()`, `upload_file()`, `conversation_attachment_count()`, `project_options()`, `update_project()`.
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - **Senkron (`Client` — `Send + Sync`):** `ClientOptions`, `Client::create`, `Client::create_with_options`, `open()`, `close()`, `into_async()`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
 - **Asenkron (`AsyncClient` — `Clone + Send + Sync + 'static`, motordan bağımsız):** `AsyncClient::create`, `AsyncClient::create_with_options`, `AsyncClient::from_client`, `open().await`, `close().await`, `sync_client()`, `into_sync()`, `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - `new Client(runtime, account, options?)`, `await client.open()`, `await client.close()`, `lifecycleState()`, `provider()`, `hasCapability(cap)`, `.chats`, `.models`, `.projects`, `.audio`, `.research`
 
@@ -163,11 +163,11 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 ## Sohbetler, Akış ve Dallandırma
 
 - **C (`C99 ABI`):** `wp_chat_send_options_t` (`attachments`, `attachment_count`, `project_id`, `tool_timeout_ms`, `action`, `target_message_id`), `wp_account_verify`, `wp_chats_{send_stream,prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}`, `wp_stream_event_t`, `wp_timing_snapshot_t`
-- **Python (`webaiprovider`):** `ChatsCollection` / `AsyncChatsCollection` (`create`, `get`, `get_with_responses`, `list`, `update`, `delete`, `first`, `last`, `single`, `find`, `search`), `Chat` / `AsyncChat` (`ask`, `stream`, `prepare`, `get`, `rename`, `delete`, `download`, `branch`, `move_to`), `MessageOperation` / `AsyncMessageOperation`, `OperationHooks`, `EventBus` / `AsyncEventBus`
-- **Rust (`webaiprovider`):**
+- **Python (`webai-provider`):** `ChatsCollection` / `AsyncChatsCollection` (`create`, `get`, `get_with_responses`, `list`, `update`, `delete`, `first`, `last`, `single`, `find`, `search`), `Chat` / `AsyncChat` (`ask`, `stream`, `prepare`, `get`, `rename`, `delete`, `download`, `branch`, `move_to`), `MessageOperation` / `AsyncMessageOperation`, `OperationHooks`, `EventBus` / `AsyncEventBus`
+- **Rust (`webai-provider`):**
   - Senkron: `Client::from_cookies`, `verify_account`, `ChatSendOptions` + `ChatSendBuilder`, `client.chats()` (`prepare`, `send`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
   - Asenkron: `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()` (`stream` → `ChatStream`, `prepare`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`)
-- **Node.js (`webaiprovider`):** `WebAIProvider` (`verifyAccount`, `chats.{send,stream,edit,retry,chat,prepare,get,list,rename,delete,branch,moveToProject,download}`, `attachments`, `projectId`, `toolTimeoutMs`, `AbortSignal`), `client.chats`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+- **Node.js (`webai-provider`):** `WebAIProvider` (`verifyAccount`, `chats.{send,stream,edit,retry,chat,prepare,get,list,rename,delete,branch,moveToProject,download}`, `attachments`, `projectId`, `toolTimeoutMs`, `AbortSignal`), `client.chats`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
 
 [Yukarı dön](#konu-dizini)
 
@@ -187,9 +187,9 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 ## Modeller ve Projeler
 
 - **C (`C99 ABI`):** `wp_models_list`, `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_{list,upload,delete}`
-- **Python (`webaiprovider`):** `Models`, `ModelsCollection` (`ttl = 300.0`), `ModelRef`, `EffortRef`, `ModelSelection`, statik kataloglar (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`), `ProjectsCollection` (`create`, `update`, `delete`, `options`), `Project` (`instruction`, `chats`, `attachments`)
-- **Rust (`webaiprovider`):** `models().{list,catalog,find}`, `projects().{list_page,list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}`, `ProjectOptions`, `ProjectInfo`, `AttachmentInfo`
-- **Node.js (`webaiprovider`):** `provider.models.{catalog,list,find}`, `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` (`Project`, `ModelCatalog`)
+- **Python (`webai-provider`):** `Models`, `ModelsCollection` (`ttl = 300.0`), `ModelRef`, `EffortRef`, `ModelSelection`, statik kataloglar (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`), `ProjectsCollection` (`create`, `update`, `delete`, `options`), `Project` (`instruction`, `chats`, `attachments`)
+- **Rust (`webai-provider`):** `models().{list,catalog,find}`, `projects().{list_page,list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}`, `ProjectOptions`, `ProjectInfo`, `AttachmentInfo`
+- **Node.js (`webai-provider`):** `provider.models.{catalog,list,find}`, `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` (`Project`, `ModelCatalog`)
 
 [Yukarı dön](#konu-dizini)
 
@@ -198,9 +198,9 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 ## Araçlar ve Derin Araştırma
 
 - **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t`, `wp_research_{start,approve,poll,cancel}`
-- **Python (`webaiprovider`):** `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `DeepResearchSources`, `ResearchStatus`, `ResearchPlan`, `ResearchState`, `ResearchPlanReady`, `ResearchProgressEvent`
-- **Rust (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `ResearchSession`, `research().{start,approve,poll,cancel}` (senkron & asenkron)
-- **Node.js (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `provider.research.{start,approve,poll,cancel}`
+- **Python (`webai-provider`):** `WebSearchTool`, `ImageGenerationTool`, `DeepResearchTool`, `GeminiDeepResearchTool`, `DeepResearchSources`, `ResearchStatus`, `ResearchPlan`, `ResearchState`, `ResearchPlanReady`, `ResearchProgressEvent`
+- **Rust (`webai-provider`):** `ToolKind`, `ResearchStatus`, `ResearchSession`, `research().{start,approve,poll,cancel}` (senkron & asenkron)
+- **Node.js (`webai-provider`):** `ToolKind`, `ResearchStatus`, `provider.research.{start,approve,poll,cancel}`
 
 [Yukarı dön](#konu-dizini)
 
@@ -209,9 +209,9 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 ## Ses ve Konuşmayı Metne Çevirme
 
 - **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_config_t`, `wp_transcription_event_t`, `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,stream_destroy,transcribe,transcribe_stream}`
-- **Python (`webaiprovider`):** `provider.audio` (`limits`, `inspect`, `validate`, `transcribe`, `transcribe_stream`, `session`), `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
-- **Rust (`webaiprovider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
-- **Node.js (`webaiprovider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`
+- **Python (`webai-provider`):** `provider.audio` (`limits`, `inspect`, `validate`, `transcribe`, `transcribe_stream`, `session`), `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
+- **Rust (`webai-provider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
+- **Node.js (`webai-provider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`
 
 [Yukarı dön](#konu-dizini)
 
@@ -236,7 +236,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **C (`include/webaiprovider/errors.h`):** `wp_status_t` (`WP_OK = 0`, çekirdek `1..9`, ağ/akış `100..105`, kimlik/kota `200..205`, içerik/ses `300..302`, profil `400..409`), `wp_tristate_t`, `wp_error_t`, `wp_error_init()`, `wp_error_reset()`, `wp_status_code_name()`
 - **Python (`webaiprovider.errors` ve sağlayıcı modülleri):** `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong`, `CompatibilityError`, `RemoteNotFound`, `AmbiguousMatchError`, `UnsupportedOperationError`, `OperationCancelledError`, `ConfigurationError`, `ContentError`, `AudioValidationError`, `TranscriptionError`, `ProfileError` alt sınıfları ve sağlayıcı özel alt sınıfları (`ChatGPTError`, `ClaudeError`, `GeminiError` vb.)
 - **Rust (`webaiprovider::error`):** `WebAIError` (`status`, `kind: ErrorKind`, `code`, `provider`, `http_status`, `retry_after_ms`, `.retry_after()`, `message_submitted`, `capability`, `fatal`, `message`)
-- **Node.js (`webaiprovider`):** `"webaiprovider"` paketinden doğrudan dışa aktarılan `WebAIProviderError` ve tüm 29 tipli alt sınıfı (`RateLimited.retryAfter`, `FeatureUnavailable.capability`, `Profile*Error`)
+- **Node.js (`webai-provider`):** `"webai-provider"` paketinden doğrudan dışa aktarılan `WebAIProviderError` ve tüm 29 tipli alt sınıfı (`RateLimited.retryAfter`, `FeatureUnavailable.capability`, `Profile*Error`)
 
 [Yukarı dön](#konu-dizini)
 

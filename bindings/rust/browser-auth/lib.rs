@@ -324,7 +324,7 @@ fn account_from_cookies_list(
     )
 }
 
-/// Extension constructors on [`Account`] when `webaiprovider-browser-auth` is linked.
+/// Extension constructors on [`Account`] when `webai-provider-browser-auth` is linked.
 pub trait BrowserAccountExt: Sized {
     fn default_browser() -> Result<Option<String>>;
     fn list_profiles(browser_selector: Option<&str>) -> Result<Vec<BrowserProfile>>;

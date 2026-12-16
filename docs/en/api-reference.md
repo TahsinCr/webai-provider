@@ -2,7 +2,7 @@
 
 # 08 · Multi-Language API Reference (v3.0.0)
 
-Complete API reference organized by functional domain. Within every domain, interfaces appear in unified order: **C (`C99 ABI` & `C++20`) → Python (`webaiprovider`) → Rust (`webaiprovider`) → Node.js (`webaiprovider`)**, followed by the optional **`browser-auth`** add-ons.
+Complete API reference organized by functional domain. Within every domain, interfaces appear in unified order: **C (`C99 ABI` & `C++20`) → Python (`webai-provider`) → Rust (`webai-provider`) → Node.js (`webai-provider`)**, followed by the optional **`browser-auth`** add-ons.
 
 ---
 
@@ -33,13 +33,13 @@ Complete API reference organized by functional domain. Within every domain, inte
 - **Cancellation:** `wp_cancel_token_create(alloc, &tok, &err)`, `wp_cancel_token_create_child(parent, alloc, &child, &err)`, `wp_cancel_token_cancel(tok)`, `wp_cancel_token_is_cancelled(tok)`, `wp_cancel_token_destroy(tok)`
 - **C++20 RAII (`include/webaiprovider/webaiprovider.hpp`):** `wp::Runtime`, `wp::CancelToken`, `wp::Account`, `wp::Client`, `wp::SseDecoder`, `wp::JspbDecoder`, `wp::Result<T>`, `wp::Error`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 - **Core C99 Accelerator:** Managed lazily by `webaiprovider._native_bridge` (`has_native_core()`, `default_runtime()` via `webaiprovider._core`)
 - **Timing & Diagnostics (`webaiprovider.core.timing`):** `SendTiming(provider_id="unknown")`, `use_send_timing(timing)`, `current_send_timing()`
 - **Operations:** Cooperative cancellation handled on `MessageOperation.cancel()` / `AsyncMessageOperation.cancel()`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - **Versioning:** `abi_version() -> u32`, `version_string() -> &'static str`
 - **Runtime:** `Runtime::new() -> Result<Self>`, `Runtime::with_worker_threads(worker_threads: u32) -> Result<Self>` *(`Clone + Send + Sync`)*
@@ -47,7 +47,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 - **Runtime-Agnostic Helper:** `spawn_c_task(cancel_on_drop: Option<CancelToken>, work) -> impl Future<Output = Result<T>> + Send + 'static`
 - **Raw ABI module:** `webaiprovider::sys` *(all `wp_*` types and functions)*
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - **Versioning:** `abiVersion(): number`, `versionString(): string`
 - **Runtime:** `new Runtime(workerThreads?: number)`
@@ -67,7 +67,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 - `wp_account_options_t` · `wp_account_options_init(&opts)` · `wp_account_create(rt, &opts, &acc, &err)` · `wp_account_destroy(acc)`
 - Inspection: `wp_account_provider(acc)`, `wp_account_id(acc)`, `wp_account_name(acc)`, `wp_account_session_fingerprint(acc, &wp_owned_str_t, &err)`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 - `WebAIProviderType`: `CHATGPT = "chatgpt"`, `CLAUDE = "claude"`, `GEMINI = "gemini"`, `GROK = "grok"` (`WebAIProviderType.parse(value)`)
 - `WebAIAccount(id, provider, credentials, capabilities=(), metadata={}, name=None, is_active=True)`:
@@ -77,7 +77,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 - `CredentialStore` *(Protocol)*: `load() -> dict`, `save(value) -> None`, `exists() -> bool`, `delete() -> None`
 - `FileCredentialStore(path)` *(max 1 MiB, atomic `0o600`)* · `MemoryCredentialStore(initial=None)`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - `ProviderType`: `ChatGPT`, `Claude`, `Gemini`, `Grok` *(implements `FromStr` and `as_str()`)*
 - `cookie_policy_info(provider) -> Result<CookiePolicyInfo>` · `cookie_policy_validate(provider, cookies: &[(&str, &str)]) -> Result<()>`
@@ -85,7 +85,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 - `Account::from_cookies(runtime, provider, cookies)` · `Account::with_options(runtime, provider, cookies, options)`
 - `.provider() -> Option<ProviderType>` · `.id() -> String` · `.name() -> String` · `.session_fingerprint() -> Result<String>`
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - `ProviderType`: `Unknown`, `ChatGPT`, `Claude`, `Gemini`, `Grok`
 - `cookiePolicyInfo(provider)` · `cookiePolicyValidate(provider, cookies)`
@@ -111,7 +111,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - One-shot `wp_account_t*` builders: `wp_browser_account_from_browser(...)`, `wp_browser_account_from_cdp(...)`, `wp_browser_account_from_login(...)`
 - `wp_browser_cookie_list_free(&list)`
 
-### 2. Python (`webaiprovider` & `webaiprovider-browser-auth`)
+### 2. Python (`webai-provider` & `webai-provider-browser-auth`)
 
 - High-level `WebAIAccount` helpers:
   - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None)`
@@ -124,7 +124,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
   - `BrowserProfile`, `BrowserCookie`
   - `list_profiles(browser=None)`, `extract_cookies(provider, browser=None)`, `extract_cookies_from_profile(provider, browser, profile_dir)`, `cdp_extract_cookies(provider, cdp_http_url, timeout_ms=10000)`
 
-### 3. Rust (`webaiprovider-browser-auth`)
+### 3. Rust (`webai-provider-browser-auth`)
 
 - `abi_version() -> u32`
 - Structs: `BrowserProfile { family, browser, id, name, cookies_path, key_file_path }`, `BrowserCookie { name, value, domain, path, expires_unix, secure }`
@@ -133,7 +133,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
   - `BrowserAccountExt` on `Account`: `default_browser()`, `from_browser`, `from_browser_with_runtime`, `from_cdp`, `from_login` (plus `_async` variants)
   - `BrowserClientExt` on `Client` & `AsyncClient` + `BrowserAsyncClientExt`: `from_browser`, `from_cdp`, `from_login`, `from_*_async` (alongside core `Account::{from_shared_cookies,from_store,from_file}`)
 
-### 4. Node.js (`@webaiprovider/browser-auth`)
+### 4. Node.js (`webai-provider-browser-auth`)
 
 - `abiVersion(): number`
 - Types: `BrowserProfile`, `BrowserCookie`
@@ -142,7 +142,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `extractCookiesFromProfile(provider: number | string, family: string, cookiesPath: string, keyFilePath?: string): Promise<BrowserCookie[]>`
 - `cdpExtractCookies(provider: number | string, cdpHttpUrl: string, timeoutMs?: number): Promise<BrowserCookie[]>`
 - `loginInteractive(provider: number | string, options?: LoginInteractiveOptions): Promise<BrowserCookie[]>`
-- One-line factories directly on core `Account` and `WebAIProvider` (lazily requiring `@webaiprovider/browser-auth`): `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
+- One-line factories directly on core `Account` and `WebAIProvider` (lazily requiring `webai-provider-browser-auth`): `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
 
 [Back to top](#contents)
 
@@ -157,7 +157,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `wp_client_lifecycle_state(client)` · `wp_client_provider(client)` · `wp_client_capabilities(client) -> uint64_t` · `wp_client_has_capability(client, wp_capability_t) -> int`
 - `wp_lifecycle_state_name(state)` · `wp_capability_name(cap)`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 | Class | Constructor Signature |
 | --- | --- |
@@ -170,12 +170,12 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - Properties: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`
 - Lifecycle & Actions: `open()`, `close()`, `ask(prompt, *, model=None, attachments=None) -> Response`, `authenticate() -> SessionStatus`, `session_status() -> SessionStatus`, `forget_session() -> SessionStatus`, `attachment_policy()`, `upload_file(path)`, `conversation_attachment_count(conversation_id)`, `project_options()`, `update_project(project)`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - **Sync (`Client` — `Send + Sync`):** `ClientOptions`, `Client::create(&rt, &account)`, `Client::create_with_options`, `open(&mut self)`, `close(&mut self)`, `into_async(self)`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, sub-views `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
 - **Async (`AsyncClient` — `Clone + Send + Sync + 'static`, runtime-agnostic):** `AsyncClient::create(&rt, &account)`, `AsyncClient::create_with_options`, `AsyncClient::from_client`, `open(&self).await`, `close(&self).await`, `sync_client()`, `into_sync(self)`, sub-views returning `'static` futures / `ChatStream`: `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - `new Client(runtime, account, options?: { originOverride?, allowPrivateIps?, verifyTls?, connectTimeoutMs?, readTimeoutMs? })`
 - `await client.open()` · `await client.close()`
@@ -206,7 +206,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `wp_chats_move_to_project(client, chat_id, project_id, &err)` · `wp_chats_download_resource(client, chat_id, uri, &out_bytes, &out_mime, &err)`
 - `wp_stream_event_t` (`kind`, `operation_state`, `part_id`, `text`, `metadata_json`, `research_status`) · `wp_timing_snapshot_t`
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 - **`ChatsCollection` / `AsyncChatsCollection`:** `create(title="New Chat", *, project=None, temporary=False)`, `get(item_id, /, *, include_projects=False, metadata_only=False)`, `get_with_responses(item_id, /, *, limit=50, include_projects=False)`, `list(predicate=None, *, limit=50, include_projects=False)`, `update(chat, *, title=None)`, `delete(chat)`, plus `first()`, `last()`, `single()`, `find()`, `search()`
 - **`Chat` / `AsyncChat`:** `ask(...)`, `stream(...)`, `prepare()`, `get(item_id)`, `rename(title)`, `delete()`, `download(target)`, `branch(message_id, *, title=None)` *(ChatGPT/Gemini)*, `move_to(project)` *(ChatGPT/Claude/Grok)*
@@ -214,14 +214,14 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - **`OperationHooks` / `AsyncOperationHooks`:** `on()`, `add()`, `before()`, `on_success()`, `on_error()`, `on_cancelled()`, `on_finally()`
 - **`EventBus` / `AsyncEventBus`:** `subscribe(callback, *, event_filter=None, event_type=None, predicate=None, routing_key=None, once=False, times=None, replay=0)` · `EventFilter` · `EventEnvelope`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - **Sync:** `Client::from_cookies`, `verify_account()`, `ChatSendOptions<'a>` + `ChatSendBuilder` (`model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `project_id`, `attachment`, `attachments`), `client.chats()` (`prepare`, `send`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
 - **Async (runtime-agnostic):** `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()`:
   - `stream(prompt, &AsyncChatSendOptions) -> ChatStream` (`next().await`, `collect_text().await`, `finish().await`, `try_next()`, `cancel()`, `timing()`, auto-cancels on `Drop`)
   - `prepare`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - `WebAIProvider` (`EventEmitter` hooks: `open`, `send`, `event`, `error`, `close`; `Symbol.asyncDispose`; `verifyAccount()`):
   - `chats.{send, stream, edit, retry, chat, prepare, get, list, rename, delete, branch, moveToProject, download}`
@@ -247,13 +247,13 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 ## Models & Projects
 
 - **C (`C99 ABI`):** `wp_models_list`, `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_{list,upload,delete}`
-- **Python (`webaiprovider`):**
+- **Python (`webai-provider`):**
   - `Models` (`AUTO`, `LOW`, `MEDIUM`, `HIGH`), `ModelsCollection` (`ttl = 300.0`, `list`, `get`, `find`, `search`, `resolve`, `refresh`), `ModelRef` (`default_effort_id`, `select()`), `EffortRef`, `ModelSelection`
   - Static catalogs: `ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`
   - `ProjectsCollection`: `create(title, *, instruction=None)`, `update`, `delete`, `options()` · `Project` (`instruction`: `get`, `edit`, `clear`; `chats`; `attachments`: `create`, `create_many`, `delete`, `delete_many`, `download`, `update`)
-- **Rust (`webaiprovider`):**
+- **Rust (`webai-provider`):**
   - Sync & Async: `models().{list,catalog,find}`, `projects().{list_page,list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}`, `ModelCatalog`, `ProjectInfo`, `ProjectOptions`, `AttachmentInfo`
-- **Node.js (`webaiprovider`):**
+- **Node.js (`webai-provider`):**
   - `provider.models.{catalog,list,find}`, `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` (`Project`, `ModelCatalog`)
 
 [Back to top](#contents)
@@ -263,11 +263,11 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 ## Tools & Deep Research
 
 - **C (`C99 ABI`):** `wp_tool_kind_t` (`WP_TOOL_NONE`, `WP_TOOL_WEB_SEARCH`, `WP_TOOL_IMAGE_GENERATION`, `WP_TOOL_DEEP_RESEARCH`), `wp_research_status_t` (`WP_RESEARCH_PLANNING`..`WP_RESEARCH_FAILED`), `wp_research_{start,approve,poll,cancel}`
-- **Python (`webaiprovider`):**
+- **Python (`webai-provider`):**
   - Tools: `Tool`, `WebSearchTool()`, `ImageGenerationTool()`, `DeepResearchTool(auto_start=False)`, `GeminiDeepResearchTool(auto_start=False, sources=DeepResearchSources.WEB)` (`webaiprovider.providers.gemini`: `DeepResearchSources.WEB | CHAT | WEB_AND_CHAT`)
   - Research state: `ResearchStatus`, `ResearchPlan`, `ResearchState`, plus `ResearchPlanReady` / `ResearchProgressEvent` stream events & `Response.{start,pause,cancel,wait}_research()`
-- **Rust (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `ResearchSession`, `client.research().{start,approve,poll,cancel}` · `async_client.research().{start,approve,poll,cancel}`
-- **Node.js (`webaiprovider`):** `ToolKind`, `ResearchStatus`, `provider.research.{start,approve,poll,cancel}`
+- **Rust (`webai-provider`):** `ToolKind`, `ResearchStatus`, `ResearchSession`, `client.research().{start,approve,poll,cancel}` · `async_client.research().{start,approve,poll,cancel}`
+- **Node.js (`webai-provider`):** `ToolKind`, `ResearchStatus`, `provider.research.{start,approve,poll,cancel}`
 
 [Back to top](#contents)
 
@@ -276,11 +276,11 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 ## Audio & Speech-to-Text
 
 - **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_config_t`, `wp_transcription_event_t`, `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,stream_destroy,transcribe,transcribe_stream}`
-- **Python (`webaiprovider`):**
+- **Python (`webai-provider`):**
   - `provider.audio` (`AudioCollection` / `AsyncAudioCollection`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
   - Types: `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
-- **Rust (`webaiprovider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
-- **Node.js (`webaiprovider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`
+- **Rust (`webai-provider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
+- **Node.js (`webai-provider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`
 
 [Back to top](#contents)
 
@@ -300,14 +300,14 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - **HTTP & Sentinel:** `TransportConfig`, `HTTPTransport`, `AsyncHTTPTransport`, `HttpSession`, `AsyncHttpSession`, `Transport`, `AsyncTransport`, `TransportResponse`, `StreamResponse`, `AsyncStreamResponse`, `DownloadSource`, `parse_retry_after`, `_core.SentinelRuntime`
 - **Frames:** `SSEFrameDecoder`, `SSEFrame`, `JSPBFrameDecoder`
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 - `SseDecoder` (`new`, `with_limits`, `feed`; implements `Send`), `SseFrame`
 - `JspbDecoder` (`new`, `feed`; implements `Send`)
 - `SentinelRuntime` (`new`, `build_requirement_token`, `solve_challenge`, `clear`)
 - `lz4_compress`, `lz4_decompress`, `parse_retry_after_ms`, `sentinel_fnv1a_utf8`
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 - `SseDecoder`, `JspbDecoder`, `SentinelRuntime` (`buildRequirementToken`, `solveChallenge`, `clear`)
 - `lz4Compress`, `lz4Decompress`, `parseRetryAfterMs`, `sentinelFnv1aUtf8`
@@ -324,7 +324,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
   - Profile: `ProfileError` + `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`
   - Provider extensions: `ChatGPTError`, `ChatGPTAuthenticationError`, `SentinelCompatibilityError` · `ClaudeError`, `ClaudeCompatibilityError`, `ClaudeRequestNotSent`, `ClaudeStreamError` · `GeminiError`, `GeminiSignInRequired`, `GeminiGenerationRejected`, `GeminiNotFoundError`, `GeminiCompatibilityError`, `GeminiStreamError`
 - **Rust (`webaiprovider::error`):** `WebAIError { status, kind: ErrorKind, code, provider, http_status, retry_after_ms, message_submitted, capability, fatal, message }` *(plus `.retry_after() -> Option<Duration>`)* with `ErrorKind` matching all 35 status variants + `Unknown(i32)`
-- **Node.js (`webaiprovider`):** `WebAIProviderError` and all 29 typed JS subclasses re-exported directly from `"webaiprovider"` (including `RateLimited` with `.retryAfter`, `FeatureUnavailable` with `.capability`, and all `Profile*Error` classes)
+- **Node.js (`webai-provider`):** `WebAIProviderError` and all 29 typed JS subclasses re-exported directly from `"webai-provider"` (including `RateLimited` with `.retryAfter`, `FeatureUnavailable` with `.capability`, and all `Profile*Error` classes)
 
 [Back to top](#contents)
 

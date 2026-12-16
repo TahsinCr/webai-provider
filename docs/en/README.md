@@ -1,6 +1,6 @@
 # WebAI Provider Multi-Language Documentation
 
-**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webaiprovider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `@webaiprovider/browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
+**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webai-provider`), **Rust** (`webai-provider`), and **Node.js** (`webai-provider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webai-provider-browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
 
 > **Disclaimer:** Provider websites, private web protocols, and account limits can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
@@ -26,16 +26,16 @@ flowchart TB
         subgraph LangCore["Core Client Bindings"]
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
-            PY_SDK["Python 3.10+ (webaiprovider thin facade over _core)"]
-            RS_SDK["Rust (webaiprovider Sync + AsyncClient)"]
-            JS_SDK["Node.js 18+ (webaiprovider WebAIProvider N-API + TS)"]
+            PY_SDK["Python 3.10+ (webai-provider thin facade over _core)"]
+            RS_SDK["Rust (webai-provider Sync + AsyncClient)"]
+            JS_SDK["Node.js 18+ (webai-provider WebAIProvider N-API + TS)"]
         end
         subgraph AuthAddons["Optional Desktop Add-ons (WP_BUILD_ADDONS)"]
             direction TB
             C_AUTH["C: libwebaiprovider_browser_auth"]
-            PY_AUTH["Python: webaiprovider-browser-auth"]
-            RS_AUTH["Rust: webaiprovider-browser-auth"]
-            JS_AUTH["Node.js: @webaiprovider/browser-auth"]
+            PY_AUTH["Python: webai-provider-browser-auth"]
+            RS_AUTH["Rust: webai-provider-browser-auth"]
+            JS_AUTH["Node.js: webai-provider-browser-auth"]
         end
     end
 
@@ -107,7 +107,7 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 | **[05 · Events, Transport, and Errors](events-transport-and-errors.md)** | Unified error taxonomy (`wp_status_t` → `WebAIProviderError` → `ErrorKind` → JS subclasses), C native transport & WebSocket, SSE/JSPB decoders, LZ4, `Retry-After`, custom C allocators, Python `EventBus`, and `SendTiming`. |
 | **[06 · Tools and Deep Research](tools-and-deep-research.md)** | Tool selection (`WP_TOOL_*` / `ToolKind` / `Tool`) and `research.cancel` across all 4 languages, plus Python `DeepResearchTool`, interactive plan approval (`start_research()`, `wait_research()`), and `Artifact`. |
 | **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `audio.limits` across all 4 languages, low-level WebSockets in C, and Python's `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`). |
-| **[08 · Quick API Reference](api-reference.md)** | Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webaiprovider`), Rust (`webaiprovider`), and Node.js (`webaiprovider` & `@webaiprovider/browser-auth`). |
+| **[08 · Quick API Reference](api-reference.md)** | Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`), and Node.js (`webai-provider` & `webai-provider-browser-auth`). |
 | **[09 · Native Core Architecture](native-core.md)** | Physical repository layout, strict C99 ABI & mobile add-on isolation rules, native concurrency parity, language binding layers, and PyPI/crates.io/npm packaging targets. |
 
 [Back to top](#contents)
@@ -116,9 +116,9 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 
 ## Surface Parity Across Languages (C, Python, Rust, Node.js)
 
-The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webaiprovider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
+The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webai-provider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
 
-| Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webaiprovider`) | Rust (`webaiprovider`) | Node.js (`webaiprovider`) |
+| Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webai-provider`) | Node.js (`webai-provider`) |
 | --- | --- | --- | --- | --- |
 | **Runtime, Account & Client Lifecycle** | `wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` (`verify_account`) | `Runtime`, `Account`, `Client`, `WebAIProvider` (`verifyAccount`) |
 | **Cookie Policy & SHA-256 Fingerprint** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
@@ -130,7 +130,7 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 | **Audio & Speech-to-Text** | `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,transcribe,transcribe_stream}` | `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `limits`) | `audio().{limits_info,open_stream,transcribe,transcribe_stream}` + `AudioStream` | `audio.{limits,openStream,transcribe,transcribeStream}` + `AudioStream` |
 | **Sentinel VM & SSE / JSPB / LZ4 Primitives** | `wp_sentinel_runtime_*`, `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `_core.SentinelRuntime`, `SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
 | **Low-Level HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `TransportConfig` + native `libcurl` engine | `ClientOptions` *(origin, proxy, timeouts, TLS)* | `ClientOptions` / `ProviderOptions` *(origin, proxy, timeouts, TLS)* |
-| **Browser Cookie Add-on (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) | `webaiprovider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()` | `webaiprovider-browser-auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) | `@webaiprovider/browser-auth` (`listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`) |
+| **Browser Cookie Add-on (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) | `webai-provider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()` | `webai-provider-browser-auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) | `webai-provider-browser-auth` (`listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`) |
 
 [Back to top](#contents)
 
@@ -166,11 +166,11 @@ Pick the binding and concurrency style that fits your host application:
 
 - **C99 (`libwebaiprovider`) & C++20 (`webaiprovider.hpp`):**
   Calls such as `wp_chats_send_stream()` drive non-blocking `libcurl` (`curl_multi_poll` + `curl_multi_wakeup`) on the caller thread and invoke your stream callback synchronously as frames decode. Live audio (`wp_audio_open_stream`) runs an internal non-blocking worker and delivers `wp_transcription_event_t` callbacks cleanly.
-- **Python (`webaiprovider`):**
+- **Python (`webai-provider`):**
   - *Thin Native Facade:* Both blocking (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) and `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) interfaces delegate all protocol execution, Sentinel PoW/VM, speech-to-text engines, HTTP/WebSocket transport, and decryption directly to the compiled `webaiprovider._core` and `webaiprovider_browser_auth._native` C extensions while preserving Python's full object model, typed exceptions, and `flowevent`-backed `EventBus` / `AsyncEventBus`.
-- **Rust (`webaiprovider`):**
+- **Rust (`webai-provider`):**
   Provides **both synchronous (`Client`, `AudioStream`) and runtime-agnostic asynchronous (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** thread-safe (`Send + Sync`) APIs with zero external async-runtime dependencies (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), fluent builders (`ChatSendBuilder` / `AsyncChatSendBuilder`), bundled `webaiprovider::sys`, and `Result<T, WebAIError>`. Because async futures depend only on `std`, `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops.
-- **Node.js (`webaiprovider`):**
+- **Node.js (`webai-provider`):**
   Exposes both low-level `Client` and high-level `WebAIProvider` (`EventEmitter` hooks, `AbortSignal`, `[Symbol.asyncDispose]`, `AudioStream`, `SentinelRuntime`, typed models, and credential stores). All native I/O executes asynchronously on Node's **libuv worker pool** via Node-API (`napi_async_work` + `napi_threadsafe_function` for chat and audio streams), keeping V8 completely non-blocking.
 
 [Back to top](#contents)

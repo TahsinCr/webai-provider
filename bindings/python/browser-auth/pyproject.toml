@@ -3,13 +3,13 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "webaiprovider-browser-auth"
+name = "webai-provider-browser-auth"
 version = "3.0.1"
-description = "Optional desktop browser profile and cookie extraction add-on for webaiprovider"
+description = "Optional desktop browser profile and cookie extraction add-on for webai-provider"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
-dependencies = ["webaiprovider>=3.0.1"]
+dependencies = ["webai-provider>=3.0.1"]
 
 [tool.setuptools]
 packages = ["webaiprovider_browser_auth"]

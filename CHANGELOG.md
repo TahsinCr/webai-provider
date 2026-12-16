@@ -16,7 +16,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
-- Standardized the Python PyPI distribution name from `webai-provider` to `webaiprovider` (`webaiprovider[browser-auth]`) across packaging manifests, CI/release workflows, and bilingual docs so all C, Python, Rust, and Node.js packages share the `webaiprovider` identifier.
+- Standardized all Python, Rust, and Node.js package distribution names across PyPI, crates.io, and npm to `webai-provider` and `webai-provider-browser-auth` (`webai-provider[browser-auth]`), preserving `webaiprovider` code/FFI namespaces (`libwebaiprovider`, `import webaiprovider`, `use webaiprovider::*`) while aligning CI, Trusted Publishing workflows, and bilingual docs.
 - Flattened `src/` by removing `src/browser_auth/README.md`, moving `src/browser_auth/browser_auth.cpp` to `src/browser_auth.cpp`, and moving all `src/core/*` modules directly under `src/` (updating CMake, `#include` paths, packaging manifests, Rust crate staging, and docs).
 - Converted `bindings/python/webaiprovider/` into a pure thin API facade over `webaiprovider._core` (`_native_adapter.py`) and `webaiprovider_browser_auth._native`, removing all duplicated pure-Python provider clients, HTTP/WebSocket transports, audio engines, Sentinel VM/solver code, browser SQLite/CDP/login implementations, and removing `curl-cffi`, `lz4`, and `browser-cookie3` dependencies while keeping the public Python API and `EventBus` completely unchanged.
 - Updated `MANIFEST.in`, `.github/workflows/ci.yml`, `.github/workflows/wheels.yml`, `README*.md`, and bilingual `docs/{en,tr}/*.md` to reflect native-required builds and full 4-language parity.

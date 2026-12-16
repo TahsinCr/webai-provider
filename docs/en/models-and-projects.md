@@ -43,7 +43,7 @@ send_opts.model = WP_STR_LIT("gpt-5");
 send_opts.effort = WP_STR_LIT("high");
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 from webaiprovider import ChatGPTWebAIProvider, Models, WebAIAccount, WebAIProviderType
@@ -63,7 +63,7 @@ with ChatGPTWebAIProvider(account) as provider:
     print(chat.ask("Summarize the key differences.", model=selection).text)
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 ```rust
 use webaiprovider::{AsyncChatSendOptions, ChatSendOptions, Client};
@@ -81,7 +81,7 @@ send_opts.effort = Some("high");
 // let async_opts = AsyncChatSendOptions::from(&send_opts);
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```js
 const modelsJson = await client.models.list(false); // true = force refresh
@@ -152,14 +152,14 @@ if (wp_projects_list_page(client, WP_STR_LIT(""), 20, &projects_json, &err) == W
 }
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 for proj in provider.projects.list(limit=20):
     print(proj.id, proj.title)
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 ```rust
 let projects_json = client.projects().list_page(None, 20)?;
@@ -168,7 +168,7 @@ let projects_json = client.projects().list_page(None, 20)?;
 println!("Projects: {projects_json}");
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```js
 const projectsJson = await client.projects.listPage("", 20);
@@ -238,8 +238,8 @@ with GeminiWebAIProvider(account) as provider:
 Project CRUD, project options, listing chats inside a project, and project attachments are also native across C, Rust, and Node.js:
 
 - **C (`C99 ABI`):** `wp_projects_{list_page,list_chats,options,get,create,update,delete}` and `wp_projects_attachments_{list,upload,delete}`
-- **Rust (`webaiprovider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (both sync `Client` and `AsyncClient`)
-- **Node.js (`webaiprovider`):** `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` and `project.listChats()` / `project.attachments.*`
+- **Rust (`webai-provider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (both sync `Client` and `AsyncClient`)
+- **Node.js (`webai-provider`):** `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` and `project.listChats()` / `project.attachments.*`
 
 [Back to top](#contents)
 

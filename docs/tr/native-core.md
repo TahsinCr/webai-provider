@@ -2,7 +2,7 @@
 
 # 09 · Yerel Çekirdek Mimarisi
 
-**WebAI Provider**; katı bir **C99 ABI sunan ortak C++20 yerel çekirdeği (`libwebaiprovider`)** etrafında yapılandırılmıştır. Üzerinde **C / C++20**, **Python** (`webaiprovider`), **Rust** (`webaiprovider`) ve **Node.js** (`webaiprovider`) için tam özellik denkliğine sahip, bir kez öğrenilip tüm dillerde aynı şekilde kullanılabilen ince SDK katmanları yer alır; masaüstü tarayıcı çerezleri ve etkileşimli giriş için ise `-DWP_BUILD_ADDONS` bayrağıyla ayrıştırılan isteğe bağlı **`browser-auth`** eklentileri bulunur.
+**WebAI Provider**; katı bir **C99 ABI sunan ortak C++20 yerel çekirdeği (`libwebaiprovider`)** etrafında yapılandırılmıştır. Üzerinde **C / C++20**, **Python** (`webai-provider`), **Rust** (`webai-provider`) ve **Node.js** (`webai-provider`) için tam özellik denkliğine sahip, bir kez öğrenilip tüm dillerde aynı şekilde kullanılabilen ince SDK katmanları yer alır; masaüstü tarayıcı çerezleri ve etkileşimli giriş için ise `-DWP_BUILD_ADDONS` bayrağıyla ayrıştırılan isteğe bağlı **`browser-auth`** eklentileri bulunur.
 
 ---
 
@@ -20,9 +20,9 @@
 
 ```text
 webapi-provider/
-├── pyproject.toml / setup.py     # Kök Python paketi (`webaiprovider`) + `_core` C99 köprüsü
-├── Cargo.toml                    # Kök Rust çalışma alanı (`webaiprovider`, `webaiprovider-browser-auth`)
-├── package.json / binding.gyp    # Kök Node.js paketi (`webaiprovider`) + Node-API C99 eklentisi
+├── pyproject.toml / setup.py     # Kök Python paketi (`webai-provider`) + `_core` C99 köprüsü
+├── Cargo.toml                    # Kök Rust çalışma alanı (`webai-provider`, `webai-provider-browser-auth`)
+├── package.json / binding.gyp    # Kök Node.js paketi (`webai-provider`) + Node-API C99 eklentisi
 ├── include/
 │   └── webaiprovider/            # Saf C99 ABI (`abi.h`, `errors.h`, `types.h`, `transport.h`, `webaiprovider.h`, `browser_auth.h`) + C++20 RAII (`webaiprovider.hpp`)
 ├── src/
@@ -37,15 +37,15 @@ webapi-provider/
 ├── bindings/
 │   ├── python/
 │   │   ├── webaiprovider/        # İnce Python senkron/asenkron OOP cephesi + EventBus + `_native_adapter.py` ve C99 `_core.c`
-│   │   ├── browser-auth/         # İsteğe bağlı `webaiprovider-browser-auth` CPython C99 uzantısı (`login_interactive` dahil)
+│   │   ├── browser-auth/         # İsteğe bağlı `webai-provider-browser-auth` CPython C99 uzantısı (`login_interactive` dahil)
 │   │   └── tests/                # Python arayüz, sözleşme, tipleme ve isteğe bağlı canlı API test paketleri
 │   ├── rust/
 │   │   ├── webaiprovider/        # Tek crate senkron & motordan bağımsız asenkron Rust SDK + AudioStream + SentinelRuntime + `sys` FFI
-│   │   ├── browser-auth/         # İsteğe bağlı senkron & asenkron `webaiprovider-browser-auth` crate’i (`login_interactive`)
+│   │   ├── browser-auth/         # İsteğe bağlı senkron & asenkron `webai-provider-browser-auth` crate’i (`login_interactive`)
 │   │   └── tests/                # Rust çalışma alanı entegrasyon testleri (`integration.rs`)
 │   └── nodejs/
 │       ├── webaiprovider/        # Saf C99 Node-API v8 bağlaması (`wp_napi.c`, `index.js`, `models.js`, `errors.js`, `index.d.ts`)
-│       ├── browser-auth/         # İsteğe bağlı `@webaiprovider/browser-auth` Node-API paketi (`loginInteractive`)
+│       ├── browser-auth/         # İsteğe bağlı `webai-provider-browser-auth` Node-API paketi (`loginInteractive`)
 │       └── tests/                # Node.js test paketi (`webaiprovider.test.mjs`, `browser_auth.test.mjs`)
 ├── docs/
 │   ├── en/                       # İngilizce çok dilli rehberler (`01`..`09`)
@@ -103,9 +103,9 @@ Python tarafındaki (`flowcoord` / `flowpipeline`) eşzamanlılık ve akış gar
 
 ## Çok Dilli Yayın Hedefleri
 
-- **Python (`PyPI`):** Kök `pyproject.toml` + `setup.py` üzerinden `webaiprovider` (isteğe bağlı `_core` ve Sentinel `_native` uzantılarıyla); `bindings/python/browser-auth/` üzerinden `webaiprovider-browser-auth`.
-- **Rust (`crates.io`):** Kök `Cargo.toml` çalışma alanı üzerinden `webaiprovider` (gömülü `sys` FFI dahil) ve `webaiprovider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
-- **Node.js (`npm`):** Kök `package.json` + `binding.gyp` üzerinden `webaiprovider`; `bindings/nodejs/browser-auth/` üzerinden `@webaiprovider/browser-auth`.
+- **Python (`PyPI`):** Kök `pyproject.toml` + `setup.py` üzerinden `webai-provider` (isteğe bağlı `_core` ve Sentinel `_native` uzantılarıyla); `bindings/python/browser-auth/` üzerinden `webai-provider-browser-auth`.
+- **Rust (`crates.io`):** Kök `Cargo.toml` çalışma alanı üzerinden `webai-provider` (`webaiprovider` + gömülü `sys` FFI dahil) ve `webai-provider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
+- **Node.js (`npm`):** Kök `package.json` + `binding.gyp` üzerinden `webai-provider`; `bindings/nodejs/browser-auth/` üzerinden `webai-provider-browser-auth`.
 
 [Yukarı dön](#konu-dizini)
 

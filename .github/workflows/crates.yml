@@ -33,8 +33,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           EXPECTED="${RELEASE_TAG#v}"
-          grep -q "^version = \"${EXPECTED}\"$" dist/crates/webaiprovider/Cargo.toml
-          grep -q "^version = \"${EXPECTED}\"$" dist/crates/webaiprovider-browser-auth/Cargo.toml
+          grep -q "^version = \"${EXPECTED}\"$" dist/crates/webai-provider/Cargo.toml
+          grep -q "^version = \"${EXPECTED}\"$" dist/crates/webai-provider-browser-auth/Cargo.toml
 
   publish:
     name: Publish to crates.io
@@ -60,21 +60,21 @@ jobs:
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
-      - name: Publish webaiprovider crate
+      - name: Publish webai-provider crate
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
-          cargo publish --manifest-path dist/crates/webaiprovider/Cargo.toml --allow-dirty
+          cargo publish --manifest-path dist/crates/webai-provider/Cargo.toml --allow-dirty
 
-      - name: Publish webaiprovider-browser-auth crate
+      - name: Publish webai-provider-browser-auth crate
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           for attempt in 1 2 3 4 5; do
-            if cargo publish --manifest-path dist/crates/webaiprovider-browser-auth/Cargo.toml --allow-dirty; then
+            if cargo publish --manifest-path dist/crates/webai-provider-browser-auth/Cargo.toml --allow-dirty; then
               exit 0
             fi
-            echo "Waiting for crates.io index to propagate webaiprovider (attempt ${attempt}/5)..."
+            echo "Waiting for crates.io index to propagate webai-provider (attempt ${attempt}/5)..."
             sleep 15
           done
           exit 1

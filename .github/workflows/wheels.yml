@@ -30,13 +30,13 @@ jobs:
       - run: python -m twine check dist/* dist-browser-auth/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webaiprovider-sdist
+          name: webai-provider-sdist
           path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webaiprovider-browser-auth-sdist
+          name: webai-provider-browser-auth-sdist
           path: dist-browser-auth/*.tar.gz
           if-no-files-found: error
           retention-days: 14
@@ -150,10 +150,10 @@ jobs:
           $libDir = "$inst\lib".Replace("\", "/")
           "CIBW_ENVIRONMENT_WINDOWS=WP_ALLOW_FETCH_DEPS=1 WP_REQUIRE_NATIVE=1 WP_CORE_LIB_DIR=$coreDir WP_EXTRA_INCLUDE_DIRS=$incDir WP_EXTRA_LIB_DIRS=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Build and test webaiprovider wheels
+      - name: Build and test webai-provider wheels
         run: pipx run cibuildwheel==4.3.5 --output-dir wheelhouse
 
-      - name: Build and test webaiprovider-browser-auth wheels
+      - name: Build and test webai-provider-browser-auth wheels
         env:
           CIBW_TEST_COMMAND_LINUX: >-
             python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
@@ -165,14 +165,14 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webaiprovider-${{ matrix.target }}
+          name: webai-provider-${{ matrix.target }}
           path: wheelhouse/*.whl
           if-no-files-found: error
           retention-days: 14
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webaiprovider-browser-auth-${{ matrix.target }}
+          name: webai-provider-browser-auth-${{ matrix.target }}
           path: wheelhouse-browser-auth/*.whl
           if-no-files-found: error
           retention-days: 14

@@ -67,7 +67,7 @@ fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str)
     let status = cfg.status().expect("failed to invoke cmake");
     assert!(
         status.success(),
-        "cmake configure failed for webaiprovider-browser-auth"
+        "cmake configure failed for webai-provider-browser-auth"
     );
 
     let build_status = Command::new("cmake")

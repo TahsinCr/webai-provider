@@ -28,7 +28,7 @@ Options:
   --c        Run C/C++ tests
   --python   Run Python offline tests
   --rust     Run Rust workspace tests
-  --node     Run Node.js and @webaiprovider/browser-auth tests
+  --node     Run Node.js and webai-provider-browser-auth tests
   --asan     Run the C/C++ suite with the debug-asan preset
   -h, --help Show this help message
 EOF

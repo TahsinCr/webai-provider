@@ -1,4 +1,4 @@
-"""Optional desktop browser profile and cookie extraction add-on for ``webaiprovider``."""
+"""Optional desktop browser profile and cookie extraction add-on for ``webai-provider``."""
 
 from __future__ import annotations
 

@@ -14,5 +14,5 @@ name = "integration"
 path = "integration.rs"
 
 [dev-dependencies]
-webaiprovider = { path = "../webaiprovider" }
-webaiprovider-browser-auth = { path = "../browser-auth" }
+webaiprovider = { package = "webai-provider", path = "../webaiprovider" }
+webaiprovider_browser_auth = { package = "webai-provider-browser-auth", path = "../browser-auth" }

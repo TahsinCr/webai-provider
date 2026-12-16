@@ -2,7 +2,7 @@
 
 # 09 · Native Core Architecture
 
-**WebAI Provider** is organized around a shared **C++20 engine exposing a strict C99 ABI (`libwebaiprovider`)** paired with thin, idiomatic, learn-once SDKs across **C / C++20**, **Python** (`webaiprovider`), **Rust** (`webaiprovider`), and **Node.js** (`webaiprovider`), plus optional desktop **`browser-auth`** add-ons isolated behind `-DWP_BUILD_ADDONS`.
+**WebAI Provider** is organized around a shared **C++20 engine exposing a strict C99 ABI (`libwebaiprovider`)** paired with thin, idiomatic, learn-once SDKs across **C / C++20**, **Python** (`webai-provider`), **Rust** (`webai-provider`), and **Node.js** (`webai-provider`), plus optional desktop **`browser-auth`** add-ons isolated behind `-DWP_BUILD_ADDONS`.
 
 ---
 
@@ -20,9 +20,9 @@
 
 ```text
 webapi-provider/
-├── pyproject.toml / setup.py     # Root Python core package (`webaiprovider`) + `_core` C99 bridge
-├── Cargo.toml                    # Root Rust workspace (`webaiprovider`, `webaiprovider-browser-auth`)
-├── package.json / binding.gyp    # Root Node.js core package (`webaiprovider`) + Node-API C99 addon
+├── pyproject.toml / setup.py     # Root Python core package (`webai-provider`) + `_core` C99 bridge
+├── Cargo.toml                    # Root Rust workspace (`webai-provider`, `webai-provider-browser-auth`)
+├── package.json / binding.gyp    # Root Node.js core package (`webai-provider`) + Node-API C99 addon
 ├── include/
 │   └── webaiprovider/            # Pure C99 ABI (`abi.h`, `errors.h`, `types.h`, `transport.h`, `webaiprovider.h`, `browser_auth.h`) + C++20 RAII (`webaiprovider.hpp`)
 ├── src/
@@ -37,15 +37,15 @@ webapi-provider/
 ├── bindings/
 │   ├── python/
 │   │   ├── webaiprovider/        # Thin Python sync/async OOP facade + EventBus + `_native_adapter.py` & C99 `_core.c`
-│   │   ├── browser-auth/         # Optional `webaiprovider-browser-auth` CPython C99 extension (`login_interactive` included)
+│   │   ├── browser-auth/         # Optional `webai-provider-browser-auth` CPython C99 extension (`login_interactive` included)
 │   │   └── tests/                # Python interface, contract, typing, and opt-in live test suites
 │   ├── rust/
 │   │   ├── webaiprovider/        # Flat sync & runtime-agnostic async Rust SDK + AudioStream + SentinelRuntime + `sys` FFI
-│   │   ├── browser-auth/         # Optional sync & async `webaiprovider-browser-auth` Rust crate (`login_interactive`)
+│   │   ├── browser-auth/         # Optional sync & async `webai-provider-browser-auth` Rust crate (`login_interactive`)
 │   │   └── tests/                # Rust workspace integration tests (`integration.rs`)
 │   └── nodejs/
 │       ├── webaiprovider/        # Pure-C99 Node-API v8 binding (`wp_napi.c`, `index.js`, `models.js`, `errors.js`, `index.d.ts`)
-│       ├── browser-auth/         # Optional `@webaiprovider/browser-auth` Node-API package (`loginInteractive`)
+│       ├── browser-auth/         # Optional `webai-provider-browser-auth` Node-API package (`loginInteractive`)
 │       └── tests/                # Node.js test suite (`webaiprovider.test.mjs`, `browser_auth.test.mjs`)
 ├── docs/
 │   ├── en/                       # English multi-language guides (`01`..`09`)
@@ -103,9 +103,9 @@ Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mi
 
 ## Multi-Language Publishing Targets
 
-- **Python (`PyPI`):** Root `pyproject.toml` + `setup.py` builds `webaiprovider` (including optional `_core` and Sentinel `_native` extensions); `bindings/python/browser-auth/` packages `webaiprovider-browser-auth`.
-- **Rust (`crates.io`):** Root `Cargo.toml` workspace publishes `webaiprovider` (with bundled `sys` FFI) and `webaiprovider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
-- **Node.js (`npm`):** Root `package.json` + `binding.gyp` packages `webaiprovider`; `bindings/nodejs/browser-auth/` packages `@webaiprovider/browser-auth`.
+- **Python (`PyPI`):** Root `pyproject.toml` + `setup.py` builds `webai-provider` (including optional `_core` and Sentinel `_native` extensions); `bindings/python/browser-auth/` packages `webai-provider-browser-auth`.
+- **Rust (`crates.io`):** Root `Cargo.toml` workspace publishes `webai-provider` (exposing `webaiprovider` + bundled `sys` FFI) and `webai-provider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
+- **Node.js (`npm`):** Root `package.json` + `binding.gyp` packages `webai-provider`; `bindings/nodejs/browser-auth/` packages `webai-provider-browser-auth`.
 
 [Back to top](#contents)
 

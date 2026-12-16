@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "webaiprovider"
+name = "webai-provider"
 dynamic = ["version"]
 description = "Independent Python clients for ChatGPT, Gemini, Claude and Grok web sessions"
 requires-python = ">=3.10"
@@ -34,7 +34,7 @@ Changelog = "https://github.com/TahsinCr/webai-provider/blob/main/CHANGELOG.md"
 Issues = "https://github.com/TahsinCr/webai-provider/issues"
 
 [project.optional-dependencies]
-browser-auth = ["webaiprovider-browser-auth>=3.0.1"]
+browser-auth = ["webai-provider-browser-auth>=3.0.1"]
 dev = ["build>=1,<2", "ruff>=0.11,<1", "twine>=6,<7"]
 
 [tool.ruff]

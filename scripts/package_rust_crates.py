@@ -46,14 +46,14 @@ def stage_crates(out_dir: Path) -> tuple[Path, Path]:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    core_stage = out_dir / "webaiprovider"
+    core_stage = out_dir / "webai-provider"
     _copy_tree(RUST_DIR / "webaiprovider", core_stage)
     for root_file in ("README.md", "LICENSE", "COPYRIGHT"):
         shutil.copy2(ROOT / root_file, core_stage / root_file)
     _stage_common_vendor(core_stage / "vendor", include_browser_auth=False)
     _patch_cargo_toml(core_stage / "Cargo.toml")
 
-    auth_stage = out_dir / "webaiprovider-browser-auth"
+    auth_stage = out_dir / "webai-provider-browser-auth"
     _copy_tree(RUST_DIR / "browser-auth", auth_stage)
     for root_file in ("README.md", "LICENSE", "COPYRIGHT"):
         shutil.copy2(ROOT / root_file, auth_stage / root_file)
@@ -75,7 +75,7 @@ def main() -> int:
     parser.add_argument(
         "--require-auth-package",
         action="store_true",
-        help="Fail if webaiprovider-browser-auth cannot resolve webaiprovider from crates.io yet",
+        help="Fail if webai-provider-browser-auth cannot resolve webai-provider from crates.io yet",
     )
     args = parser.parse_args()
 
@@ -106,7 +106,7 @@ def main() -> int:
         )
         if auth_res.returncode != 0:
             print(
-                "Note: skipped packaging webaiprovider-browser-auth until webaiprovider is published on crates.io."
+                "Note: skipped packaging webai-provider-browser-auth until webai-provider is published on crates.io."
             )
         else:
             print("Created both .crate archives successfully.")

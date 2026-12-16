@@ -79,7 +79,7 @@ void send_chat_message(wp_client_t *client, wp_cancel_token_t *cancel) {
 }
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 import asyncio
@@ -127,7 +127,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 Senkron (`Client`) ve motordan bağımsız asenkron (`AsyncClient` / `ChatStream` — erken `drop` veya `cancel()` soketi anında iptal eder):
 
@@ -186,12 +186,12 @@ pub async fn run_stream_async(client: &AsyncClient) -> webaiprovider::Result<()>
 
 > **Geri çağırma polaritesi:** C’de `wp_stream_event_cb` devam etmek için `0`, durmak için sıfır dışı döndürür. Rust `FnMut(StreamEvent) -> bool` kapanışında ise devam etmek için `true`, kesmek için `false` döndürülür.
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 Node.js, libuv arka plan akışı üzerinde **iki** kullanım biçimi sunar (`async function* stream()` ve `TimingSnapshot` döndüren `sendStream`):
 
 ```js
-import { StreamEventKind, ToolKind } from "webaiprovider";
+import { StreamEventKind, ToolKind } from "webai-provider";
 
 // Seçenek A: async iterator (`for await`)
 for await (const ev of client.chats.stream("Sıfır kopyalamalı frame çözümlemeyi özetle.", {
@@ -259,9 +259,9 @@ C, Rust ve Node.js hiyerarşik `CancelToken` ağaçlarını `curl_multi_wakeup()
   /* Başka bir thread üzerinden iptal: */
   wp_cancel_token_cancel(parent); /* alt token'ı da işaretler ve libcurl'ü uyandırır */
   ```
-- **Python (`webaiprovider`):** `operation.cancel()` çağırın (veya `operation.stream()` döngüsünden `break` ile erken çıkın). `async` kodda iptalden sonra `operation` tamamlamasını bekleyin (`await`).
-- **Rust (`webaiprovider`):** `let parent = CancelToken::new()?; let child = parent.child()?; parent.cancel();`
-- **Node.js (`webaiprovider`):** `const token = new CancelToken(); setTimeout(() => token.cancel(), 5000);`
+- **Python (`webai-provider`):** `operation.cancel()` çağırın (veya `operation.stream()` döngüsünden `break` ile erken çıkın). `async` kodda iptalden sonra `operation` tamamlamasını bekleyin (`await`).
+- **Rust (`webai-provider`):** `let parent = CancelToken::new()?; let child = parent.child()?; parent.cancel();`
+- **Node.js (`webai-provider`):** `const token = new CancelToken(); setTimeout(() => token.cancel(), 5000);`
 
 > **Not:** İstemci tarafında akış kesilse bile sunucuya ulaşmış bir istem sunucu geçmişine yazılmış olabilir.
 
@@ -298,7 +298,7 @@ if (wp_chats_branch(client, WP_STR_LIT("<chat_id>"), WP_STR_LIT("<msg_id>"), &br
 wp_chats_delete(client, WP_STR_LIT("<chat_id>"), &err);
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 recent = await provider.chats.list(limit=20, include_projects=True)
@@ -308,7 +308,7 @@ branched = await chat.branch(responses[-1].remote_id, title="Alternatif Dal")
 await chat.delete()
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 Senkron (`Client`) ve `.await` ekleyen birebir aynı `AsyncClient` metotları:
 
@@ -327,7 +327,7 @@ client.chats().delete("<chat_id>")?;
 // async_client.chats().delete("<chat_id>").await?;
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```js
 const pageJson = await client.chats.listPage("", 20);

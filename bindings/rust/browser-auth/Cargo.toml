@@ -1,10 +1,10 @@
 [package]
-name = "webaiprovider-browser-auth"
+name = "webai-provider-browser-auth"
 version = "3.0.1"
 edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/TahsinCr/webai-provider"
-description = "Optional desktop browser profile and cookie extraction add-on for webaiprovider"
+description = "Optional desktop browser profile and cookie extraction add-on for webai-provider"
 keywords = ["chatgpt", "claude", "gemini", "grok", "cookies"]
 categories = ["api-bindings", "authentication"]
 build = "build.rs"
@@ -14,4 +14,4 @@ name = "webaiprovider_browser_auth"
 path = "lib.rs"
 
 [dependencies]
-webaiprovider = { path = "../webaiprovider", version = "3.0.1" }
+webaiprovider = { package = "webai-provider", path = "../webaiprovider", version = "3.0.1" }

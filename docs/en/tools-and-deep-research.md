@@ -57,7 +57,7 @@ wp_chats_send_stream(client, &opts, stream_cb, NULL, &timing, &err);
 wp_research_cancel(client, WP_STR_LIT("<session_id>"), &err);
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 response = await chat.ask(
@@ -69,7 +69,7 @@ response = await chat.ask(
 await response.cancel_research()
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 ```rust
 use webaiprovider::{AsyncChatSendOptions, ChatSendOptions, StreamEventKind, ToolKind};
@@ -96,10 +96,10 @@ client.research().cancel("<session_id>")?;
 // async_client.research().cancel("<session_id>").await?;
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```js
-import { StreamEventKind, ToolKind } from "webaiprovider";
+import { StreamEventKind, ToolKind } from "webai-provider";
 
 for await (const ev of client.chats.stream("Summarize WASI 0.2 with citations.", {
   tool: ToolKind.WebSearch,
@@ -270,13 +270,13 @@ response = await op.wait()
 The full Deep Research lifecycle (`start` → `approve` → `poll` → `cancel`) plus per-turn `tool_timeout_ms` runs in `libwebaiprovider` across all bindings:
 
 - **C (`C99 ABI`):** `wp_research_start(client, prompt, chat_id, model_id, cancel_tok, &session_json, &err)`, `wp_research_approve(...)`, `wp_research_poll(...)`, `wp_research_cancel(...)`
-- **Rust (`webaiprovider`):**
+- **Rust (`webai-provider`):**
   ```rust
   let session = async_client.research().start("Compare async engines", None, None, None).await?;
   let approved = async_client.research().approve(&session.session_id, Some(&session.chat_id), None).await?;
   let updated = async_client.research().poll(&approved.session_id, Some(&approved.chat_id), None).await?;
   ```
-- **Node.js (`webaiprovider`):**
+- **Node.js (`webai-provider`):**
   ```ts
   const session = await provider.research.start("Compare async engines");
   const approved = await provider.research.approve(session.sessionId, { chatId: session.chatId });

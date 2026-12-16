@@ -35,11 +35,11 @@ def _require_browser_auth() -> Any:
         import webaiprovider_browser_auth as ba
     except ImportError:
         raise ProfileDependencyError(
-            "Install 'webaiprovider[browser-auth]' (or build webaiprovider-browser-auth) for browser authentication."
+            "Install 'webai-provider[browser-auth]' (or build webai-provider-browser-auth) for browser authentication."
         ) from None
     if not ba.has_native_addon():
         raise ProfileDependencyError(
-            "webaiprovider_browser_auth native addon is missing; rebuild webaiprovider-browser-auth."
+            "webaiprovider_browser_auth native addon is missing; rebuild webai-provider-browser-auth."
         )
     return ba
 

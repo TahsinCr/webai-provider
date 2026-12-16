@@ -40,7 +40,7 @@ Every binding maps failures into the same canonical domain taxonomy carrying dia
 
 ### Safe Mutation & Rate-Limit Recovery Rule
 
-> **No blind mutation retries:** Neither `libwebaiprovider` nor `webaiprovider` ever auto-retries HTTP `429` (`RateLimited`) or `POST` chat/project mutations. Only idempotent `GET` reads retry transient connection hiccups. Before re-sending a prompt after a failure, inspect `message_submitted` (`WP_TRISTATE_FALSE` / `False` / `Some(false)` / `false`) or catch `RequestNotSentError`.
+> **No blind mutation retries:** Neither `libwebaiprovider` nor `webai-provider` ever auto-retries HTTP `429` (`RateLimited`) or `POST` chat/project mutations. Only idempotent `GET` reads retry transient connection hiccups. Before re-sending a prompt after a failure, inspect `message_submitted` (`WP_TRISTATE_FALSE` / `False` / `Some(false)` / `false`) or catch `RequestNotSentError`.
 
 #### 1. C (`C99 ABI`)
 
@@ -58,7 +58,7 @@ if (rc == WP_ERR_RATE_LIMITED && err.retry_after_ms >= 0 && err.message_submitte
 wp_error_reset(&err);
 ```
 
-#### 2. Python (`webaiprovider`)
+#### 2. Python (`webai-provider`)
 
 ```python
 from webaiprovider import AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError
@@ -76,7 +76,7 @@ except FeatureUnavailable as err:
     print(f"Unsupported capability: {err.capability.value}")
 ```
 
-#### 3. Rust (`webaiprovider`)
+#### 3. Rust (`webai-provider`)
 
 ```rust
 use webaiprovider::ErrorKind;
@@ -94,10 +94,10 @@ if let Err(err) = client.chats().send_stream("Hello", &opts, |_| true) {
 }
 ```
 
-#### 4. Node.js (`webaiprovider`)
+#### 4. Node.js (`webai-provider`)
 
 ```js
-import { AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError } from "webaiprovider";
+import { AccountPaused, FeatureUnavailable, RateLimited, RequestNotSentError } from "webai-provider";
 
 try {
   for await (const ev of client.chats.stream("Hello")) { /* ... */ }
@@ -237,7 +237,7 @@ for frame in sse.feed(b"\ndata: hello\n\n", true)? {
 #### 4. Node.js (`webaiprovider.SseDecoder`)
 
 ```js
-import { SseDecoder } from "webaiprovider";
+import { SseDecoder } from "webai-provider";
 
 const sse = new SseDecoder({ maxEventBytes: 2_000_000, maxDataLines: 65_536, strictUtf8: false });
 sse.feed(Buffer.from("\ufeffevent: delta\r"), false);

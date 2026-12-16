@@ -36,14 +36,14 @@ if (wp_audio_limits(client, &limits_json, &err) == WP_OK) {
 }
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 limits = provider.audio.limits  # AudioLimits dataclass
 print(limits.formats, limits.default_sample_rate, limits.max_duration_seconds, limits.max_bytes)
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 ```rust
 let limits = client.audio().limits_info()?;
@@ -52,7 +52,7 @@ let limits = client.audio().limits_info()?;
 println!("Formats: {:?}, default rate: {}", limits.supported_formats, limits.default_sample_rate);
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```js
 const limits = await provider.audio.limits();
@@ -90,14 +90,14 @@ wp_audio_stream_finish(stream, &result_json, &err);
 wp_audio_stream_destroy(stream);
 ```
 
-### 2. Python (`webaiprovider`)
+### 2. Python (`webai-provider`)
 
 ```python
 result = await provider.audio.transcribe(Path("voice-note.wav"), language="en")
 print(result.text)
 ```
 
-### 3. Rust (`webaiprovider`)
+### 3. Rust (`webai-provider`)
 
 ```rust
 use webaiprovider::{AudioConfig, AudioFormat};
@@ -112,10 +112,10 @@ stream.push(&pcm_chunk).await?;
 let final_res = stream.finish().await?;
 ```
 
-### 4. Node.js (`webaiprovider`)
+### 4. Node.js (`webai-provider`)
 
 ```ts
-import { AudioFormat, TranscriptionEventKind } from "webaiprovider";
+import { AudioFormat, TranscriptionEventKind } from "webai-provider";
 
 const res = await provider.audio.transcribe(wavBytes, { format: AudioFormat.Wav, languageHint: "en" });
 console.log(res.text);

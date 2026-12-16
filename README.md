@@ -33,9 +33,9 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 | Language | Core Package | Desktop `browser-auth` Add-on | Runtime / Standard |
 | --- | --- | --- | --- |
 | **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
-| **Python** | [`webaiprovider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
-| **Rust** | [`webaiprovider`][cargo-url] *(crates.io)* | [`webaiprovider-browser-auth`][cargo-auth-url] | Rust 2021 (sync & runtime-agnostic async) |
-| **Node.js** | [`webaiprovider`][npm-url] *(npm)* | [`@webaiprovider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
+| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webai-provider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
+| **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (sync & runtime-agnostic async) |
+| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
 > **[English documentation][docs]** · **[Türkçe belgeler][docs-tr]** — installation guides, streaming, models, projects, [tools & deep research][tools-docs], [audio & speech-to-text][audio-docs], and the full multi-language API reference in **C → Python → Rust → Node.js** order.
 
@@ -56,17 +56,17 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 ### 2. Python
 
 ```bash
-pip install webaiprovider
+pip install webai-provider
 # Optional native desktop browser profile & cookie extraction add-on:
-pip install "webaiprovider[browser-auth]"
+pip install "webai-provider[browser-auth]"
 ```
 
 ### 3. Rust
 
 ```bash
-cargo add webaiprovider
+cargo add webai-provider
 # Optional desktop browser cookie & CDP extraction crate:
-cargo add webaiprovider-browser-auth
+cargo add webai-provider-browser-auth
 ```
 
 ### 4. Node.js
@@ -74,9 +74,9 @@ cargo add webaiprovider-browser-auth
 Ships with prebuilt N-API binaries for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (with automatic CMake source fallback):
 
 ```bash
-npm install webaiprovider
+npm install webai-provider
 # Optional desktop browser cookie & CDP extraction add-on:
-npm install @webaiprovider/browser-auth
+npm install webai-provider-browser-auth
 ```
 
 ---
@@ -171,7 +171,7 @@ asyncio.run(main())
 
 For blocking code, `ChatGPTWebAIProvider(account)` executes directly on the calling thread without spawning a background event loop.
 
-### Rust (`webaiprovider` + `webaiprovider-browser-auth`)
+### Rust (`webai-provider` + `webai-provider-browser-auth`)
 
 ```rust
 use webaiprovider::{Account, AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
@@ -204,10 +204,10 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webaiprovider` + `@webaiprovider/browser-auth`)
+### Node.js (`webai-provider` + `webai-provider-browser-auth`)
 
 ```ts
-import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
+import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webai-provider";
 
 // Optional: inspect detected profiles (`await Account.listProfiles("firefox")`)
 const _profiles = await Account.listProfiles();
@@ -246,7 +246,7 @@ See [Native Core Architecture][arch-docs] and [Events, Transport, and Errors][ev
 - Browser credentials are read strictly locally; no credentials or messages are sent to any third-party backend.
 - Keep cookie files (`FileCredentialStore` writes `0o600` atomically) and tokens out of logs and source control.
 - Downloaders and transports validate public destinations, pin resolved DNS addresses, and reject redirects (`3xx`).
-- Neither `libwebaiprovider` nor `webaiprovider` blindly retries `HTTP 429` (`RateLimited`) or `POST` mutations; check `message_submitted == false` / `RequestNotSentError` before retrying.
+- Neither `libwebaiprovider` nor `webai-provider` blindly retries `HTTP 429` (`RateLimited`) or `POST` mutations; check `message_submitted == false` / `RequestNotSentError` before retrying.
 
 ---
 
@@ -277,7 +277,7 @@ For the offline pure-C99 performance & invariant suite, see [benchmarks/README.m
 
 - **Native Core (`libwebaiprovider`):** C99/C++20, `libcurl` (or `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(no SQLite dependency)*.
 - **Desktop `browser-auth` Add-ons (`webaiprovider_browser_auth`):** `sqlite3` — used **solely** by the optional desktop add-on to read local Chromium/Firefox browser cookie databases *(omitted when `WP_BUILD_ADDONS=OFF`)*.
-- **Python (`webaiprovider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webaiprovider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
+- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webai-provider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
 
 Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyright].
 
@@ -286,9 +286,9 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [rust-shield]: https://img.shields.io/badge/Rust-2021-CE422B?style=for-the-badge&logo=rust&logoColor=white
 [python-shield]: https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white
 [node-shield]: https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white
-[cargo-shield]: https://img.shields.io/crates/v/webaiprovider?label=Cargo&style=for-the-badge&logo=rust&logoColor=white&color=CE422B
-[pypi-shield]: https://img.shields.io/pypi/v/webaiprovider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
-[npm-shield]: https://img.shields.io/npm/v/webaiprovider?label=npm&style=for-the-badge&logo=npm&logoColor=white&color=CB3837
+[cargo-shield]: https://img.shields.io/crates/v/webai-provider?label=Cargo&style=for-the-badge&logo=rust&logoColor=white&color=CE422B
+[pypi-shield]: https://img.shields.io/pypi/v/webai-provider?label=PyPI&style=for-the-badge&logo=pypi&logoColor=white&color=3776AB
+[npm-shield]: https://img.shields.io/npm/v/webai-provider?label=npm&style=for-the-badge&logo=npm&logoColor=white&color=CB3837
 [ts-shield]: https://img.shields.io/badge/Types-TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white
 [license-shield]: https://img.shields.io/badge/License-GPL--3.0--only-007EC6?style=for-the-badge
 [sponsor-shield]: https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white
@@ -297,12 +297,12 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [rust-url]: https://www.rust-lang.org/
 [python-url]: https://www.python.org/downloads/
 [node-url]: https://nodejs.org/
-[cargo-url]: https://crates.io/crates/webaiprovider
-[cargo-auth-url]: https://crates.io/crates/webaiprovider-browser-auth
-[pypi-url]: https://pypi.org/project/webaiprovider/
-[pypi-auth-url]: https://pypi.org/project/webaiprovider-browser-auth/
-[npm-url]: https://www.npmjs.com/package/webaiprovider
-[npm-auth-url]: https://www.npmjs.com/package/@webaiprovider/browser-auth
+[cargo-url]: https://crates.io/crates/webai-provider
+[cargo-auth-url]: https://crates.io/crates/webai-provider-browser-auth
+[pypi-url]: https://pypi.org/project/webai-provider/
+[pypi-auth-url]: https://pypi.org/project/webai-provider-browser-auth/
+[npm-url]: https://www.npmjs.com/package/webai-provider
+[npm-auth-url]: https://www.npmjs.com/package/webai-provider-browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr
 
 [readme-tr]: README-TR.md

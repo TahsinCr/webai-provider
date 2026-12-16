@@ -6,7 +6,7 @@
         "wp_napi.c"
       ],
       "include_dirs": [
-        "<!(node -e \"const fs=require('fs'),path=require('path');if(fs.existsSync('../../../include/webaiprovider/abi.h')){console.log('../../../include');}else{console.log(path.join(path.dirname(require.resolve('webaiprovider/package.json')),'include'));}\")",
+        "<!(node -e \"const fs=require('fs'),path=require('path');if(fs.existsSync('../../../include/webaiprovider/abi.h')){console.log('../../../include');}else{console.log(path.join(path.dirname(require.resolve('webai-provider/package.json')),'include'));}\")",
         "<!@(node -e \"console.log((process.env.WP_EXTRA_INCLUDE_DIRS||'').split(process.platform==='win32'?';':':').filter(Boolean).join('\\n'))\")"
       ],
       "defines": [

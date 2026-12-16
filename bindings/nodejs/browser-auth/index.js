@@ -4,7 +4,7 @@ const path = require("node:path");
 const { existsSync } = require("node:fs");
 const { translateNativeError } = existsSync(path.join(__dirname, "../webaiprovider/errors.js"))
   ? require("../webaiprovider/errors")
-  : require("webaiprovider/errors");
+  : require("webai-provider/errors");
 
 const native = (() => {
   const candidates = [
