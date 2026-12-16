@@ -35,7 +35,7 @@
 | **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
 | **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webai-provider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync и `asyncio`) |
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (sync и runtime-agnostic async) |
-| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
+| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`@webai-provider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
 > **[Документация (EN)][docs]** · **[Документация (TR)][docs-tr]** — установка и сборка, стриминг, модели, проекты, [инструменты и Deep Research][tools-docs], [распознавание речи][audio-docs] и справочник API для **C, Python, Rust и Node.js**.
 
@@ -76,7 +76,7 @@ cargo add webai-provider-browser-auth
 ```bash
 npm install webai-provider
 # Опциональный десктопный модуль чтения cookies и CDP:
-npm install webai-provider-browser-auth
+npm install @webai-provider/browser-auth
 ```
 
 ---
@@ -204,7 +204,7 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webai-provider` + `webai-provider-browser-auth`)
+### Node.js (`webai-provider` + `@webai-provider/browser-auth`)
 
 ```ts
 import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webai-provider";
@@ -302,7 +302,7 @@ python -m build --sdist --wheel && twine check dist/*
 [pypi-url]: https://pypi.org/project/webai-provider/
 [pypi-auth-url]: https://pypi.org/project/webai-provider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webai-provider
-[npm-auth-url]: https://www.npmjs.com/package/webai-provider-browser-auth
+[npm-auth-url]: https://www.npmjs.com/package/@webai-provider/browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr
 
 [readme-en]: README.md

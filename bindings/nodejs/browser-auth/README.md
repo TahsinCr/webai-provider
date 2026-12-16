@@ -1,17 +1,17 @@
-# `webai-provider-browser-auth`
+# `@webai-provider/browser-auth`
 
 Optional native desktop browser profile discovery, SQLite snapshot cookie extraction (`v10`/`v11`/DPAPI), and Chrome DevTools Protocol (CDP) WebSocket cookie extraction add-on for [`webai-provider`](https://www.npmjs.com/package/webai-provider).
 
 ## Install
 
 ```bash
-npm install webai-provider webai-provider-browser-auth
+npm install webai-provider @webai-provider/browser-auth
 ```
 
 ## Quick Example
 
 ```js
-const auth = require("webai-provider-browser-auth");
+const auth = require("@webai-provider/browser-auth");
 const { Account, Client, ProviderType } = require("webai-provider");
 
 const profiles = await auth.listProfiles("chromium");

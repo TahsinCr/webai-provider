@@ -35,7 +35,7 @@ Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini payl
 | **C / C++20** | `libwebaiprovider` *(CMake statik/paylaşımlı)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
 | **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webai-provider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (senkron ve `asyncio`) |
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (senkron ve runtime-bağımsız async) |
-| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
+| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`@webai-provider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
 > **[Türkçe belgeler][docs]** · **[English docs][docs-en]** — kurulum rehberleri, canlı akış, modeller, projeler, [araçlar ve derin araştırma][tools-docs], [ses ve konuşmayı metne çevirme][audio-docs] ile **C, Python, Rust ve Node.js** için çok dilli API başvurusu.
 
@@ -76,7 +76,7 @@ cargo add webai-provider-browser-auth
 ```bash
 npm install webai-provider
 # İsteğe bağlı masaüstü tarayıcı çerez ve CDP okuma eklentisi:
-npm install webai-provider-browser-auth
+npm install @webai-provider/browser-auth
 ```
 
 ---
@@ -204,7 +204,7 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webai-provider` + `webai-provider-browser-auth`)
+### Node.js (`webai-provider` + `@webai-provider/browser-auth`)
 
 ```ts
 import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webai-provider";
@@ -302,7 +302,7 @@ python -m build --sdist --wheel && twine check dist/*
 [pypi-url]: https://pypi.org/project/webai-provider/
 [pypi-auth-url]: https://pypi.org/project/webai-provider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webai-provider
-[npm-auth-url]: https://www.npmjs.com/package/webai-provider-browser-auth
+[npm-auth-url]: https://www.npmjs.com/package/@webai-provider/browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr
 
 [readme-en]: README.md

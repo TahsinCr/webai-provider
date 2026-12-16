@@ -12,7 +12,7 @@ This guide shows you how to build and install **WebAI Provider (`v3.0.0`)** in *
   - [C (`C99 ABI` / `C++20` via CMake)](#c-c99-abi--c20-via-cmake)
   - [Python (`webai-provider` & `webai-provider-browser-auth`)](#python-webai-provider--webai-provider-browser-auth)
   - [Rust (`webai-provider` & `webai-provider-browser-auth`)](#rust-webai-provider--webai-provider-browser-auth)
-  - [Node.js (`webai-provider` & `webai-provider-browser-auth`)](#nodejs-webai-provider--webai-provider-browser-auth)
+  - [Node.js (`webai-provider` & `@webai-provider/browser-auth`)](#nodejs-webai-provider--webai-providerbrowser-auth)
 - [Quick Start: First Prompt Across All 4 Languages](#quick-start-first-prompt-across-all-4-languages)
 - [Core Lifecycle Concepts (`Runtime`, `Account`, `Client`)](#core-lifecycle-concepts-runtime-account-client)
 - [Browser Cookie Extraction (`browser-auth` Add-ons)](#browser-cookie-extraction-browser-auth-add-ons)
@@ -81,7 +81,7 @@ webaiprovider_browser_auth = { package = "webai-provider-browser-auth", path = "
 cargo test
 ```
 
-### Node.js (`webai-provider` & `webai-provider-browser-auth`)
+### Node.js (`webai-provider` & `@webai-provider/browser-auth`)
 
 Requires **Node.js 18+** and `node-gyp`. Native addons compile pure C99 Node-API (`wp_napi.c`) bindings against `libwebaiprovider` (and `libwebaiprovider_browser_auth` for the add-on):
 
@@ -94,7 +94,7 @@ If npm blocks dependency install scripts, review the affected packages with `npm
 npm run build
 npm test
 
-# Optional webai-provider-browser-auth add-on
+# Optional @webai-provider/browser-auth add-on
 npm --prefix bindings/nodejs/browser-auth run build
 npm --prefix bindings/nodejs/browser-auth test
 ```
@@ -415,12 +415,12 @@ let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), None)?
 
 Also available: `extract_cookies`, `extract_cookies_from_profile`, `list_profiles`, `default_browser`, `from_cdp`, `from_login`, and `Account::from_store` / `Client::from_store` / `AsyncClient::from_store`.
 
-#### 4. Node.js (`webai-provider` & `webai-provider-browser-auth`)
+#### 4. Node.js (`webai-provider` & `@webai-provider/browser-auth`)
 
 ```js
 import { Account, ProviderType, WebAIProvider } from "webai-provider";
 
-// One-line Account or opened WebAIProvider (lazily loads webai-provider-browser-auth):
+// One-line Account or opened WebAIProvider (lazily loads @webai-provider/browser-auth):
 const account = await Account.fromBrowser(ProviderType.ChatGPT, { browser: "firefox" });
 await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, { browser: "firefox" });
 ```
@@ -452,7 +452,7 @@ When Chromium encrypts cookies on disk (such as Windows v20 App-Bound Encryption
   // Async (runtime-agnostic):
   // let async_client = AsyncClient::from_login_async(ProviderType::ChatGPT, Some("chrome"), None, 120_000, false).await?;
   ```
-- **Node.js (`webai-provider` & `webai-provider-browser-auth`):**
+- **Node.js (`webai-provider` & `@webai-provider/browser-auth`):**
   ```js
   const acc = await Account.fromCdp(ProviderType.ChatGPT, "http://127.0.0.1:9222");
   await using provider = await WebAIProvider.fromLogin(ProviderType.ChatGPT, { browser: "chrome" });

@@ -35,7 +35,7 @@ flowchart TB
             C_AUTH["C: libwebaiprovider_browser_auth"]
             PY_AUTH["Python: webai-provider-browser-auth"]
             RS_AUTH["Rust: webai-provider-browser-auth"]
-            JS_AUTH["Node.js: webai-provider-browser-auth"]
+            JS_AUTH["Node.js: @webai-provider/browser-auth"]
         end
     end
 
@@ -119,7 +119,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 - **05 · Hatalar, Transport ve Olaylar:** Birleşik hata hiyerarşisi (`wp_status_t` -> `WebAIProviderError` -> `ErrorKind` -> JS alt sınıfları), C yerel transport & WebSocket, SSE/JSPB çözücüler, LZ4, `Retry-After`, özel C ayırıcılar (`wp_allocator_t`), Python `EventBus` ve `SendTiming`.
 - **06 · Araçlar ve Derin Araştırma:** 4 dilde `WP_TOOL_*` / `ToolKind` / `Tool` seçimi ve `research.cancel`; Python `DeepResearchTool`, plan onayı (`start_research()`, `wait_research()`) ve `Artifact` yardımcıları.
 - **07 · Ses ve Konuşmayı Metne Çevirme:** 4 dilde `audio.limits`, C ile WebSocket iletişimi ve Python’un `provider.audio` işlevleri (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`).
-- **08 · Çok Dilli API Başvuru Kartı:** C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`) ve Node.js (`webai-provider` & `webai-provider-browser-auth`) yan yana API özeti.
+- **08 · Çok Dilli API Başvuru Kartı:** C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`) ve Node.js (`webai-provider` & `@webai-provider/browser-auth`) yan yana API özeti.
 - **09 · Yerel Çekirdek Mimarisi:** Depo dizin yapısı, C99 ABI ve `-DWP_BUILD_ADDONS=OFF` mobil izolasyon kuralları, eşzamanlılık denkliği, dil bağlamaları ve çok dilli yayın hedefleri.
 
 [Yukarı dön](#konu-dizini)
@@ -142,7 +142,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 | **Ses ve Dikte** | `wp_audio_*` | `provider.audio` | `audio().*` | `audio.*` |
 | **Sentinel ve Çözücüler** | `wp_sentinel_runtime_*` | `_core.SentinelRuntime` | `SentinelRuntime` | `SentinelRuntime` |
 | **HTTP / WebSocket** | `wp_transport_*` / `wp_ws_*` | `TransportConfig` | `ClientOptions` | `ProviderOptions` |
-| **Tarayıcı Eklentisi** | `libwebaiprovider_browser_auth` | `from_browser()` / `from_login()` | `webaiprovider_browser_auth` | `webai-provider-browser-auth` |
+| **Tarayıcı Eklentisi** | `libwebaiprovider_browser_auth` | `from_browser()` / `from_login()` | `webaiprovider_browser_auth` | `@webai-provider/browser-auth` |
 
 #### Alana Göre API Ayrıntıları
 
@@ -167,7 +167,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 - **Alt Seviye HTTP / WebSocket Transport:**
   C99 (`wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t`) · Python (`TransportConfig` + yerel `libcurl` motoru) · Rust (`ClientOptions`: `origin`, `proxy`, zaman aşımı, TLS) · Node.js (`ClientOptions` / `ProviderOptions`: `origin`, `proxy`, zaman aşımı, TLS).
 - **Tarayıcı Çerez Eklentisi (`WP_BUILD_ADDONS`):**
-  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`webai-provider-browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
+  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`@webai-provider/browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
 
 [Yukarı dön](#konu-dizini)
 

@@ -337,12 +337,12 @@ class CancelToken {
 
 function loadBrowserAuthAddon() {
   try {
-    return require("webai-provider-browser-auth");
+    return require("@webai-provider/browser-auth");
   } catch {
     const sibling = path.resolve(__dirname, "..", "browser-auth", "index.js");
     if (existsSync(sibling)) return require(sibling);
     throw new ProfileDependencyError(
-      "Install 'webai-provider-browser-auth' for browser profile, CDP, and interactive login support.",
+      "Install '@webai-provider/browser-auth' for browser profile, CDP, and interactive login support.",
       { status: 403, code: "profile_dependency" }
     );
   }

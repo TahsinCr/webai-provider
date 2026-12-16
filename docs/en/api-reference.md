@@ -133,7 +133,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
   - `BrowserAccountExt` on `Account`: `default_browser()`, `from_browser`, `from_browser_with_runtime`, `from_cdp`, `from_login` (plus `_async` variants)
   - `BrowserClientExt` on `Client` & `AsyncClient` + `BrowserAsyncClientExt`: `from_browser`, `from_cdp`, `from_login`, `from_*_async` (alongside core `Account::{from_shared_cookies,from_store,from_file}`)
 
-### 4. Node.js (`webai-provider-browser-auth`)
+### 4. Node.js (`@webai-provider/browser-auth`)
 
 - `abiVersion(): number`
 - Types: `BrowserProfile`, `BrowserCookie`
@@ -142,7 +142,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `extractCookiesFromProfile(provider: number | string, family: string, cookiesPath: string, keyFilePath?: string): Promise<BrowserCookie[]>`
 - `cdpExtractCookies(provider: number | string, cdpHttpUrl: string, timeoutMs?: number): Promise<BrowserCookie[]>`
 - `loginInteractive(provider: number | string, options?: LoginInteractiveOptions): Promise<BrowserCookie[]>`
-- One-line factories directly on core `Account` and `WebAIProvider` (lazily requiring `webai-provider-browser-auth`): `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
+- One-line factories directly on core `Account` and `WebAIProvider` (lazily requiring `@webai-provider/browser-auth`): `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
 
 [Back to top](#contents)
 

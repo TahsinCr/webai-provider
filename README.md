@@ -35,7 +35,7 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 | **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
 | **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webai-provider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (sync & runtime-agnostic async) |
-| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`webai-provider-browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
+| **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`@webai-provider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
 > **[English documentation][docs]** · **[Türkçe belgeler][docs-tr]** — installation guides, streaming, models, projects, [tools & deep research][tools-docs], [audio & speech-to-text][audio-docs], and the full multi-language API reference for **C, Python, Rust, and Node.js**.
 
@@ -76,7 +76,7 @@ Ships with prebuilt N-API binaries for `linux-x64`, `linux-arm64`, `darwin-arm64
 ```bash
 npm install webai-provider
 # Optional desktop browser cookie & CDP extraction add-on:
-npm install webai-provider-browser-auth
+npm install @webai-provider/browser-auth
 ```
 
 ---
@@ -204,7 +204,7 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webai-provider` + `webai-provider-browser-auth`)
+### Node.js (`webai-provider` + `@webai-provider/browser-auth`)
 
 ```ts
 import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webai-provider";
@@ -302,7 +302,7 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [pypi-url]: https://pypi.org/project/webai-provider/
 [pypi-auth-url]: https://pypi.org/project/webai-provider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webai-provider
-[npm-auth-url]: https://www.npmjs.com/package/webai-provider-browser-auth
+[npm-auth-url]: https://www.npmjs.com/package/@webai-provider/browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr
 
 [readme-tr]: README-TR.md

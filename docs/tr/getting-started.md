@@ -12,7 +12,7 @@ Bu rehber **WebAI Provider (`v3.0.0`)** altyapısını **C**, **Python**, **Rust
   - [C (`C99 ABI` / `C++20` — CMake)](#c-c99-abi--c20--cmake)
   - [Python (`webai-provider` ve `webai-provider-browser-auth`)](#python-webai-provider-ve-webai-provider-browser-auth)
   - [Rust (`webai-provider` ve `webai-provider-browser-auth`)](#rust-webai-provider-ve-webai-provider-browser-auth)
-  - [Node.js (`webai-provider` ve `webai-provider-browser-auth`)](#nodejs-webai-provider-ve-webai-provider-browser-auth)
+  - [Node.js (`webai-provider` ve `@webai-provider/browser-auth`)](#nodejs-webai-provider-ve-webai-providerbrowser-auth)
 - [Hızlı Başlangıç: 4 Dilde İlk İstem](#hızlı-başlangıç-4-dilde-ilk-istem)
 - [Temel Yaşam Döngüsü Kavramları (`Runtime`, `Account`, `Client`)](#temel-yaşam-döngüsü-kavramları-runtime-account-client)
 - [Tarayıcıdan Çerez Okuma (`browser-auth` Eklentileri)](#tarayıcıdan-çerez-okuma-browser-auth-eklentileri)
@@ -80,7 +80,7 @@ webaiprovider_browser_auth = { package = "webai-provider-browser-auth", path = "
 cargo test
 ```
 
-### Node.js (`webai-provider` ve `webai-provider-browser-auth`)
+### Node.js (`webai-provider` ve `@webai-provider/browser-auth`)
 
 **Node.js 18+** ve `node-gyp` gerekir. Yerel eklentiler saf C99 Node-API (`wp_napi.c`) köprüsünü `libwebaiprovider` üzerine derler:
 
@@ -93,7 +93,7 @@ npm bağımlılıkların kurulum betiklerini engellerse `npm install-scripts ls`
 npm run build
 npm test
 
-# İsteğe bağlı webai-provider-browser-auth eklentisi
+# İsteğe bağlı @webai-provider/browser-auth eklentisi
 npm --prefix bindings/nodejs/browser-auth run build
 npm --prefix bindings/nodejs/browser-auth test
 ```
@@ -408,12 +408,12 @@ let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), None)?
 
 Ayrıca `extract_cookies_from_profile`, `default_browser`, `from_cdp`, `from_login` ile çekirdek içinde `Account::from_store` / `Client::from_store` / `AsyncClient::from_store` da sunulur.
 
-#### 4. Node.js (`webai-provider` ve `webai-provider-browser-auth`)
+#### 4. Node.js (`webai-provider` ve `@webai-provider/browser-auth`)
 
 ```js
 import { Account, ProviderType, WebAIProvider } from "webai-provider";
 
-// Tek satırda Account veya açık WebAIProvider (webai-provider-browser-auth paketini dinamik yükler):
+// Tek satırda Account veya açık WebAIProvider (@webai-provider/browser-auth paketini dinamik yükler):
 const account = await Account.fromBrowser(ProviderType.ChatGPT, { browser: "firefox" });
 await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, { browser: "firefox" });
 ```
@@ -438,7 +438,7 @@ Disk üzerindeki çerez şifresi çözülemediğinde (ör. Windows v20 App-Bound
   - `WebAIAccount.from_cdp(provider, "http://127.0.0.1:9222")` yerel CDP ucundan çerez alıp `WebAIAccount` oluşturur.
 - **Rust (`webai-provider-browser-auth`):**
   `use webaiprovider_browser_auth::prelude::*;` ile `Account::from_cdp(...)`, `Client::from_login(...)` ve `AsyncClient::from_login_async(...).await`.
-- **Node.js (`webai-provider` ve `webai-provider-browser-auth`):**
+- **Node.js (`webai-provider` ve `@webai-provider/browser-auth`):**
   `await Account.fromCdp(...)` ve `await WebAIProvider.fromLogin(...)`.
 
 [Yukarı dön](#konu-dizini)

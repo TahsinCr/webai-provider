@@ -114,7 +114,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **Asenkron (motordan bağımsız):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(...)`, `login_interactive_async(...)`
 - **Tek Satır Uzantı Trait'leri (`use webaiprovider_browser_auth::prelude::*;`):** `Account` / `Client` / `AsyncClient` üzerinde `from_browser`, `from_cdp`, `from_login` (`_async` dahil), `default_browser` ile çekirdekte `from_shared_cookies` / `from_store` / `from_file`
 
-### 4. Node.js (`webai-provider-browser-auth`)
+### 4. Node.js (`@webai-provider/browser-auth`)
 
 - `abiVersion()`, `BrowserProfile`, `BrowserCookie`, `listProfiles(browserSelector?): Promise`, `extractCookies(provider, browserSelector?, profileId?): Promise`, `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?): Promise`, `cdpExtractCookies(provider, cdpHttpUrl, timeoutMs?): Promise`, `loginInteractive(provider, options?): Promise`
 - **Tek Satır `webaiprovider` Yardımcıları:** `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`

@@ -45,7 +45,7 @@ webapi-provider/
 │   │   └── tests/                # Rust workspace integration tests (`integration.rs`)
 │   └── nodejs/
 │       ├── webaiprovider/        # Pure-C99 Node-API v8 binding (`wp_napi.c`, `index.js`, `models.js`, `errors.js`, `index.d.ts`)
-│       ├── browser-auth/         # Optional `webai-provider-browser-auth` Node-API package (`loginInteractive`)
+│       ├── browser-auth/         # Optional `@webai-provider/browser-auth` Node-API package (`loginInteractive`)
 │       └── tests/                # Node.js test suite (`webaiprovider.test.mjs`, `browser_auth.test.mjs`)
 ├── docs/
 │   ├── en/                       # English multi-language guides (`01`..`09`)
@@ -114,7 +114,7 @@ Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mi
 
 - **Python (`PyPI`):** Root `pyproject.toml` + `setup.py` builds `webai-provider` (including optional `_core` and Sentinel `_native` extensions); `bindings/python/browser-auth/` packages `webai-provider-browser-auth`.
 - **Rust (`crates.io`):** Root `Cargo.toml` workspace publishes `webai-provider` (exposing `webaiprovider` + bundled `sys` FFI) and `webai-provider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
-- **Node.js (`npm`):** Root `package.json` + `binding.gyp` packages `webai-provider`; `bindings/nodejs/browser-auth/` packages `webai-provider-browser-auth`.
+- **Node.js (`npm`):** Root `package.json` + `binding.gyp` packages `webai-provider`; `bindings/nodejs/browser-auth/` packages `@webai-provider/browser-auth`.
 
 [Back to top](#contents)
 

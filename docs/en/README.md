@@ -35,7 +35,7 @@ flowchart TB
             C_AUTH["C: libwebaiprovider_browser_auth"]
             PY_AUTH["Python: webai-provider-browser-auth"]
             RS_AUTH["Rust: webai-provider-browser-auth"]
-            JS_AUTH["Node.js: webai-provider-browser-auth"]
+            JS_AUTH["Node.js: @webai-provider/browser-auth"]
         end
     end
 
@@ -119,7 +119,7 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 - **05 · Events, Transport, and Errors:** Unified error taxonomy (`wp_status_t` -> `WebAIProviderError` -> `ErrorKind` -> JS subclasses), C native transport & WebSocket, SSE/JSPB decoders, LZ4, `Retry-After`, custom C allocators, Python `EventBus`, and `SendTiming`.
 - **06 · Tools and Deep Research:** Tool selection (`WP_TOOL_*` / `ToolKind` / `Tool`) and `research.cancel` across all 4 languages, plus Python `DeepResearchTool`, interactive plan approval (`start_research()`, `wait_research()`), and `Artifact`.
 - **07 · Audio and Speech-to-Text:** `audio.limits` across all 4 languages, low-level WebSockets in C, and Python's `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`).
-- **08 · Quick API Reference:** Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`), and Node.js (`webai-provider` & `webai-provider-browser-auth`).
+- **08 · Quick API Reference:** Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`), and Node.js (`webai-provider` & `@webai-provider/browser-auth`).
 - **09 · Native Core Architecture:** Physical repository layout, strict C99 ABI & mobile add-on isolation rules, native concurrency parity, language binding layers, and PyPI/crates.io/npm packaging targets.
 
 [Back to top](#contents)
@@ -142,7 +142,7 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 | **Audio & STT** | `wp_audio_*` | `provider.audio` | `audio().*` | `audio.*` |
 | **Sentinel & Codecs** | `wp_sentinel_runtime_*` | `_core.SentinelRuntime` | `SentinelRuntime` | `SentinelRuntime` |
 | **HTTP / WebSocket** | `wp_transport_*` / `wp_ws_*` | `TransportConfig` | `ClientOptions` | `ProviderOptions` |
-| **Browser Add-on** | `libwebaiprovider_browser_auth` | `from_browser()` / `from_login()` | `webaiprovider_browser_auth` | `webai-provider-browser-auth` |
+| **Browser Add-on** | `libwebaiprovider_browser_auth` | `from_browser()` / `from_login()` | `webaiprovider_browser_auth` | `@webai-provider/browser-auth` |
 
 #### API Surface Details by Area
 
@@ -167,7 +167,7 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 - **Low-Level HTTP / WebSocket Transport:**
   C99 (`wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t`) · Python (`TransportConfig` + native `libcurl` engine) · Rust (`ClientOptions`: `origin`, `proxy`, timeouts, TLS) · Node.js (`ClientOptions` / `ProviderOptions`: `origin`, `proxy`, timeouts, TLS).
 - **Browser Cookie Add-on (`WP_BUILD_ADDONS`):**
-  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`webai-provider-browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
+  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`@webai-provider/browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
 
 [Back to top](#contents)
 

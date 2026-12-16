@@ -45,7 +45,7 @@ webapi-provider/
 │   │   └── tests/                # Rust çalışma alanı entegrasyon testleri (`integration.rs`)
 │   └── nodejs/
 │       ├── webaiprovider/        # Saf C99 Node-API v8 bağlaması (`wp_napi.c`, `index.js`, `models.js`, `errors.js`, `index.d.ts`)
-│       ├── browser-auth/         # İsteğe bağlı `webai-provider-browser-auth` Node-API paketi (`loginInteractive`)
+│       ├── browser-auth/         # İsteğe bağlı `@webai-provider/browser-auth` Node-API paketi (`loginInteractive`)
 │       └── tests/                # Node.js test paketi (`webaiprovider.test.mjs`, `browser_auth.test.mjs`)
 ├── docs/
 │   ├── en/                       # İngilizce çok dilli rehberler (`01`..`09`)
@@ -114,7 +114,7 @@ Python tarafındaki (`flowcoord` / `flowpipeline`) eşzamanlılık ve akış gar
 
 - **Python (`PyPI`):** Kök `pyproject.toml` + `setup.py` üzerinden `webai-provider` (isteğe bağlı `_core` ve Sentinel `_native` uzantılarıyla); `bindings/python/browser-auth/` üzerinden `webai-provider-browser-auth`.
 - **Rust (`crates.io`):** Kök `Cargo.toml` çalışma alanı üzerinden `webai-provider` (`webaiprovider` + gömülü `sys` FFI dahil) ve `webai-provider-browser-auth` (`bindings/rust/{webaiprovider,browser-auth}`).
-- **Node.js (`npm`):** Kök `package.json` + `binding.gyp` üzerinden `webai-provider`; `bindings/nodejs/browser-auth/` üzerinden `webai-provider-browser-auth`.
+- **Node.js (`npm`):** Kök `package.json` + `binding.gyp` üzerinden `webai-provider`; `bindings/nodejs/browser-auth/` üzerinden `@webai-provider/browser-auth`.
 
 [Yukarı dön](#konu-dizini)
 
