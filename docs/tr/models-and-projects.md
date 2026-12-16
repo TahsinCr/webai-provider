@@ -195,14 +195,19 @@ with ClaudeWebAIProvider(account) as provider:
 
 ### Proje Ekleri (`project.attachments`)
 
-| Metot | Parametreler | Açıklama |
+| Metot | Temel Girdi | İşlev |
 | --- | --- | --- |
-| `create` | `(file_or_data, resource_type=None, *, name=None, mime_type=None, **options)` | `Path`/dosya yolu (`resource_type="file"`), metin (`"text"`) veya `Attachment` alır. Ham `bytes` reddedilir (`UnsupportedOperationError`). |
-| `create_many` | `(*items)` | Çoklu yükleme (ChatGPT’de en fazla 2 eşzamanlı yükleme; hatada kısmi yüklemeleri geri alır). |
-| `list` / `get` | standart sorgu parametreleri | Projedeki mevcut ekleri getirir. |
-| `download` | `(attachment)` | Uzak kaynakları SSRF korumasıyla indirir veya yerel taslaktan okur. |
-| `delete` / `delete_many` | `(attachment)` / `(*attachments)` | Projeden bir veya daha fazla eki siler. |
-| `update` | `(attachment, **options)` | Yalnızca gönderilmemiş yerel taslaklarda çalışır. |
+| `create` | `file_or_data`, `resource_type=None` | Dosya, metin veya `Attachment` ekler |
+| `create_many` | `*items` | Birden çok öğeyi toplu yükler |
+| `list` / `get` | standart sorgu parametreleri | Projedeki ekleri getirir |
+| `download` | `attachment` | Uzak kaynağı indirir veya yerel taslağı okur |
+| `delete` / `delete_many` | `attachment` / `*attachments` | Uzak proje eklerini siler |
+| `update` | `attachment`, `**options` | Gönderilmemiş yerel taslağı günceller |
+
+- **`create(file_or_data, resource_type=None, *, name=None, mime_type=None, **options)`:** `Path`/dosya yolu (`resource_type="file"`), metin (`"text"`) veya `Attachment` kabul eder; ham `bytes` girdileri `UnsupportedOperationError` ile reddedilir.
+- **`create_many(*items)`:** Birden çok ek yükler (ChatGPT’de en fazla 2 eşzamanlı yükleme; hatada kısmi yüklemeleri geri alır).
+- **`download(attachment)`:** Uzak kaynakları SSRF sabitlemesiyle indirir veya gönderilmemiş yerel taslaktan baytları okur.
+- **`update(attachment, **options)`:** Yalnızca gönderilmemiş yerel proje taslaklarında çalışır.
 
 ### Çok Dilli Yerel Eşitlik (`C` → `Rust` → `Node.js`)
 

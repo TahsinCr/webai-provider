@@ -18,12 +18,19 @@ Dört bağlamanın tamamı (**C**, **Python**, **Rust**, **Node.js**) `src/provi
 
 ## Özet Karşılaştırma
 
-| Sağlayıcı | Sabit Origin | Öne Çıkan Yetenekler | Temel Protokol Notları |
-| --- | --- | --- | --- |
-| **ChatGPT** | `https://chatgpt.com` | `branch()`, Python `move_to(project \| None)` ve `memory_share=False` | Yerel C99 Sentinel PoW/FNV-1a/XOR (`wp_sentinel_*`); `browser-auth` CDP yakalama destekli. |
-| **Claude** | `https://claude.ai` | Python `move_to(project)` *(çıkarma yok)* | `branch()` yok; sohbet başı maks. 20 dosya, 30 MiB, sıkı uzantı listesi; STT `4421` yedeği. |
-| **Gemini** | `https://gemini.google.com` | `branch()`, Notebook tabanlı `projects` | `move_to()` yok; `OSID` + `__Secure-OSID` + `__Secure-1PSID` zorunlu; yönlendirmeyi reddeder; JSPB `)]}'\n\n` öneki. |
-| **Grok** | `https://grok.com` | Python `move_to(project)` *(çıkarma yok)*, `assets.grok.com` | `branch()` yok; katı dosya sınırı (3 MiB/dosya, 10 MiB toplam); `CAP_EFFORT` yok; kota `RateLimited` verir. |
+| Sağlayıcı | Sabit Origin | Temel Yetenekler |
+| --- | --- | --- |
+| **ChatGPT** | `https://chatgpt.com` | `branch()`, `move_to(project \| None)` |
+| **Claude** | `https://claude.ai` | `move_to(project)` *(çıkarma yok)* |
+| **Gemini** | `https://gemini.google.com` | `branch()`, Notebook `projects` |
+| **Grok** | `https://grok.com` | `move_to(project)` *(çıkarma yok)* |
+
+#### Platform ve Protokol Notları
+
+- **ChatGPT:** Python tarafında `memory_share=False` ve `move_to(None)` destekler; yerel C99 Sentinel PoW/FNV-1a/XOR (`wp_sentinel_*`) çalıştırır ve tüm `browser-auth` eklentilerinde CDP yakalamayı destekler.
+- **Claude:** `branch()` yoktur; sohbet başı en fazla 20 dosya ve `30 MiB` sınırıyla sıkı uzantı listesi uygular; STT `4421` hatasında otomatik yedek bağlantı kurar.
+- **Gemini:** `move_to()` yoktur; Notebook tabanlı `projects` kullanır; `OSID` + `__Secure-OSID` + `__Secure-1PSID` çerezlerini ister; oturum açma yönlendirmelerini reddeder ve JSPB `)]}'\n\n` önekini temizler.
+- **Grok:** `branch()` ve `CAP_EFFORT` yoktur; medyayı `assets.grok.com` üzerinden yükler (`3 MiB`/dosya, `10 MiB` toplam sınır); kota dolduğunda `RateLimited` yükselir.
 
 **C (`WP_PROVIDER_*`)**, **Rust (`ProviderType::*`)** ve **Node.js (`ProviderType.*`)** tarafında `Client`, `Account` üzerinden doğru motoru otomatik seçer. **Python** tarafında `WebAIProvider(account)` / `AsyncWebAIProvider(account)` da otomatik yönlendirme yapar; `memory_share=False` veya `GeminiDeepResearchTool` gibi platforma özel parametreler için doğrudan somut sınıfları (`ChatGPTWebAIProvider`, `AsyncGeminiWebAIProvider` vb.) içe aktarabilirsin. Araç matrisi için [06 · Araçlar ve Derin Araştırma](tools-and-deep-research.md) sayfasına bak.
 

@@ -98,17 +98,29 @@ See [09 · Native Core Architecture](native-core.md) for the physical directory 
 
 Throughout every chapter, shared workflows are presented side-by-side in consistent order: **C (`C99 ABI`) → Python → Rust → Node.js**, followed by language-specific capabilities where applicable.
 
-| Document | Contents |
+| Document | Scope |
 | --- | --- |
-| **[01 · Getting Started and Accounts](getting-started.md)** | Building/installing across C/CMake, Python, Rust, Node.js; `browser-auth` add-ons (`list_profiles`, `extract_cookies`, `cdp_extract_cookies`); `Account`, `Client`, and Python `CredentialStore` / `from_login()`. |
-| **[02 · Chats, Responses, and Streaming](chats-and-streaming.md)** | Streaming with `wp_chats_send_stream` / `op.stream()` / `chats().send_stream` / `chats.stream()`, cooperative cancellation, CRUD + branching, plus Python `MessageOperation`, `ResponseParts`, `wait_for()`, `chat.hooks`, and `Attachment`. |
-| **[03 · Models and Projects](models-and-projects.md)** | `models.list` + cache refresh and `projects.list_page` across all 4 languages, plus Python `ModelRef`, `Models` tiers, `Projects` CRUD, and `project.attachments`. |
-| **[04 · Provider Guides](provider-guides.md)** | Platform specifics across native engines and Python: ChatGPT (`memory_share`, `move_to(None)`, `Sentinel`, CDP), Claude (org bootstrap, extensions), Gemini (`OSID`, `RotateCookies`, `GeminiNotebooks`), and Grok (`assets.grok.com`, quotas). |
-| **[05 · Events, Transport, and Errors](events-transport-and-errors.md)** | Unified error taxonomy (`wp_status_t` → `WebAIProviderError` → `ErrorKind` → JS subclasses), C native transport & WebSocket, SSE/JSPB decoders, LZ4, `Retry-After`, custom C allocators, Python `EventBus`, and `SendTiming`. |
-| **[06 · Tools and Deep Research](tools-and-deep-research.md)** | Tool selection (`WP_TOOL_*` / `ToolKind` / `Tool`) and `research.cancel` across all 4 languages, plus Python `DeepResearchTool`, interactive plan approval (`start_research()`, `wait_research()`), and `Artifact`. |
-| **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `audio.limits` across all 4 languages, low-level WebSockets in C, and Python's `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`). |
-| **[08 · Quick API Reference](api-reference.md)** | Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`), and Node.js (`webai-provider` & `webai-provider-browser-auth`). |
-| **[09 · Native Core Architecture](native-core.md)** | Physical repository layout, strict C99 ABI & mobile add-on isolation rules, native concurrency parity, language binding layers, and PyPI/crates.io/npm packaging targets. |
+| **[01 · Getting Started and Accounts](getting-started.md)** | Installation, `browser-auth`, `Account`, `Client`, and stores |
+| **[02 · Chats, Responses, and Streaming](chats-and-streaming.md)** | Streaming, cancellation, CRUD, branching, and Python operations |
+| **[03 · Models and Projects](models-and-projects.md)** | Model catalogs, refresh policy, projects CRUD, and attachments |
+| **[04 · Provider Guides](provider-guides.md)** | Platform caveats for ChatGPT, Claude, Gemini, and Grok |
+| **[05 · Events, Transport, and Errors](events-transport-and-errors.md)** | Error taxonomy, native HTTP/WS, decoders, `EventBus`, and timing |
+| **[06 · Tools and Deep Research](tools-and-deep-research.md)** | Tool selection, Deep Research lifecycle, and artifacts |
+| **[07 · Audio and Speech-to-Text](audio-and-transcription.md)** | `audio.limits`, WebSockets, and `provider.audio` transcription |
+| **[08 · Quick API Reference](api-reference.md)** | Side-by-side API index across all four languages and add-ons |
+| **[09 · Native Core Architecture](native-core.md)** | Repo layout, C99 ABI boundary, concurrency, and packaging |
+
+#### Guide Breakdown
+
+- **01 · Getting Started and Accounts:** Building/installing across C/CMake, Python, Rust, Node.js; `browser-auth` add-ons (`list_profiles`, `extract_cookies`, `cdp_extract_cookies`); `Account`, `Client`, and Python `CredentialStore` / `from_login()`.
+- **02 · Chats, Responses, and Streaming:** Streaming with `wp_chats_send_stream` / `op.stream()` / `chats().send_stream` / `chats.stream()`, cooperative cancellation, CRUD + branching, plus Python `MessageOperation`, `ResponseParts`, `wait_for()`, `chat.hooks`, and `Attachment`.
+- **03 · Models and Projects:** `models.list` + cache refresh and `projects.list_page` across all 4 languages, plus Python `ModelRef`, `Models` tiers, `Projects` CRUD, and `project.attachments`.
+- **04 · Provider Guides:** Platform specifics across native engines and Python: ChatGPT (`memory_share`, `move_to(None)`, `Sentinel`, CDP), Claude (org bootstrap, extensions), Gemini (`OSID`, `RotateCookies`, `GeminiNotebooks`), and Grok (`assets.grok.com`, quotas).
+- **05 · Events, Transport, and Errors:** Unified error taxonomy (`wp_status_t` -> `WebAIProviderError` -> `ErrorKind` -> JS subclasses), C native transport & WebSocket, SSE/JSPB decoders, LZ4, `Retry-After`, custom C allocators, Python `EventBus`, and `SendTiming`.
+- **06 · Tools and Deep Research:** Tool selection (`WP_TOOL_*` / `ToolKind` / `Tool`) and `research.cancel` across all 4 languages, plus Python `DeepResearchTool`, interactive plan approval (`start_research()`, `wait_research()`), and `Artifact`.
+- **07 · Audio and Speech-to-Text:** `audio.limits` across all 4 languages, low-level WebSockets in C, and Python's `provider.audio` (`transcribe()`, `transcribe_stream()`, `session()`, `inspect()`, `validate()`).
+- **08 · Quick API Reference:** Side-by-side reference tables covering C99 (`webaiprovider.h`, `transport.h`, `browser_auth.h`), Python (`webai-provider`), Rust (`webai-provider`), and Node.js (`webai-provider` & `webai-provider-browser-auth`).
+- **09 · Native Core Architecture:** Physical repository layout, strict C99 ABI & mobile add-on isolation rules, native concurrency parity, language binding layers, and PyPI/crates.io/npm packaging targets.
 
 [Back to top](#contents)
 
@@ -118,19 +130,44 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 
 The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webai-provider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
 
-| Feature Area | C99 ABI (`webaiprovider.h`) | Python (`webai-provider`) | Rust (`webai-provider`) | Node.js (`webai-provider`) |
+| Feature Area | C99 ABI | Python | Rust | Node.js |
 | --- | --- | --- | --- | --- |
-| **Runtime, Account & Client Lifecycle** | `wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t` | `WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider` | `Runtime`, `Account`, `Client` / `AsyncClient` (`verify_account`) | `Runtime`, `Account`, `Client`, `WebAIProvider` (`verifyAccount`) |
-| **Cookie Policy & SHA-256 Fingerprint** | `wp_cookie_policy_*`, `wp_account_session_fingerprint` | `WebAIAccount.fingerprint_for` | `cookie_policy_*`, `account.session_fingerprint()` | `cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()` |
-| **Streaming Responses, Attachments & Cancellation** | `wp_chats_send_stream` (`attachments`, `project_id`, `tool_timeout_ms`), `wp_cancel_token_t` | `op.stream()`, `chat.ask()`, `files=`, `op.cancel()` | `send()` builder (`attachment`, `project_id`, `tool_timeout_ms`), `ChatStream`, `CancelToken` | `chats.send()` / `stream()` (`attachments`, `projectId`, `toolTimeoutMs`), `CancelToken` / `AbortSignal` |
-| **Chat Prepare / List / Get / Rename / Delete / Branch / Move** | `wp_chats_{prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}` | Full `ChatsCollection` + `chat.move_to()` | `chats().{prepare,list_chats,get,rename,delete,branch,move_to_project,download_resource}` | `chats.{prepare,list,get,rename,delete,branch,moveToProject,download}` |
-| **Model Catalog & Cache Refresh** | `wp_models_list(client, force_refresh, ...)` | `provider.models` + `Models` tiers | `models().catalog()` / `list()` / `find()` | `models.{catalog,list,find}` |
-| **Projects / Workspaces / Notebooks & Attachments** | `wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_*` | Full `ProjectsCollection` (`list`, `create`, `update`, `delete`, `attachments`, `chats`) | `projects().{list_projects,list_chats,options,get,create,update,delete,list/upload/delete_attachment}` | `projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` |
-| **Tools (`WebSearch`, `ImageGen`, `DeepResearch`)** | `wp_tool_kind_t` + `wp_research_{start,approve,poll,cancel}` | Typed `Tool` classes + `response.research` | `ToolKind` + `research().{start,approve,poll,cancel}` | `ToolKind` + `research.{start,approve,poll,cancel}` |
-| **Audio & Speech-to-Text** | `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,transcribe,transcribe_stream}` | `provider.audio` (`transcribe`, `transcribe_stream`, `session`, `limits`) | `audio().{limits_info,open_stream,transcribe,transcribe_stream}` + `AudioStream` | `audio.{limits,openStream,transcribe,transcribeStream}` + `AudioStream` |
-| **Sentinel VM & SSE / JSPB / LZ4 Primitives** | `wp_sentinel_runtime_*`, `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse` | `_core.SentinelRuntime`, `SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms` | `SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs` |
-| **Low-Level HTTP / WebSocket Transport** | `wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t` | `TransportConfig` + native `libcurl` engine | `ClientOptions` *(origin, proxy, timeouts, TLS)* | `ClientOptions` / `ProviderOptions` *(origin, proxy, timeouts, TLS)* |
-| **Browser Cookie Add-on (`WP_BUILD_ADDONS`)** | `libwebaiprovider_browser_auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) | `webai-provider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()` | `webai-provider-browser-auth` (`list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) | `webai-provider-browser-auth` (`listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`) |
+| **Lifecycle** | `wp_runtime_t` / `wp_client_t` | `WebAIProvider` | `Client` / `AsyncClient` | `WebAIProvider` |
+| **Cookies & FP** | `wp_cookie_policy_*` | `fingerprint_for` | `cookie_policy_*` | `cookiePolicy*` |
+| **Streaming & Cancel** | `wp_chats_send_stream` | `op.stream()` | `send()` + `ChatStream` | `chats.stream()` |
+| **Chat CRUD & Branch** | `wp_chats_*` | `ChatsCollection` | `chats().*` | `chats.*` |
+| **Model Catalog** | `wp_models_list` | `provider.models` | `models().*` | `models.*` |
+| **Projects & Attach** | `wp_projects_*` | `ProjectsCollection` | `projects().*` | `projects.*` |
+| **Tools & Research** | `wp_research_*` | `Tool` + `.research` | `research().*` | `research.*` |
+| **Audio & STT** | `wp_audio_*` | `provider.audio` | `audio().*` | `audio.*` |
+| **Sentinel & Codecs** | `wp_sentinel_runtime_*` | `_core.SentinelRuntime` | `SentinelRuntime` | `SentinelRuntime` |
+| **HTTP / WebSocket** | `wp_transport_*` / `wp_ws_*` | `TransportConfig` | `ClientOptions` | `ProviderOptions` |
+| **Browser Add-on** | `libwebaiprovider_browser_auth` | `from_browser()` / `from_login()` | `webaiprovider_browser_auth` | `webai-provider-browser-auth` |
+
+#### API Surface Details by Area
+
+- **Lifecycle:**
+  C99 (`wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t`) · Python (`WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider`) · Rust (`Runtime`, `Account`, `Client` / `AsyncClient`, `verify_account`) · Node.js (`Runtime`, `Account`, `Client`, `WebAIProvider`, `verifyAccount`).
+- **Cookies & Fingerprint:**
+  C99 (`wp_cookie_policy_*`, `wp_account_session_fingerprint`) · Python (`WebAIAccount.fingerprint_for`) · Rust (`cookie_policy_*`, `account.session_fingerprint()`) · Node.js (`cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()`).
+- **Streaming, Attachments & Cancellation:**
+  C99 (`wp_chats_send_stream` with `attachments`, `project_id`, `tool_timeout_ms`; `wp_cancel_token_t`) · Python (`op.stream()`, `chat.ask()`, `files=`, `op.cancel()`) · Rust (`send()` builder with `attachment`, `project_id`, `tool_timeout_ms`; `ChatStream`, `CancelToken`) · Node.js (`chats.send()` / `stream()` with `attachments`, `projectId`, `toolTimeoutMs`; `CancelToken` / `AbortSignal`).
+- **Chat Prepare / List / Get / Rename / Delete / Branch / Move:**
+  C99 (`wp_chats_{prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}`) · Python (full `ChatsCollection` + `chat.move_to()`) · Rust (`chats().{prepare,list_chats,get,rename,delete,branch,move_to_project,download_resource}`) · Node.js (`chats.{prepare,list,get,rename,delete,branch,moveToProject,download}`).
+- **Model Catalog & Cache Refresh:**
+  C99 (`wp_models_list(client, force_refresh, ...)`) · Python (`provider.models` + `Models` tiers) · Rust (`models().catalog()` / `list()` / `find()`) · Node.js (`models.{catalog,list,find}`).
+- **Projects / Workspaces / Notebooks & Attachments:**
+  C99 (`wp_projects_{list_page,list_chats,options,get,create,update,delete}`, `wp_projects_attachments_*`) · Python (full `ProjectsCollection`: `list`, `create`, `update`, `delete`, `attachments`, `chats`) · Rust (`projects().{list_projects,list_chats,options,get,create,update,delete,list/upload/delete_attachment}`) · Node.js (`projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}`).
+- **Tools (`WebSearch`, `ImageGen`, `DeepResearch`):**
+  C99 (`wp_tool_kind_t` + `wp_research_{start,approve,poll,cancel}`) · Python (typed `Tool` classes + `response.research`) · Rust (`ToolKind` + `research().{start,approve,poll,cancel}`) · Node.js (`ToolKind` + `research.{start,approve,poll,cancel}`).
+- **Audio & Speech-to-Text:**
+  C99 (`wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,transcribe,transcribe_stream}`) · Python (`provider.audio`: `transcribe`, `transcribe_stream`, `session`, `limits`) · Rust (`audio().{limits_info,open_stream,transcribe,transcribe_stream}` + `AudioStream`) · Node.js (`audio.{limits,openStream,transcribe,transcribeStream}` + `AudioStream`).
+- **Sentinel VM & SSE / JSPB / LZ4 Primitives:**
+  C99 (`wp_sentinel_runtime_*`, `wp_sse_decoder_*`, `wp_jspb_decoder_*`, `wp_lz4_*`, `wp_retry_after_parse`) · Python (`_core.SentinelRuntime`, `SSEFrameDecoder`, `JSPBFrameDecoder`, `parse_retry_after`) · Rust (`SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4_*`, `parse_retry_after_ms`) · Node.js (`SentinelRuntime`, `SseDecoder`, `JspbDecoder`, `lz4Compress`/`Decompress`, `parseRetryAfterMs`).
+- **Low-Level HTTP / WebSocket Transport:**
+  C99 (`wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t`) · Python (`TransportConfig` + native `libcurl` engine) · Rust (`ClientOptions`: `origin`, `proxy`, timeouts, TLS) · Node.js (`ClientOptions` / `ProviderOptions`: `origin`, `proxy`, timeouts, TLS).
+- **Browser Cookie Add-on (`WP_BUILD_ADDONS`):**
+  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`webai-provider-browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
 
 [Back to top](#contents)
 
@@ -153,8 +190,18 @@ At runtime, inspect `wp_client_capabilities` / `wp_client_has_capability` in C, 
 | Web search (`WEB_SEARCH`) | Yes | Yes | Yes | Yes |
 | Image generation (`IMAGE_GENERATION`) | Yes | No | Yes | Yes |
 | Deep Research (`DEEP_RESEARCH`) | Yes | No | Yes | No |
-| Speech-to-text (`TRANSCRIBE`) | Yes *(300 s / 4 MiB)* | Yes *(600 s)* | Yes *(210 s / auto-16 kHz)* | Yes *(no client duration cap)* |
-| Prompt / chat file limits | 10 files · 512 MiB *(images 20 MiB, spreadsheets 50 MiB)* | 20 files (chat) · 30 MiB *(strict extensions)* | 10 files · 100 MiB *(video 2 GiB)* | 10 files · 3 MiB *(10 MiB total, docs/code only)* |
+| Speech-to-text (`TRANSCRIBE`) | Yes *(300 s)* | Yes *(600 s)* | Yes *(210 s)* | Yes |
+| Prompt / chat file limits | 10 · 512 MiB | 20 · 30 MiB | 10 · 100 MiB | 10 · 3 MiB |
+
+#### Matrix Notes & Attachment Limits
+
+- **Projects (`Notebook` / `Workspace`):** On Gemini, `projects` maps to Notebooks; on Grok, `projects` maps to Workspaces.
+- **Speech-to-Text (`TRANSCRIBE`):** ChatGPT caps at `300 s / 4 MiB`; Claude caps at `600 s`; Gemini caps at `210 s` with automatic 16 kHz resampling; Grok enforces no client-side duration cap.
+- **Prompt / Chat File Limits:**
+  - ChatGPT: up to 10 files, `512 MiB` max (`20 MiB` images, `50 MiB` spreadsheets).
+  - Claude: up to 20 files per chat, `30 MiB` max with strict extension allowlist.
+  - Gemini: up to 10 files, `100 MiB` max (`2 GiB` video).
+  - Grok: up to 10 files, `3 MiB` per file (`10 MiB` total, docs/code formats only).
 
 [Back to top](#contents)
 

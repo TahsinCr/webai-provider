@@ -76,14 +76,23 @@ webapi-provider/
 
 Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mirrored directly in `src/`:
 
-| Python Primitive | Native C++20 Module (`src/`) | Preserved Guarantee |
+| Python Primitive | C++20 Module (`src/`) | Role |
 | :--- | :--- | :--- |
-| `AsyncSingleFlight` | `concurrency/single_flight.hpp` | Coalesces overlapping same-key operations (e.g., model catalog refreshes); cancelling one waiter unblocks only that waiter and cancels the shared flight only when zero active waiters remain |
-| `AsyncLatestTaskCoordinator` | `concurrency/latest_coordinator.hpp` | Monotonic generation lease automatically cancels superseded work on rapid key switches |
-| `AsyncKeyedConcurrencyLimiter` | `concurrency/keyed_limiter.hpp` | Bounded per-key concurrency with RAII permits and automatic idle bucket eviction |
-| `BoundedCache` | `concurrency/bounded_cache.hpp` | O(1) LRU eviction bounded by entry count, byte budget, and monotonic TTL |
-| `Pipeline` / `AsyncPipeline` | `concurrency/pipeline.hpp` | Cooperative cancel-checked sequential stage execution with short-circuit `wp_error_t` propagation |
-| `StateMachine` | `state_machine.hpp` / `.cpp` | Enforces client lifecycle and operation state transitions consistently across sync and async paths |
+| `AsyncSingleFlight` | `concurrency/single_flight.hpp` | Deduplicated in-flight calls |
+| `AsyncLatestTaskCoordinator` | `concurrency/latest_coordinator.hpp` | Latest-wins generation lease |
+| `AsyncKeyedConcurrencyLimiter` | `concurrency/keyed_limiter.hpp` | Per-key RAII concurrency cap |
+| `BoundedCache` | `concurrency/bounded_cache.hpp` | Bounded O(1) LRU + TTL cache |
+| `Pipeline` / `AsyncPipeline` | `concurrency/pipeline.hpp` | Cancel-checked stage runner |
+| `StateMachine` | `state_machine.hpp` / `.cpp` | Client & operation FSM |
+
+#### Preserved Concurrency Guarantees
+
+- **`AsyncSingleFlight` (`concurrency/single_flight.hpp`):** Coalesces overlapping same-key operations (such as model catalog refreshes); cancelling one waiter unblocks only that waiter and cancels the shared flight only when zero active waiters remain.
+- **`AsyncLatestTaskCoordinator` (`concurrency/latest_coordinator.hpp`):** Monotonic generation lease automatically cancels superseded work on rapid key switches.
+- **`AsyncKeyedConcurrencyLimiter` (`concurrency/keyed_limiter.hpp`):** Bounded per-key concurrency with RAII permits and automatic idle bucket eviction.
+- **`BoundedCache` (`concurrency/bounded_cache.hpp`):** O(1) LRU eviction bounded by entry count, byte budget, and monotonic TTL.
+- **`Pipeline` / `AsyncPipeline` (`concurrency/pipeline.hpp`):** Cooperative cancel-checked sequential stage execution with short-circuit `wp_error_t` propagation.
+- **`StateMachine` (`state_machine.hpp` / `.cpp`):** Enforces client lifecycle and operation state transitions consistently across sync and async paths.
 
 [Back to top](#contents)
 

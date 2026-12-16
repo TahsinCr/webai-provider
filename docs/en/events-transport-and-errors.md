@@ -30,13 +30,41 @@ Every binding maps failures into the same canonical domain taxonomy carrying dia
 
 ### Cross-Language Error Table
 
-| Group | C99 (`wp_status_t`) | Python / Node.js Class | Rust (`ErrorKind`) | Meaning & Key Fields |
-| --- | --- | --- | --- | --- |
-| **Core** | `WP_ERR_INVALID_ARG`, `INVALID_STATE`, `CONFIGURATION`, `CANCELLED`, `UNSUPPORTED_OPERATION`, `AMBIGUOUS_MATCH` | `OperationCancelledError`, `ConfigurationError`, `UnsupportedOperationError`, `AmbiguousMatchError` | `InvalidArg`, `InvalidState`, `Configuration`, `Cancelled`, `UnsupportedOperation`, `AmbiguousMatch` | Local contract violations, invalid state transitions, or cooperative cancellation. |
-| **Network / Stream** | `WP_ERR_PROVIDER`, `REQUEST_NOT_SENT`, `STREAM`, `FRAME_DECODE`, `REMOTE_NOT_FOUND`, `COMPATIBILITY` | `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `RemoteNotFound`, `CompatibilityError` | `Provider`, `RequestNotSent`, `Stream`, `FrameDecode`, `RemoteNotFound`, `Compatibility` | `RequestNotSent` confirms the payload never reached the server (`message_submitted == false`). |
-| **Auth / Quotas** | `WP_ERR_AUTH`, `ACCOUNT_PAUSED`, `FEATURE_UNAVAILABLE`, `RATE_LIMITED`, `CHAT_RATE_LIMIT`, `PROMPT_TOO_LONG` | `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `Authentication`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `RateLimited` carries `retry_after`; `FeatureUnavailable` carries `capability`. |
-| **Content / Audio** | `WP_ERR_CONTENT`, `AUDIO_VALIDATION`, `TRANSCRIPTION` | `ContentError`, `AudioValidationError`, `TranscriptionError` | `Content`, `AudioValidation`, `Transcription` | Local media validation failures or remote STT/dictation error frames (`fatal`). |
-| **Browser Add-on** | `WP_ERR_PROFILE` .. `WP_ERR_PROFILE_INVALID_RESULT` | `ProfileError` *(+ `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`)* | `Profile`, `ProfileNotFound`, `ProfileSessionNotFound`, `ProfileDependency`, `ProfilePermission`, `ProfileDatabase`, `ProfileKeyring`, `ProfileDecryption`, `ProfileTimeout`, `ProfileInvalidResult` | OS keyring, cookie DB lock, decryption, or CDP timeout failures. |
+| Group | C99 Range | Base Exception / `ErrorKind` | Role |
+| --- | --- | --- | --- |
+| **Core** | `WP_ERR_INVALID_ARG` .. `AMBIGUOUS_MATCH` | `OperationCancelledError` / `Cancelled` | Contract, state, and cancel checks |
+| **Network / Stream** | `WP_ERR_PROVIDER` .. `COMPATIBILITY` | `WebAIProviderError` / `Provider` | Transport, decode, and pre-send status |
+| **Auth / Quotas** | `WP_ERR_AUTH` .. `PROMPT_TOO_LONG` | `AuthenticationError` / `RateLimited` | Sessions, capability gates, and limits |
+| **Content / Audio** | `WP_ERR_CONTENT` .. `TRANSCRIPTION` | `ContentError` / `TranscriptionError` | Local validation and STT error frames |
+| **Browser Add-on** | `WP_ERR_PROFILE` .. `INVALID_RESULT` | `ProfileError` / `Profile` | Keyring, DB lock, decrypt, CDP timeout |
+
+#### Error Variants by Group
+
+- **Core:**
+  - *C99 (`wp_status_t`):* `WP_ERR_INVALID_ARG`, `WP_ERR_INVALID_STATE`, `WP_ERR_CONFIGURATION`, `WP_ERR_CANCELLED`, `WP_ERR_UNSUPPORTED_OPERATION`, `WP_ERR_AMBIGUOUS_MATCH`
+  - *Python / Node.js:* `OperationCancelledError`, `ConfigurationError`, `UnsupportedOperationError`, `AmbiguousMatchError`
+  - *Rust (`ErrorKind`):* `InvalidArg`, `InvalidState`, `Configuration`, `Cancelled`, `UnsupportedOperation`, `AmbiguousMatch`
+  - *Details:* Local contract violations, invalid state transitions, or cooperative cancellation.
+- **Network / Stream:**
+  - *C99:* `WP_ERR_PROVIDER`, `WP_ERR_REQUEST_NOT_SENT`, `WP_ERR_STREAM`, `WP_ERR_FRAME_DECODE`, `WP_ERR_REMOTE_NOT_FOUND`, `WP_ERR_COMPATIBILITY`
+  - *Python / Node.js:* `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `RemoteNotFound`, `CompatibilityError`
+  - *Rust:* `Provider`, `RequestNotSent`, `Stream`, `FrameDecode`, `RemoteNotFound`, `Compatibility`
+  - *Details:* `RequestNotSent` confirms the payload never reached the server (`message_submitted == false`).
+- **Auth / Quotas:**
+  - *C99:* `WP_ERR_AUTH`, `WP_ERR_ACCOUNT_PAUSED`, `WP_ERR_FEATURE_UNAVAILABLE`, `WP_ERR_RATE_LIMITED`, `WP_ERR_CHAT_RATE_LIMIT`, `WP_ERR_PROMPT_TOO_LONG`
+  - *Python / Node.js:* `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong`
+  - *Rust:* `Authentication`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong`
+  - *Details:* `RateLimited` carries `retry_after`; `FeatureUnavailable` carries `capability`.
+- **Content / Audio:**
+  - *C99:* `WP_ERR_CONTENT`, `WP_ERR_AUDIO_VALIDATION`, `WP_ERR_TRANSCRIPTION`
+  - *Python / Node.js:* `ContentError`, `AudioValidationError`, `TranscriptionError`
+  - *Rust:* `Content`, `AudioValidation`, `Transcription`
+  - *Details:* Local media validation failures or remote STT/dictation error frames (`fatal`).
+- **Browser Add-on:**
+  - *C99:* `WP_ERR_PROFILE` through `WP_ERR_PROFILE_INVALID_RESULT`
+  - *Python / Node.js:* `ProfileError` base plus `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`
+  - *Rust:* `Profile`, `ProfileNotFound`, `ProfileSessionNotFound`, `ProfileDependency`, `ProfilePermission`, `ProfileDatabase`, `ProfileKeyring`, `ProfileDecryption`, `ProfileTimeout`, `ProfileInvalidResult`
+  - *Details:* OS keyring, cookie DB lock, decryption, or CDP timeout failures.
 
 ### Safe Mutation & Rate-Limit Recovery Rule
 
@@ -300,16 +328,25 @@ sub = provider.events.subscribe(
 sub.unsubscribe()
 ```
 
-| Event Name | Emitted When | `metadata["payload"]` |
+| Event Group | Emitted When | Key Payload Fields |
 | --- | --- | --- |
-| `provider.opening` / `opened` / `open_failed` | Session open transitions | `open_failed`: `{"error_type"}` |
-| `provider.closing` / `closed` / `close_failed` | Session close transitions | `close_failed`: `{"error_type"}` |
-| `collection.read.completed` | Once per successful remote page read | `{"collection", "operation", "items", "complete", "include_projects", "started_ns"}` |
-| `collection.changed` | Confirmed create / update / delete | `{"collection", "action", "items", "confirmed_ns"}` |
+| `provider.opening` / `opened` / `open_failed` | Session open transitions | `error_type` *(on fail)* |
+| `provider.closing` / `closed` / `close_failed` | Session close transitions | `error_type` *(on fail)* |
+| `collection.read.completed` | Per successful remote page read | `collection`, `operation`, `items` |
+| `collection.changed` | Confirmed create / update / delete | `collection`, `action`, `items` |
 | `chat.prepared` / `created` / `branched` / `moved` | Conversation lifecycle mutations | Title or target IDs |
-| `chat.send.started` / `completed` / `cancelled` / `failed` | Turn execution states | `completed`: `{"message_id"}`; `failed`: `{"error_type"}` |
-| `project.created` / `updated` / `deleted` | Project mutations | `{"title"}` *(created/updated)* |
-| `project.attachment.added` / `removed` | Project file/text mutations | `{"attachment_id", "kind"}` / `{"attachment_id"}` |
+| `chat.send.started` / `completed` / `cancelled` / `failed` | Turn execution states | `message_id` / `error_type` |
+| `project.created` / `updated` / `deleted` | Project mutations | `title` *(created / updated)* |
+| `project.attachment.added` / `removed` | Project file/text mutations | `attachment_id`, `kind` |
+
+#### Event Payload Keys (`metadata["payload"]`)
+
+- `provider.open_failed` / `provider.close_failed` / `chat.send.failed`: `{"error_type"}`
+- `collection.read.completed`: `{"collection", "operation", "items", "complete", "include_projects", "started_ns"}`
+- `collection.changed`: `{"collection", "action", "items", "confirmed_ns"}`
+- `chat.send.completed`: `{"message_id"}`
+- `project.created` / `project.updated`: `{"title"}`
+- `project.attachment.added` / `removed`: `{"attachment_id", "kind"}` / `{"attachment_id"}`
 
 [Back to top](#contents)
 

@@ -76,14 +76,23 @@ webapi-provider/
 
 Python tarafındaki (`flowcoord` / `flowpipeline`) eşzamanlılık ve akış garantileri `src/` içinde yerel C++20 bileşenleriyle birebir korunur:
 
-| Python Bileşeni | Yerel C++20 Modülü (`src/`) | Korunan Garanti |
+| Python Bileşeni | C++20 Modülü (`src/`) | Rol |
 | :--- | :--- | :--- |
-| `AsyncSingleFlight` | `concurrency/single_flight.hpp` | Aynı anahtarlı örtüşen işlemleri (ör. model kataloğu yenileme) tek uçuşta birleştirir; bir bekleyenin iptali yalnızca o bekleyeni çözer, ortak isteği yalnızca sıfır aktif bekleyen kalınca iptal eder |
-| `AsyncLatestTaskCoordinator` | `concurrency/latest_coordinator.hpp` | Hızlı anahtar geçişlerinde önceki nesil çalışmayı monoton kira numarasıyla otomatik iptal eder |
-| `AsyncKeyedConcurrencyLimiter` | `concurrency/keyed_limiter.hpp` | Anahtar bazlı sınırlı eşzamanlılık, RAII izinleri ve boşta kalan kovaların otomatik temizliği |
-| `BoundedCache` | `concurrency/bounded_cache.hpp` | Giriş sayısı, bayt bütçesi ve monoton TTL ile sınırlı O(1) LRU bellek yönetimi |
-| `Pipeline` / `AsyncPipeline` | `concurrency/pipeline.hpp` | İptal denetimli sıralı aşama yürütmesi ve kısa devreli `wp_error_t` aktarımı |
-| `StateMachine` | `state_machine.hpp` / `.cpp` | İstemci yaşam döngüsü ve işlem durum geçişlerini senkron/asenkron yollarda tutarlı biçimde doğrular |
+| `AsyncSingleFlight` | `concurrency/single_flight.hpp` | Örtüşen çağrıları birleştirir |
+| `AsyncLatestTaskCoordinator` | `concurrency/latest_coordinator.hpp` | En güncel görevi korur |
+| `AsyncKeyedConcurrencyLimiter` | `concurrency/keyed_limiter.hpp` | Anahtar bazlı eşzamanlılık sınırı |
+| `BoundedCache` | `concurrency/bounded_cache.hpp` | Sınırlı O(1) LRU + TTL önbelleği |
+| `Pipeline` / `AsyncPipeline` | `concurrency/pipeline.hpp` | İptal denetimli aşama yürütücüsü |
+| `StateMachine` | `state_machine.hpp` / `.cpp` | İstemci ve işlem durum makinesi |
+
+#### Korunan Eşzamanlılık Garantileri
+
+- **`AsyncSingleFlight` (`concurrency/single_flight.hpp`):** Aynı anahtarlı örtüşen işlemleri (ör. model kataloğu yenileme) tek uçuşta birleştirir; bir bekleyenin iptali yalnızca o bekleyeni çözer, ortak isteği yalnızca sıfır aktif bekleyen kalınca iptal eder.
+- **`AsyncLatestTaskCoordinator` (`concurrency/latest_coordinator.hpp`):** Hızlı anahtar geçişlerinde önceki nesil çalışmayı monoton kira numarasıyla otomatik iptal eder.
+- **`AsyncKeyedConcurrencyLimiter` (`concurrency/keyed_limiter.hpp`):** Anahtar bazlı sınırlı eşzamanlılık, RAII izinleri ve boşta kalan kovaların otomatik temizliğini sağlar.
+- **`BoundedCache` (`concurrency/bounded_cache.hpp`):** Giriş sayısı, bayt bütçesi ve monoton TTL ile sınırlı O(1) LRU bellek yönetimi uygular.
+- **`Pipeline` / `AsyncPipeline` (`concurrency/pipeline.hpp`):** İptal denetimli sıralı aşama yürütmesi ve kısa devreli `wp_error_t` aktarımı sunar.
+- **`StateMachine` (`state_machine.hpp` / `.cpp`):** İstemci yaşam döngüsü ve işlem durum geçişlerini senkron ile asenkron yollarda tutarlı biçimde doğrular.
 
 [Yukarı dön](#konu-dizini)
 

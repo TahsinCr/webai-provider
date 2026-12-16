@@ -129,12 +129,19 @@ const done = await live.finish();
 
 ## Sağlayıcı Karşılaştırması ve Limitler
 
-| Sağlayıcı | Aktarım | Desteklenen Biçimler | Varsayılan Hız ve İstemci Limitleri | Dil ve Bağlam |
-| --- | --- | --- | --- | --- |
-| **ChatGPT** | WebSocket | `pcm16`, `wav` | `16000 Hz` · `300 sn` / `4 MiB` *(ifade başı 30 sn)* | İpucu: Evet · Bağlam: Evet |
-| **Claude** | WebSocket | `pcm16`, `wav`, `opus` | `16000 Hz` · `600 sn` | İpucu: Evet · Bağlam: Evet |
-| **Gemini** | WebChannel + S3 | `pcm16`, `wav`, `webm_opus`, `ogg_vorbis`, `mp4_aac` | `16000 Hz` *(oto yeniden örnekleme)* · `210 sn` / `30 sn` sessizlik | İpucu: Evet *(ZH uyarlamalı)* · Bağlam: Hayır |
-| **Grok** | WebSocket | `pcm16`, `wav` | `16000 Hz` · İstemci süre/boyut sınırı yok | Oto algılama · Bağlam: Hayır |
+| Sağlayıcı | Aktarım | Örnekleme Hızı | Varsayılan Sınır |
+| --- | --- | --- | --- |
+| **ChatGPT** | WebSocket | `16000 Hz` | `300 sn` / `4 MiB` |
+| **Claude** | WebSocket | `16000 Hz` | `600 sn` |
+| **Gemini** | WebChannel + S3 | `16000 Hz` *(oto)* | `210 sn` / `30 sn` sessizlik |
+| **Grok** | WebSocket | `16000 Hz` | İstemci sınırı yok |
+
+#### Biçim, Dil ve Sınır Ayrıntıları
+
+- **ChatGPT:** `pcm16` ve `wav` destekler; `300 sn / 4 MiB` sınırı içinde ifade başına `30 sn`; dil ipucu ve bağlam istemini destekler.
+- **Claude:** `pcm16`, `wav` ve `opus` destekler; `600 sn` sınırı; dil ipucu ve bağlam istemini destekler.
+- **Gemini:** `pcm16`, `wav`, `webm_opus`, `ogg_vorbis`, `mp4_aac` destekler; WAV/PCM16 girdilerini otomatik olarak 16 kHz’e yeniden örnekler; `210 sn` toplam ve `30 sn` sessizlik sınırı; dil ipucunu (`ZH` yerel ayarıyla) destekler, bağlam istemi yoktur.
+- **Grok:** `pcm16` ve `wav` destekler; istemci tarafında süre veya boyut sınırı yoktur; dili otomatik algılar, bağlam istemi yoktur.
 
 ### Uç Noktalar ve Hesap Notları
 
@@ -208,13 +215,20 @@ async with provider.audio.session(format="pcm16", sample_rate=16000, language="e
 
 ### Ses Hataları ve İptal
 
-| İstisna | Ne Zaman Yükseltilir? |
-| --- | --- |
-| `AudioValidationError` *(`ContentError` alt sınıfı)* | Boş girdi, bozuk WAV, hizasız PCM16 baytları, desteklenmeyen biçim veya aşılan `max_bytes` / `max_duration_seconds`. |
-| `TranscriptionError` *(`WebAIProviderError` alt sınıfı)* | Uzak STT hata çerçevesi (`session.error`, `transcript.failed`, `TranscriptError`, Gemini S3 status `2`) veya protokol hatası (`.provider`, `.code`, `.fatal`). |
-| `AccountPaused` | Eksik/geçersiz çerez, eksik ChatGPT `accessToken` veya HTTP `401`/`403`. |
-| `RateLimited` | Dikte kotası veya eşzamanlılık sınırı (`429`). |
-| `FeatureUnavailable` | Sağlayıcı `Capability.TRANSCRIBE` desteklemiyorsa. |
+| İstisna | Üst Sınıf | Özet |
+| --- | --- | --- |
+| `AudioValidationError` | `ContentError` | Geçersiz yerel ses girdisi veya seçeneği |
+| `TranscriptionError` | `WebAIProviderError` | Uzak STT hata çerçevesi veya protokol hatası |
+| `AccountPaused` | `WebAIProviderError` | Eksik/geçersiz kimlik doğrulaması (`401`/`403`) |
+| `RateLimited` | `WebAIProviderError` | Dikte kotası veya eşzamanlılık sınırı (`429`) |
+| `FeatureUnavailable` | `WebAIProviderError` | Sağlayıcıda `Capability.TRANSCRIBE` yok |
+
+#### Ses Hata Ayrıntıları
+
+- **`AudioValidationError`:** Boş girdi, bozuk WAV başlığı, hizasız PCM16 baytları, desteklenmeyen biçim, geçersiz seçenek veya aşılan `max_bytes` / `max_duration_seconds` değerinde yükselir.
+- **`TranscriptionError`:** Uzak STT hata çerçevesi (`session.error`, `transcript.failed`, `TranscriptError`, Gemini S3 status `2`) veya beklenmeyen protokol hatasında yükselir; `.provider`, `.code` ve `.fatal` alanlarını taşır.
+- **`AccountPaused`:** Eksik/süresi dolmuş çerezler, eksik ChatGPT `accessToken` veya HTTP `401`/`403` durumlarında yükselir.
+- **`RateLimited` / `FeatureUnavailable`:** Dikte kotası/eşzamanlılık sınırı (`429`) aşıldığında veya sağlayıcı `Capability.TRANSCRIBE` desteklemediğinde yükselir.
 
 [Yukarı dön](#konu-dizini)
 

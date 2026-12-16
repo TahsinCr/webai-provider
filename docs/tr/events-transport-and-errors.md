@@ -30,13 +30,41 @@ Tüm bağlamalar hataları aynı alan modeline eşler ve `http_status`, `retry_a
 
 ### Diller Arası Hata Tablosu
 
-| Grup | C99 (`wp_status_t`) | Python / Node.js Sınıfı | Rust (`ErrorKind`) | Anlam ve Ek Alanlar |
-| --- | --- | --- | --- | --- |
-| **Çekirdek** | `WP_ERR_INVALID_ARG`, `INVALID_STATE`, `CONFIGURATION`, `CANCELLED`, `UNSUPPORTED_OPERATION`, `AMBIGUOUS_MATCH` | `OperationCancelledError`, `ConfigurationError`, `UnsupportedOperationError`, `AmbiguousMatchError` | `InvalidArg`, `InvalidState`, `Configuration`, `Cancelled`, `UnsupportedOperation`, `AmbiguousMatch` | Yerel parametre/durum hatası veya işbirlikli iptal. |
-| **Ağ / Akış** | `WP_ERR_PROVIDER`, `REQUEST_NOT_SENT`, `STREAM`, `FRAME_DECODE`, `REMOTE_NOT_FOUND`, `COMPATIBILITY` | `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `RemoteNotFound`, `CompatibilityError` | `Provider`, `RequestNotSent`, `Stream`, `FrameDecode`, `RemoteNotFound`, `Compatibility` | `RequestNotSent`, isteğin sunucuya hiç ulaşmadığını kesinleştirir (`message_submitted == false`). |
-| **Kimlik / Kota** | `WP_ERR_AUTH`, `ACCOUNT_PAUSED`, `FEATURE_UNAVAILABLE`, `RATE_LIMITED`, `CHAT_RATE_LIMIT`, `PROMPT_TOO_LONG` | `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `Authentication`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong` | `RateLimited` üzerinde `retry_after`; `FeatureUnavailable` üzerinde `capability` yer alır. |
-| **İçerik / Ses** | `WP_ERR_CONTENT`, `AUDIO_VALIDATION`, `TRANSCRIPTION` | `ContentError`, `AudioValidationError`, `TranscriptionError` | `Content`, `AudioValidation`, `Transcription` | Yerel ses doğrulama veya uzak STT/dikte protokol hatası (`fatal`). |
-| **Tarayıcı Eklentisi** | `WP_ERR_PROFILE` .. `WP_ERR_PROFILE_INVALID_RESULT` | `ProfileError` *(+ `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`)* | `Profile`, `ProfileNotFound`, `ProfileSessionNotFound`, `ProfileDependency`, `ProfilePermission`, `ProfileDatabase`, `ProfileKeyring`, `ProfileDecryption`, `ProfileTimeout`, `ProfileInvalidResult` | İşletim sistemi anahtarlığı, SQLite kilitlenmesi, şifre çözme veya CDP zaman aşımı hataları. |
+| Grup | C99 Aralığı | Temel Sınıf / `ErrorKind` | Kapsam |
+| --- | --- | --- | --- |
+| **Çekirdek** | `WP_ERR_INVALID_ARG` .. `AMBIGUOUS_MATCH` | `OperationCancelledError` / `Cancelled` | Parametre, durum ve iptal kontrolleri |
+| **Ağ / Akış** | `WP_ERR_PROVIDER` .. `COMPATIBILITY` | `WebAIProviderError` / `Provider` | Transport, çözümleme ve gönderim öncesi |
+| **Kimlik / Kota** | `WP_ERR_AUTH` .. `PROMPT_TOO_LONG` | `AuthenticationError` / `RateLimited` | Oturum, yetenek ve kota sınırları |
+| **İçerik / Ses** | `WP_ERR_CONTENT` .. `TRANSCRIPTION` | `ContentError` / `TranscriptionError` | Yerel doğrulama ve STT hata çerçeveleri |
+| **Tarayıcı Eklentisi** | `WP_ERR_PROFILE` .. `INVALID_RESULT` | `ProfileError` / `Profile` | Anahtarlık, DB kilidi, çözme ve CDP |
+
+#### Gruba Göre Hata Varyantları
+
+- **Çekirdek:**
+  - *C99 (`wp_status_t`):* `WP_ERR_INVALID_ARG`, `WP_ERR_INVALID_STATE`, `WP_ERR_CONFIGURATION`, `WP_ERR_CANCELLED`, `WP_ERR_UNSUPPORTED_OPERATION`, `WP_ERR_AMBIGUOUS_MATCH`
+  - *Python / Node.js:* `OperationCancelledError`, `ConfigurationError`, `UnsupportedOperationError`, `AmbiguousMatchError`
+  - *Rust (`ErrorKind`):* `InvalidArg`, `InvalidState`, `Configuration`, `Cancelled`, `UnsupportedOperation`, `AmbiguousMatch`
+  - *Ayrıntı:* Yerel parametre veya durum geçişi ihlalleri ile işbirlikli iptal.
+- **Ağ / Akış:**
+  - *C99:* `WP_ERR_PROVIDER`, `WP_ERR_REQUEST_NOT_SENT`, `WP_ERR_STREAM`, `WP_ERR_FRAME_DECODE`, `WP_ERR_REMOTE_NOT_FOUND`, `WP_ERR_COMPATIBILITY`
+  - *Python / Node.js:* `WebAIProviderError`, `RequestNotSentError`, `StreamError`, `FrameDecodeError`, `RemoteNotFound`, `CompatibilityError`
+  - *Rust:* `Provider`, `RequestNotSent`, `Stream`, `FrameDecode`, `RemoteNotFound`, `Compatibility`
+  - *Ayrıntı:* `RequestNotSent`, isteğin sunucuya hiç ulaşmadığını kesinleştirir (`message_submitted == false`).
+- **Kimlik / Kota:**
+  - *C99:* `WP_ERR_AUTH`, `WP_ERR_ACCOUNT_PAUSED`, `WP_ERR_FEATURE_UNAVAILABLE`, `WP_ERR_RATE_LIMITED`, `WP_ERR_CHAT_RATE_LIMIT`, `WP_ERR_PROMPT_TOO_LONG`
+  - *Python / Node.js:* `AuthenticationError`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong`
+  - *Rust:* `Authentication`, `AccountPaused`, `FeatureUnavailable`, `RateLimited`, `ChatRateLimit`, `PromptTooLong`
+  - *Ayrıntı:* `RateLimited` içinde `retry_after`; `FeatureUnavailable` içinde eksik `capability` taşınır.
+- **İçerik / Ses:**
+  - *C99:* `WP_ERR_CONTENT`, `WP_ERR_AUDIO_VALIDATION`, `WP_ERR_TRANSCRIPTION`
+  - *Python / Node.js:* `ContentError`, `AudioValidationError`, `TranscriptionError`
+  - *Rust:* `Content`, `AudioValidation`, `Transcription`
+  - *Ayrıntı:* Yerel ses doğrulama hataları veya uzak STT/dikte hata çerçeveleri (`fatal`).
+- **Tarayıcı Eklentisi:**
+  - *C99:* `WP_ERR_PROFILE` .. `WP_ERR_PROFILE_INVALID_RESULT`
+  - *Python / Node.js:* `ProfileError` temel sınıfı ile `ProfileNotFoundError`, `ProfileSessionNotFoundError`, `ProfileDependencyError`, `ProfilePermissionError`, `ProfileDatabaseError`, `ProfileKeyringError`, `ProfileDecryptionError`, `ProfileTimeoutError`, `ProfileInvalidResultError`
+  - *Rust:* `Profile`, `ProfileNotFound`, `ProfileSessionNotFound`, `ProfileDependency`, `ProfilePermission`, `ProfileDatabase`, `ProfileKeyring`, `ProfileDecryption`, `ProfileTimeout`, `ProfileInvalidResult`
+  - *Ayrıntı:* İşletim sistemi anahtarlığı, SQLite veritabanı kilidi, şifre çözme veya CDP zaman aşımı hataları.
 
 ### Güvenli Mutasyon ve Hız Sınırı Kurtarma Kuralı
 
@@ -275,16 +303,25 @@ sub = provider.events.subscribe(
 sub.unsubscribe()
 ```
 
-| Olay Adı | Ne Zaman Yayımlanır? | `metadata["payload"]` |
+| Olay Grubu | Yayımlanma Anı | Temel Yük Alanları |
 | --- | --- | --- |
-| `provider.opening` / `opened` / `open_failed` | Oturum açılış aşamaları | `open_failed`: `{"error_type"}` |
-| `provider.closing` / `closed` / `close_failed` | Oturum kapanış aşamaları | `close_failed`: `{"error_type"}` |
-| `collection.read.completed` | Başarılı uzak okuma başına 1 kez | `{"collection", "operation", "items", "complete", "include_projects", "started_ns"}` |
-| `collection.changed` | Onaylı create / update / delete sonrası | `{"collection", "action", "items", "confirmed_ns"}` |
-| `chat.prepared` / `created` / `branched` / `moved` | Sohbet yaşam döngüsü olayları | İlgili başlık veya hedef ID bilgisi |
-| `chat.send.started` / `completed` / `cancelled` / `failed` | Mesaj gönderim aşamaları | `completed`: `{"message_id"}`; `failed`: `{"error_type"}` |
-| `project.created` / `updated` / `deleted` | Proje mutasyonları | `{"title"}` *(created/updated)* |
-| `project.attachment.added` / `removed` | Proje eki ekleme/silme | `{"attachment_id", "kind"}` / `{"attachment_id"}` |
+| `provider.opening` / `opened` / `open_failed` | Oturum açılış aşamaları | `error_type` *(hatada)* |
+| `provider.closing` / `closed` / `close_failed` | Oturum kapanış aşamaları | `error_type` *(hatada)* |
+| `collection.read.completed` | Başarılı uzak okuma başına | `collection`, `operation`, `items` |
+| `collection.changed` | Onaylı create / update / delete | `collection`, `action`, `items` |
+| `chat.prepared` / `created` / `branched` / `moved` | Sohbet yaşam döngüsü | Başlık veya hedef ID |
+| `chat.send.started` / `completed` / `cancelled` / `failed` | Mesaj gönderim aşamaları | `message_id` / `error_type` |
+| `project.created` / `updated` / `deleted` | Proje mutasyonları | `title` *(created / updated)* |
+| `project.attachment.added` / `removed` | Proje eki mutasyonları | `attachment_id`, `kind` |
+
+#### Olay Yük Anahtarları (`metadata["payload"]`)
+
+- `provider.open_failed` / `provider.close_failed` / `chat.send.failed`: `{"error_type"}`
+- `collection.read.completed`: `{"collection", "operation", "items", "complete", "include_projects", "started_ns"}`
+- `collection.changed`: `{"collection", "action", "items", "confirmed_ns"}`
+- `chat.send.completed`: `{"message_id"}`
+- `project.created` / `project.updated`: `{"title"}`
+- `project.attachment.added` / `removed`: `{"attachment_id", "kind"}` / `{"attachment_id"}`
 
 [Yukarı dön](#konu-dizini)
 

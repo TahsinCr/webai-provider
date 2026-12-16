@@ -132,13 +132,19 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ### 2. Python (`webai-provider`)
 
-| Sınıf | Kurucu İmzası |
-| --- | --- |
-| `WebAIProvider` / `AsyncWebAIProvider` | `(account, *, type=None, transport=None)` |
-| `ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider` | `(account, *, type=None, session: BrowserSession \| None = None, client_factory=None, transport=None)` |
-| `ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider` | `(account, *, type=None, transport=None)` |
-| `GeminiWebAIProvider` / `AsyncGeminiWebAIProvider` | `(account, *, type=None, client_factory=None, notebooks: GeminiNotebooks \| AsyncGeminiNotebooks \| None = None, transport=None)` |
-| `GrokWebAIProvider` / `AsyncGrokWebAIProvider` | `(account, *, type=None, client_factory=None, transport=None)` |
+| Senkron / Asenkron Sınıf Çifti | Sağlayıcı | Ek Parametreler |
+| --- | --- | --- |
+| `WebAIProvider` / `AsyncWebAIProvider` | Otomatik yönlendirme | `(account, *, type=None, transport=None)` |
+| `ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider` | ChatGPT | `session=None`, `client_factory=None` |
+| `ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider` | Claude | Yalnızca temel seçenekler |
+| `GeminiWebAIProvider` / `AsyncGeminiWebAIProvider` | Gemini | `client_factory=None`, `notebooks=None` |
+| `GrokWebAIProvider` / `AsyncGrokWebAIProvider` | Grok | `client_factory=None` |
+
+- **Ortak Kurucu Parametreleri:** `(account, *, type=None, transport=None)`.
+- **Sağlayıcıya Özel Ek Kurucu Parametreleri:**
+  - `ChatGPT*`: `session: BrowserSession | None = None`, `client_factory=None`
+  - `Gemini*`: `client_factory=None`, `notebooks: GeminiNotebooks | AsyncGeminiNotebooks | None = None`
+  - `Grok*`: `client_factory=None`
 
 - Özellikler ve Metotlar: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`; `open()`, `close()`, `ask()`, `authenticate()`, `session_status()`, `forget_session()`, `attachment_policy()`, `upload_file()`, `conversation_attachment_count()`, `project_options()`, `update_project()`.
 

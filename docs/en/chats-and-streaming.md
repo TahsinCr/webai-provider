@@ -218,25 +218,27 @@ console.log(`\nFirst byte: ${timing.firstByteMs.toFixed(1)} ms, total: ${timing.
 
 Every turn moves `operation_state` through `PENDING (0)` → `PREPARING (1)` → `SENDING (2)` → `STREAMING (3)` → `COMPLETED (4)` | `FAILED (5)` | `CANCELLED (6)`.
 
-| Stream Event (`C` / `Python` / `Rust` / `Node.js`) | Key Payload | Meaning |
+| Event Stem (`PascalCase`) | Key Payload | Meaning |
 | --- | --- | --- |
-| `WP_EVENT_THINKING_BEGIN` / `THINKING_BEGIN` / `ThinkingBegin` | `part_id` | Reasoning block started. |
-| `WP_EVENT_THINKING_DELTA` / `THINKING_DELTA` / `ThinkingDelta` | `part_id`, `text` (`delta`) | Incremental reasoning text arrived. |
-| `WP_EVENT_THINKING_REPLACE` / `THINKING_REPLACE` / `ThinkingReplace` | `part_id`, `text` | Full text of reasoning block replaced. |
-| `WP_EVENT_THINKING_END` / `THINKING_END` / `ThinkingEnd` | `part_id`, `text` | Reasoning block closed. |
-| `WP_EVENT_OUTPUT_BEGIN` / `OUTPUT_BEGIN` / `OutputBegin` | `part_id` | Visible assistant output block started. |
-| `WP_EVENT_OUTPUT_DELTA` / `OUTPUT_DELTA` / `OutputDelta` | `part_id`, `text` (`delta`) | Incremental visible text arrived. |
-| `WP_EVENT_OUTPUT_REPLACE` / `OUTPUT_REPLACE` / `OutputReplace` | `part_id`, `text` | Full text of visible output block replaced. |
-| `WP_EVENT_OUTPUT_END` / `OUTPUT_END` / `OutputEnd` | `part_id`, `text` | One output block closed (more blocks may follow in the same turn). |
-| `WP_EVENT_GENERATION_END` / `GENERATION_END` / `GenerationEnd` | — | Model finished generating content. |
-| `WP_EVENT_VERIFICATION_BEGIN` / `VERIFICATION_BEGIN` / `VerificationBegin` | — | Post-generation server reconciliation started. |
-| `WP_EVENT_RESPONSE_PARTS_RESOLVED` / `RESPONSE_PARTS_RESOLVED` / `ResponsePartsResolved` | `metadata_json` / `parts` | Final verified part sequence resolved. |
-| `WP_EVENT_SOURCE_DISCOVERED` / `SOURCE_DISCOVERED` / `SourceDiscovered` | `metadata_json` / `source` | Citation source discovered. |
-| `WP_EVENT_ARTIFACT_DISCOVERED` / `ARTIFACT_DISCOVERED` / `ArtifactDiscovered` | `metadata_json` / `artifact` | Generated image, Canvas doc, or file artifact discovered. |
-| `WP_EVENT_RESEARCH_PLAN_READY` / `RESEARCH_PLAN_READY` / `ResearchPlanReady` | `metadata_json` / `plan` | Deep Research plan awaiting approval or started. |
-| `WP_EVENT_RESEARCH_PROGRESS` / `RESEARCH_PROGRESS` / `ResearchProgress` | `research_status`, `text` | Deep Research phase update. |
-| `WP_EVENT_TOOL_EVENT` / `TOOL_EVENT` / `ToolEvent` | `part_id`, `text`, `metadata_json` | Intermediate tool/connector/plugin call output. |
-| `WP_EVENT_STATUS_TERMINAL` / `STATUS_TERMINAL` / `StatusTerminal` | `operation_state`, `metadata_json` | Final terminal signal (`completed`, `failed`, `cancelled`). |
+| `ThinkingBegin` | `part_id` | Reasoning block started |
+| `ThinkingDelta` | `part_id`, `text` | Incremental reasoning delta |
+| `ThinkingReplace` | `part_id`, `text` | Full reasoning block replaced |
+| `ThinkingEnd` | `part_id`, `text` | Reasoning block closed |
+| `OutputBegin` | `part_id` | Output block started |
+| `OutputDelta` | `part_id`, `text` | Incremental output delta |
+| `OutputReplace` | `part_id`, `text` | Full output block replaced |
+| `OutputEnd` | `part_id`, `text` | One output block closed |
+| `GenerationEnd` | — | Model finished generating |
+| `VerificationBegin` | — | Post-generation sync started |
+| `ResponsePartsResolved` | `metadata_json` / `parts` | Final part sequence resolved |
+| `SourceDiscovered` | `metadata_json` / `source` | Citation source discovered |
+| `ArtifactDiscovered` | `metadata_json` / `artifact` | Image, Canvas doc, or file found |
+| `ResearchPlanReady` | `metadata_json` / `plan` | Deep Research plan ready |
+| `ResearchProgress` | `research_status`, `text` | Deep Research phase update |
+| `ToolEvent` | `part_id`, `text`, `metadata` | Tool or connector event |
+| `StatusTerminal` | `operation_state`, `metadata` | Terminal completion signal |
+
+- **Naming Across Bindings:** C99 prefixes with `WP_EVENT_` in screaming snake case (`WP_EVENT_OUTPUT_DELTA`), Python uses screaming snake case classes/constants (`OUTPUT_DELTA`, `.delta` on `OutputDelta` / `ThinkingDelta`), and Rust / Node.js use `StreamEventKind::<PascalCase>` (carrying `metadata_json` / `metadataJson`). Multiple `OutputBegin`/`OutputEnd` pairs can occur in a single turn, and `StatusTerminal` carries `completed`, `failed`, or `cancelled`.
 
 ### Timing Metrics (`wp_timing_snapshot_t` / `TimingSnapshot`)
 
@@ -391,14 +393,21 @@ All Python remote collections (`chats`, `projects`, `responses`, `project.chats`
 - **`response.sources` / `response.artifacts` / `response.timing` / `response.message`:** Citations, generated files/images (`chat.download(artifact)` or `artifact.read_bytes()` / `artifact.save()`), live timing metrics, and triggering user message.
 - **`chat.responses` methods:**
 
-| Method | Parameters | Description |
+| Method | Primary Target | Role |
 | --- | --- | --- |
-| `create` | `(message, *, model=None, attachments=None, **metadata)` | Prepares a new `MessageOperation` / `AsyncMessageOperation`. |
-| `edit` | `(target, new_content, *, model=None, **options)` | Edits an earlier turn while preserving existing attachments. |
-| `update` | `(target, *, content=None, model=None, **options)` | Keeps existing content when `content=None` and updates options such as `model`. |
-| `retry` | `(target, *, model=None, **options)` | Regenerates a target response with the same or another model. |
-| `list` | `(predicate=None, *, limit=50, fresh=False)` | Lists history (concurrent async calls share one fetch unless `fresh=True`). |
-| `delete` | `(target)` | Deletes unsent local draft messages only; persisted remote turns raise `UnsupportedOperationError`. |
+| `create` | `message` | Prepare a `MessageOperation` |
+| `edit` | `target`, `new_content` | Edit an earlier turn |
+| `update` | `target`, `content=None` | Update turn options / content |
+| `retry` | `target`, `model=None` | Regenerate a response |
+| `list` | `predicate=None`, `limit=50` | Fetch turn history |
+| `delete` | `target` | Delete an unsent local draft |
+
+- **`create(message, *, model=None, attachments=None, **metadata)`:** Prepares a new `MessageOperation` / `AsyncMessageOperation`.
+- **`edit(target, new_content, *, model=None, **options)`:** Edits an earlier turn while preserving existing attachments.
+- **`update(target, *, content=None, model=None, **options)`:** Keeps existing content when `content=None` and updates options such as `model`.
+- **`retry(target, *, model=None, **options)`:** Regenerates a target response with the same or another model.
+- **`list(predicate=None, *, limit=50, fresh=False)`:** Lists history (concurrent async calls share one fetch unless `fresh=True`).
+- **`delete(target)`:** Deletes unsent local draft messages only; persisted remote turns raise `UnsupportedOperationError`.
 
 ### `wait_for()`, Stream Pausing, `op.cancel()`, and `chat.hooks`
 

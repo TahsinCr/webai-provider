@@ -455,12 +455,17 @@ Dört dilde de oturum açmadan önce çerez politikası doğrulanabilir:
 - **Rust:** `cookie_policy_info(provider)` / `cookie_policy_validate(provider, &pairs)`
 - **Node.js:** `cookiePolicyInfo(provider)` / `cookiePolicyValidate(provider, record)`
 
-| Sağlayıcı | Zorunlu Ana Çerez | Yararlı Ek Çerezler |
-| --- | --- | --- |
-| **ChatGPT** | `__Secure-next-auth.session-token` *(veya `__Secure-authjs.session-token`)* | `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm`, `cf_clearance` |
-| **Claude** | `sessionKey` | `lastActiveOrg`, `anthropic-device-id`, `__cf_bm`, `cf_clearance` |
-| **Gemini** | `__Secure-1PSID` | `OSID`, `__Secure-OSID`, `__Secure-1PSIDTS`, `__Secure-1PSIDCC`, `SID`, `SIDCC` |
-| **Grok** | `sso` *(veya `sso-rw`)* | `sso-rw`, `__cf_bm`, `cf_clearance` |
+| Sağlayıcı | Temel Oturum Çerezi |
+| --- | --- |
+| **ChatGPT** | `__Secure-next-auth.session-token` |
+| **Claude** | `sessionKey` |
+| **Gemini** | `__Secure-1PSID` |
+| **Grok** | `sso` *(veya `sso-rw`)* |
+
+- **ChatGPT:** Alternatif olarak `__Secure-authjs.session-token` da kabul edilir; yararlı ek çerezler `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm` ve `cf_clearance` içerir.
+- **Claude:** Yararlı ek çerezler `lastActiveOrg`, `anthropic-device-id`, `__cf_bm` ve `cf_clearance` içerir.
+- **Gemini:** Yararlı ek çerezler `OSID`, `__Secure-OSID`, `__Secure-1PSIDTS`, `__Secure-1PSIDCC`, `SID` ve `SIDCC` içerir.
+- **Grok:** Yararlı ek çerezler `sso-rw`, `__cf_bm` ve `cf_clearance` içerir.
 
 ### Python `CredentialStore` (`FileCredentialStore` / `MemoryCredentialStore`)
 

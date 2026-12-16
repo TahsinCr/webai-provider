@@ -473,12 +473,17 @@ Every language validates cookie maps against each provider's canonical origin po
 - **Rust:** `cookie_policy_info(provider)` and `cookie_policy_validate(provider, &pairs)`
 - **Node.js:** `cookiePolicyInfo(provider)` and `cookiePolicyValidate(provider, cookieRecord)`
 
-| Provider | Required Session Cookie | Important Supporting Cookies |
-| --- | --- | --- |
-| **ChatGPT** | `__Secure-next-auth.session-token` *(or `__Secure-authjs.session-token`)* | `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm`, `cf_clearance` |
-| **Claude** | `sessionKey` | `lastActiveOrg`, `anthropic-device-id`, `__cf_bm`, `cf_clearance` |
-| **Gemini** | `__Secure-1PSID` | `OSID`, `__Secure-OSID`, `__Secure-1PSIDTS`, `__Secure-1PSIDCC`, `SID`, `SIDCC` |
-| **Grok** | `sso` *(or `sso-rw`)* | `sso-rw`, `__cf_bm`, `cf_clearance` |
+| Provider | Primary Session Cookie |
+| --- | --- |
+| **ChatGPT** | `__Secure-next-auth.session-token` |
+| **Claude** | `sessionKey` |
+| **Gemini** | `__Secure-1PSID` |
+| **Grok** | `sso` *(or `sso-rw`)* |
+
+- **ChatGPT:** Accepts `__Secure-authjs.session-token` as an alternative session key; supporting cookies include `__Host-next-auth.csrf-token`, `oai-did`, `__cf_bm`, and `cf_clearance`.
+- **Claude:** Supporting cookies include `lastActiveOrg`, `anthropic-device-id`, `__cf_bm`, and `cf_clearance`.
+- **Gemini:** Supporting cookies include `OSID`, `__Secure-OSID`, `__Secure-1PSIDTS`, `__Secure-1PSIDCC`, `SID`, and `SIDCC`.
+- **Grok:** Supporting cookies include `sso-rw`, `__cf_bm`, and `cf_clearance`.
 
 ### Python `CredentialStore` (`FileCredentialStore` / `MemoryCredentialStore`)
 

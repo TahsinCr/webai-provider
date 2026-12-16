@@ -159,13 +159,19 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ### 2. Python (`webai-provider`)
 
-| Class | Constructor Signature |
-| --- | --- |
-| `WebAIProvider` / `AsyncWebAIProvider` | `(account, *, type=None, transport=None)` |
-| `ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider` | `(account, *, type=None, session: BrowserSession \| None = None, client_factory=None, transport=None)` |
-| `ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider` | `(account, *, type=None, transport=None)` |
-| `GeminiWebAIProvider` / `AsyncGeminiWebAIProvider` | `(account, *, type=None, client_factory=None, notebooks: GeminiNotebooks \| AsyncGeminiNotebooks \| None = None, transport=None)` |
-| `GrokWebAIProvider` / `AsyncGrokWebAIProvider` | `(account, *, type=None, client_factory=None, transport=None)` |
+| Sync / Async Class Pair | Provider | Extra Parameters |
+| --- | --- | --- |
+| `WebAIProvider` / `AsyncWebAIProvider` | Auto-dispatch | `(account, *, type=None, transport=None)` |
+| `ChatGPTWebAIProvider` / `AsyncChatGPTWebAIProvider` | ChatGPT | `session=None`, `client_factory=None` |
+| `ClaudeWebAIProvider` / `AsyncClaudeWebAIProvider` | Claude | Base options only |
+| `GeminiWebAIProvider` / `AsyncGeminiWebAIProvider` | Gemini | `client_factory=None`, `notebooks=None` |
+| `GrokWebAIProvider` / `AsyncGrokWebAIProvider` | Grok | `client_factory=None` |
+
+- **Shared Constructor Parameters:** `(account, *, type=None, transport=None)`.
+- **Provider-Specific Constructor Additions:**
+  - `ChatGPT*`: `session: BrowserSession | None = None`, `client_factory=None`
+  - `Gemini*`: `client_factory=None`, `notebooks: GeminiNotebooks | AsyncGeminiNotebooks | None = None`
+  - `Grok*`: `client_factory=None`
 
 - Properties: `id`, `type`, `account_id`, `provider`, `account`, `capabilities`, `opened`, `closing`, `closed`, `lifecycle_state`, `chats`, `projects`, `models`, `audio`, `events`, `hooks`, `transport`
 - Lifecycle & Actions: `open()`, `close()`, `ask(prompt, *, model=None, attachments=None) -> Response`, `authenticate() -> SessionStatus`, `session_status() -> SessionStatus`, `forget_session() -> SessionStatus`, `attachment_policy()`, `upload_file(path)`, `conversation_attachment_count(conversation_id)`, `project_options()`, `update_project(project)`

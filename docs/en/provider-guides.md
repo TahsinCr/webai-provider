@@ -18,12 +18,19 @@ All four bindings (**C**, **Python**, **Rust**, **Node.js**) share native C++20 
 
 ## Summary Comparison
 
-| Provider | Fixed Origin | Special Capabilities | Key Protocol Caveats |
-| --- | --- | --- | --- |
-| **ChatGPT** | `https://chatgpt.com` | `branch()`, Python `move_to(project \| None)` & `memory_share=False` | Native C99 Sentinel PoW/FNV-1a/XOR (`wp_sentinel_*`); CDP capture supported across `browser-auth`. |
-| **Claude** | `https://claude.ai` | Python `move_to(project)` *(no unassign)* | No `branch()`; max 20 files per chat, 30 MiB max, strict extension allowlist; `4421` STT fallback. |
-| **Gemini** | `https://gemini.google.com` | `branch()`, Notebook-backed `projects` | No `move_to()`; requires `OSID` + `__Secure-OSID` + `__Secure-1PSID`; refuses login redirects; JSPB anti-XSSI prefix `)]}'\n\n`. |
-| **Grok** | `https://grok.com` | Python `move_to(project)` *(no unassign)*, `assets.grok.com` | No `branch()`; strict chat limits (3 MiB/file, 10 MiB total); no `CAP_EFFORT`; quota raises `RateLimited`. |
+| Provider | Fixed Origin | Key Capabilities |
+| --- | --- | --- |
+| **ChatGPT** | `https://chatgpt.com` | `branch()`, `move_to(project \| None)` |
+| **Claude** | `https://claude.ai` | `move_to(project)` *(no unassign)* |
+| **Gemini** | `https://gemini.google.com` | `branch()`, Notebook `projects` |
+| **Grok** | `https://grok.com` | `move_to(project)` *(no unassign)* |
+
+#### Platform & Protocol Caveats
+
+- **ChatGPT:** Supports `memory_share=False` (Python) and `move_to(None)`; runs native C99 Sentinel PoW/FNV-1a/XOR (`wp_sentinel_*`) and supports CDP cookie capture across `browser-auth`.
+- **Claude:** No `branch()`; allows up to 20 files per chat (`30 MiB` max) with a strict extension allowlist; handles `4421` STT redial fallback automatically.
+- **Gemini:** No `move_to()`; uses Notebook-backed `projects`; requires `OSID` + `__Secure-OSID` + `__Secure-1PSID`; refuses login redirects; strips the JSPB anti-XSSI prefix `)]}'\n\n`.
+- **Grok:** No `branch()` and no `CAP_EFFORT`; uploads media via `assets.grok.com` under strict chat limits (`3 MiB` per file, `10 MiB` total); account quota exhaustion raises `RateLimited`.
 
 In **C (`WP_PROVIDER_*`)**, **Rust (`ProviderType::*`)**, and **Node.js (`ProviderType.*`)**, `Client` switches engines automatically from the `Account`'s provider type. In **Python**, `WebAIProvider(account)` / `AsyncWebAIProvider(account)` likewise auto-dispatch, or you can import concrete classes (`ChatGPTWebAIProvider`, `AsyncGeminiWebAIProvider`, etc.) when you need IDE typing on provider-specific options such as `memory_share=False` or `GeminiDeepResearchTool`. For tool support matrices, see [06 · Tools and Deep Research](tools-and-deep-research.md).
 

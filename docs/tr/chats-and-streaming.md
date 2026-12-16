@@ -219,25 +219,27 @@ console.log(`\nİlk bayt: ${timing.firstByteMs.toFixed(1)} ms, toplam: ${timing.
 
 Her mesaj gönderimi `operation_state` alanını şu sırayla günceller: `PENDING (0)` → `PREPARING (1)` → `SENDING (2)` → `STREAMING (3)` → `COMPLETED (4)` | `FAILED (5)` | `CANCELLED (6)`.
 
-| Akış Olayı (`C` / `Python` / `Rust` / `Node.js`) | Temel Veri | Anlamı |
+| Olay Adı (`PascalCase`) | Temel Veri | Anlamı |
 | --- | --- | --- |
-| `WP_EVENT_THINKING_BEGIN` / `THINKING_BEGIN` / `ThinkingBegin` | `part_id` | Akıl yürütme bloğu başladı. |
-| `WP_EVENT_THINKING_DELTA` / `THINKING_DELTA` / `ThinkingDelta` | `part_id`, `text` (`delta`) | Akıl yürütme metni parçası geldi. |
-| `WP_EVENT_THINKING_REPLACE` / `THINKING_REPLACE` / `ThinkingReplace` | `part_id`, `text` | Düşünme bloğunun tamamı değişti. |
-| `WP_EVENT_THINKING_END` / `THINKING_END` / `ThinkingEnd` | `part_id`, `text` | Düşünme bloğu kapandı. |
-| `WP_EVENT_OUTPUT_BEGIN` / `OUTPUT_BEGIN` / `OutputBegin` | `part_id` | Görünür yanıt bloğu başladı. |
-| `WP_EVENT_OUTPUT_DELTA` / `OUTPUT_DELTA` / `OutputDelta` | `part_id`, `text` (`delta`) | Görünür yanıt metni parçası geldi. |
-| `WP_EVENT_OUTPUT_REPLACE` / `OUTPUT_REPLACE` / `OutputReplace` | `part_id`, `text` | Görünür yanıt bloğu güncellendi. |
-| `WP_EVENT_OUTPUT_END` / `OUTPUT_END` / `OutputEnd` | `part_id`, `text` | Bir metin bloğu bitti (aynı turda yeni blok gelebilir). |
-| `WP_EVENT_GENERATION_END` / `GENERATION_END` / `GenerationEnd` | — | Model içerik üretimini bitirdi. |
-| `WP_EVENT_VERIFICATION_BEGIN` / `VERIFICATION_BEGIN` / `VerificationBegin` | — | Üretim sonrası sunucu doğrulaması başladı. |
-| `WP_EVENT_RESPONSE_PARTS_RESOLVED` / `RESPONSE_PARTS_RESOLVED` / `ResponsePartsResolved` | `metadata_json` / `parts` | Doğrulanmış nihai parça dizisi çözüldü. |
-| `WP_EVENT_SOURCE_DISCOVERED` / `SOURCE_DISCOVERED` / `SourceDiscovered` | `metadata_json` / `source` | Alıntı/kaynak bağlantısı bulundu. |
-| `WP_EVENT_ARTIFACT_DISCOVERED` / `ARTIFACT_DISCOVERED` / `ArtifactDiscovered` | `metadata_json` / `artifact` | Üretilen görsel, Canvas belgesi veya dosya çıktısı bulundu. |
-| `WP_EVENT_RESEARCH_PLAN_READY` / `RESEARCH_PLAN_READY` / `ResearchPlanReady` | `metadata_json` / `plan` | Derin Araştırma planı hazırlandı. |
-| `WP_EVENT_RESEARCH_PROGRESS` / `RESEARCH_PROGRESS` / `ResearchProgress` | `research_status`, `text` | Derin Araştırma ilerleme durumu. |
-| `WP_EVENT_TOOL_EVENT` / `TOOL_EVENT` / `ToolEvent` | `part_id`, `text`, `metadata_json` | Araç/eklenti çağrısı veya çıktısı geldi. |
-| `WP_EVENT_STATUS_TERMINAL` / `STATUS_TERMINAL` / `StatusTerminal` | `operation_state`, `metadata_json` | Son durum (`completed`, `failed`, `cancelled`). |
+| `ThinkingBegin` | `part_id` | Akıl yürütme bloğu başladı |
+| `ThinkingDelta` | `part_id`, `text` | Akıl yürütme metni parçası geldi |
+| `ThinkingReplace` | `part_id`, `text` | Düşünme bloğunun tamamı değişti |
+| `ThinkingEnd` | `part_id`, `text` | Düşünme bloğu kapandı |
+| `OutputBegin` | `part_id` | Görünür yanıt bloğu başladı |
+| `OutputDelta` | `part_id`, `text` | Görünür yanıt metni parçası geldi |
+| `OutputReplace` | `part_id`, `text` | Görünür yanıt bloğu güncellendi |
+| `OutputEnd` | `part_id`, `text` | Bir yanıt bloğu kapandı |
+| `GenerationEnd` | — | Model içerik üretimini bitirdi |
+| `VerificationBegin` | — | Sunucu sonrası doğrulama başladı |
+| `ResponsePartsResolved` | `metadata_json` / `parts` | Doğrulanmış parça dizisi çözüldü |
+| `SourceDiscovered` | `metadata_json` / `source` | Alıntı/kaynak bağlantısı bulundu |
+| `ArtifactDiscovered` | `metadata_json` / `artifact` | Görsel, Canvas veya dosya bulundu |
+| `ResearchPlanReady` | `metadata_json` / `plan` | Derin Araştırma planı hazırlandı |
+| `ResearchProgress` | `research_status`, `text` | Derin Araştırma ilerleme durumu |
+| `ToolEvent` | `part_id`, `text`, `metadata` | Araç veya eklenti olayı |
+| `StatusTerminal` | `operation_state`, `metadata` | Bitiş sinyali |
+
+- **Dillere Göre Adlandırma:** C99 olay adlarını `WP_EVENT_` önekiyle büyük harf kullanır (`WP_EVENT_OUTPUT_DELTA`); Python büyük harfli sınıf/sabit adlarını (`OUTPUT_DELTA`, `OutputDelta` ve `ThinkingDelta` üzerinde `.delta`); Rust ve Node.js ise `StreamEventKind::<PascalCase>` adlarını (`metadata_json` / `metadataJson` ile) kullanır. Aynı tur içinde birden fazla `OutputBegin`/`OutputEnd` çifti görülebilir; `StatusTerminal` ise `completed`, `failed` veya `cancelled` durumunu taşır.
 
 ### Zamanlama Metrikleri (`wp_timing_snapshot_t` / `TimingSnapshot`)
 
@@ -368,14 +370,21 @@ Tüm uzak koleksiyonlar (`chats`, `projects`, `responses`, `project.chats`, `pro
 - **`response.text`:** Yalnızca görünür `TextPart` bloklarını sırayla birleştirir (`ThinkingPart` / `ToolPart` hariç).
 - **`response.parts`:** Sıralı salt okunur `ThinkingPart`, `ToolPart` ve `TextPart` koleksiyonu.
 
-| Metot | Parametreler | Açıklama |
+| Metot | Temel Hedef | İşlev |
 | --- | --- | --- |
-| `create` | `(message, *, model=None, attachments=None, **metadata)` | Yeni mesaj operasyonu hazırlar. |
-| `edit` | `(target, new_content, *, model=None, **options)` | Ekleri koruyarak önceki mesajı düzenler. |
-| `update` | `(target, *, content=None, model=None, **options)` | İçeriği `None` ise korur, model gibi seçenekleri günceller. |
-| `retry` | `(target, *, model=None, **options)` | Seçilen yanıtı aynı veya başka bir modelle yeniden üretir. |
-| `list` | `(predicate=None, *, limit=50, fresh=False)` | Geçmişi listeler (örtüşen async çağrılar `fresh=True` verilmedikçe tek isteği paylaşır). |
-| `delete` | `(target)` | Yalnızca gönderilmemiş yerel taslakları siler. |
+| `create` | `message` | Yeni mesaj operasyonu hazırlar |
+| `edit` | `target`, `new_content` | Ekleri koruyarak mesajı düzenler |
+| `update` | `target`, `content=None` | Seçenek veya içeriği günceller |
+| `retry` | `target`, `model=None` | Yanıtı yeniden üretir |
+| `list` | `predicate=None`, `limit=50` | Tur geçmişini getirir |
+| `delete` | `target` | Gönderilmemiş yerel taslağı siler |
+
+- **`create(message, *, model=None, attachments=None, **metadata)`:** Yeni bir `MessageOperation` / `AsyncMessageOperation` hazırlar.
+- **`edit(target, new_content, *, model=None, **options)`:** Mevcut ekleri koruyarak önceki mesajı düzenler.
+- **`update(target, *, content=None, model=None, **options)`:** `content=None` iken mevcut içeriği koruyup `model` gibi seçenekleri günceller.
+- **`retry(target, *, model=None, **options)`:** Seçilen yanıtı aynı veya başka bir modelle yeniden üretir.
+- **`list(predicate=None, *, limit=50, fresh=False)`:** Geçmişi listeler (örtüşen async çağrılar `fresh=True` verilmedikçe tek isteği paylaşır).
+- **`delete(target)`:** Yalnızca gönderilmemiş yerel taslak mesajları siler; uzak turlarda `UnsupportedOperationError` yükselir.
 
 ### `wait_for()`, Akışı Duraklatma, `op.cancel()` ve `chat.hooks`
 

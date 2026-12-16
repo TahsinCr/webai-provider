@@ -208,14 +208,19 @@ with ClaudeWebAIProvider(account) as provider:
 
 Attach local files or inline text resources directly to a project:
 
-| Method | Parameters | Description |
+| Method | Primary Input | Role |
 | --- | --- | --- |
-| `create` | `(file_or_data, resource_type=None, *, name=None, mime_type=None, **options)` | Accepts a `Path`/file path (`resource_type="file"`), string (`resource_type="text"`), or `Attachment`. Raw `bytes` are rejected (`UnsupportedOperationError`). |
-| `create_many` | `(*items)` | Attaches multiple items (max 2 concurrent uploads on ChatGPT; rolls back partial uploads on failure). |
-| `list` / `get` | standard query arguments | Fetches the project's current attachments. |
-| `download` | `(attachment)` | Downloads remote resources safely (SSRF-pinned) or reads bytes from an unsent local draft. |
-| `delete` / `delete_many` | `(attachment)` / `(*attachments)` | Removes one or more attachments remotely. |
-| `update` | `(attachment, **options)` | Works on unsent local project drafts only. |
+| `create` | `file_or_data`, `resource_type=None` | Attaches a file, text, or `Attachment` |
+| `create_many` | `*items` | Batch-attaches multiple items |
+| `list` / `get` | standard query arguments | Fetches current project attachments |
+| `download` | `attachment` | Downloads remote or reads local draft |
+| `delete` / `delete_many` | `attachment` / `*attachments` | Removes remote attachments |
+| `update` | `attachment`, `**options` | Updates unsent local drafts |
+
+- **`create(file_or_data, resource_type=None, *, name=None, mime_type=None, **options)`:** Accepts a `Path`/file path (`resource_type="file"`), string (`resource_type="text"`), or `Attachment`; raw `bytes` are rejected with `UnsupportedOperationError`.
+- **`create_many(*items)`:** Attaches multiple items (max 2 concurrent uploads on ChatGPT; rolls back partial uploads on failure).
+- **`download(attachment)`:** Downloads remote resources with SSRF pinning or reads bytes directly from an unsent local draft.
+- **`update(attachment, **options)`:** Operates strictly on unsent local project drafts.
 
 ```python
 from webaiprovider import Attachment, GeminiWebAIProvider, WebAIAccount, WebAIProviderType

@@ -131,12 +131,19 @@ const done = await live.finish();
 
 ## Provider Comparison and Limits
 
-| Provider | Transport | Supported Formats | Default Rate & Client Limits | Language & Context |
-| --- | --- | --- | --- | --- |
-| **ChatGPT** | WebSocket | `pcm16`, `wav` | `16000 Hz` · `300 s` / `4 MiB` *(30 s/utterance)* | Hint: Yes · Context: Yes |
-| **Claude** | WebSocket | `pcm16`, `wav`, `opus` | `16000 Hz` · `600 s` | Hint: Yes · Context: Yes |
-| **Gemini** | WebChannel + S3 | `pcm16`, `wav`, `webm_opus`, `ogg_vorbis`, `mp4_aac` | `16000 Hz` *(auto-resampled)* · `210 s` / `30 s` silence | Hint: Yes *(ZH mapped)* · Context: No |
-| **Grok** | WebSocket | `pcm16`, `wav` | `16000 Hz` · No client duration/size cap | Auto-detected · Context: No |
+| Provider | Transport | Sample Rate | Default Cap |
+| --- | --- | --- | --- |
+| **ChatGPT** | WebSocket | `16000 Hz` | `300 s` / `4 MiB` |
+| **Claude** | WebSocket | `16000 Hz` | `600 s` |
+| **Gemini** | WebChannel + S3 | `16000 Hz` *(auto)* | `210 s` / `30 s` silence |
+| **Grok** | WebSocket | `16000 Hz` | No client cap |
+
+#### Format, Language & Limit Details
+
+- **ChatGPT:** Supports `pcm16`, `wav`; `30 s` per utterance inside the `300 s / 4 MiB` cap; supports language hint and context prompt.
+- **Claude:** Supports `pcm16`, `wav`, `opus`; `600 s` cap; supports language hint and context prompt.
+- **Gemini:** Supports `pcm16`, `wav`, `webm_opus`, `ogg_vorbis`, `mp4_aac`; auto-resamples WAV/PCM16 inputs to 16 kHz; `210 s` cap / `30 s` silence timeout; supports language hint (`ZH` locale mapped) without context prompt.
+- **Grok:** Supports `pcm16`, `wav`; no client-side duration or size limit; auto-detects language without context prompt.
 
 ### Endpoints & Account Notes
 
@@ -233,13 +240,20 @@ Accessing `provider.audio` on concrete classes (`ChatGPTWebAIProvider`, `ClaudeW
 
 ### Audio Errors & Cancellation
 
-| Exception | When Raised |
-| --- | --- |
-| `AudioValidationError` *(subclass of `ContentError`)* | Empty audio, corrupt WAV, odd/unaligned PCM16 bytes, unsupported container/format, invalid option, or exceeded `max_bytes` / `max_duration_seconds`. |
-| `TranscriptionError` *(subclass of `WebAIProviderError`)* | Remote STT error frames (`session.error`, `transcript.failed`, `TranscriptError`, Gemini S3 status `2`) or unexpected protocol failure. Carries `.provider`, `.code`, and `.fatal`. |
-| `AccountPaused` | Missing/expired cookies, missing ChatGPT `accessToken`, or HTTP `401`/`403`. |
-| `RateLimited` | Remote dictation quota or concurrency throttling (`429`). |
-| `FeatureUnavailable` | Provider lacks `Capability.TRANSCRIBE`. |
+| Exception | Base Class | Summary |
+| --- | --- | --- |
+| `AudioValidationError` | `ContentError` | Invalid local audio input or option |
+| `TranscriptionError` | `WebAIProviderError` | Remote STT error frame or failure |
+| `AccountPaused` | `WebAIProviderError` | Missing/expired auth (`401`/`403`) |
+| `RateLimited` | `WebAIProviderError` | Dictation quota or concurrency limit (`429`) |
+| `FeatureUnavailable` | `WebAIProviderError` | Missing `Capability.TRANSCRIBE` |
+
+#### Audio Error Details
+
+- **`AudioValidationError`:** Raised on empty audio, corrupt WAV headers, odd/unaligned PCM16 bytes, unsupported container/format, invalid option, or exceeded `max_bytes` / `max_duration_seconds`.
+- **`TranscriptionError`:** Raised on remote STT error frames (`session.error`, `transcript.failed`, `TranscriptError`, Gemini S3 status `2`) or unexpected protocol failure; carries `.provider`, `.code`, and `.fatal`.
+- **`AccountPaused`:** Raised on missing/expired cookies, missing ChatGPT `accessToken`, or HTTP `401`/`403`.
+- **`RateLimited` / `FeatureUnavailable`:** Raised when remote dictation quota/concurrency throttles (`429`) or when a provider lacks `Capability.TRANSCRIBE`.
 
 [Back to top](#contents)
 
