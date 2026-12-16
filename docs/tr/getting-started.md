@@ -2,7 +2,7 @@
 
 # 01 · Kurulum, Hesap Oluşturma ve İlk Mesaj
 
-Bu rehber **WebAI Provider (`v3.0.0`)** altyapısını **C**, **Python**, **Rust** ve **Node.js** üzerinde kurup derlemeyi, isteğe bağlı `browser-auth` eklentileriyle masaüstü tarayıcılardan çerez okumayı veya kendi çerezlerini yüklemeyi, oturum açmayı ve ilk mesajı göndermeyi adım adım anlatır.
+Bu rehber **WebAI Provider (`v3.1.0`)** altyapısını **C**, **Python**, **Rust** ve **Node.js** üzerinde kurup derlemeyi, isteğe bağlı `browser-auth` eklentileriyle masaüstü tarayıcılardan çerez okumayı veya kendi çerezlerini yüklemeyi, oturum açmayı ve ilk mesajı göndermeyi adım adım anlatır.
 
 ---
 

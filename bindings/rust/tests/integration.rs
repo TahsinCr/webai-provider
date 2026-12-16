@@ -31,7 +31,7 @@ fn abi_primitives_decoders_and_policies() {
         unsafe { webaiprovider::sys::wp_abi_version() },
         abi_version()
     );
-    assert_eq!(version_string(), "3.0.1");
+    assert_eq!(version_string(), "3.1.0");
     assert_eq!(
         "gemini".parse::<ProviderType>().unwrap(),
         ProviderType::Gemini

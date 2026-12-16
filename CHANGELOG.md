@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-17
+
 ### Added
 
 - Full C/C++20 native engines across `src/` (`libwebaiprovider`) covering the C++20 ChatGPT Sentinel VM (`src/sentinel/sentinel_vm.{hpp,cpp}`), PCM16/WAV audio normalization + Google S3 protobuf codec + all four provider speech-to-text engines (`src/audio/`, `wp_audio_{open_stream,stream_push,stream_finish,stream_cancel,stream_destroy,transcribe,transcribe_stream}`), `wp_account_verify`, `wp_chats_prepare`, turn `attachments` + `project_id` + `tool_timeout_ms`, `wp_projects_{list_chats,options}`, Deep Research lifecycle (`wp_research_{start,approve,poll,cancel}`), and `wp_sentinel_runtime_*`.
@@ -34,6 +36,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Assemble Python downloads in a bounded buffer without retaining all input chunks until the final join.
 - Scan ASCII runs in native JSPB streams in blocks while preserving UTF-8 validation and UTF-16 frame boundaries.
 - Decode fragmented UTF-8 lines directly from the shared buffer in synchronous and asynchronous Python streams.
+- Removed obsolete `curl_cffi` imports and third-party logger configuration from `bindings/python/tests/live/support/{context,case}.py`, mapping live timeout detection onto native `TimeoutError` and `WebAIProviderError` messages so CI `checks` and `package` wheel/sdist discovery pass cleanly.
+- Temporarily paused the automatic `v*` tag trigger in `.github/workflows/crates.yml` pending the crates.io 24-hour name-reuse cooldown.
 
 ## [3.0.1] - 2026-12-15
 

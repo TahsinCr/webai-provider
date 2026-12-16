@@ -1,6 +1,6 @@
 [← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md) · [Next: 09 · Native Core Architecture →](native-core.md)
 
-# 08 · Multi-Language API Reference (v3.0.0)
+# 08 · Multi-Language API Reference (v3.1.0)
 
 Complete API reference organized by functional domain. Within every domain, interfaces are grouped consistently (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), followed by the optional **`browser-auth`** add-ons.
 
@@ -26,7 +26,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 
 ### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- **Versioning:** `WP_VERSION_STRING` (`"3.0.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Versioning:** `WP_VERSION_STRING` (`"3.1.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
 - **Views & Owned Buffers:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
 - **Allocator:** `wp_allocator_t` *(custom `alloc`, `realloc`, `free`, `userdata`)*
 - **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`

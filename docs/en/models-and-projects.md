@@ -140,7 +140,7 @@ Because subscription tiers and server catalogs change over time, `provider.model
 
 ## Projects, Workspaces, and Notebooks
 
-Projects (**ChatGPT Projects**, **Claude Projects**, **Gemini Notebooks**, and **Grok Workspaces**) group conversations around shared instructions and files. In **C**, **Rust**, and **Node.js**, the `v3.0.0` native C ABI exposes paginated project discovery; full project CRUD, instructions, and attachments are exposed in the **Python SDK** below.
+Projects (**ChatGPT Projects**, **Claude Projects**, **Gemini Notebooks**, and **Grok Workspaces**) group conversations around shared instructions and files. In **C**, **Rust**, and **Node.js**, the `v3.1.0` native C ABI exposes paginated project discovery and project management; full Python SDK collections and helpers are covered below.
 
 ### 1. C (`C99 ABI`)
 

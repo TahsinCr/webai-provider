@@ -2,7 +2,7 @@
 
 # 01 · Getting Started, Installation, and Accounts
 
-This guide shows you how to build and install **WebAI Provider (`v3.0.0`)** in **C**, **Python**, **Rust**, and **Node.js**, read cookies from local desktop browsers via the optional `browser-auth` add-ons (or load your own credentials), manage account lifecycle, and send your first prompt.
+This guide shows you how to build and install **WebAI Provider (`v3.1.0`)** in **C**, **Python**, **Rust**, and **Node.js**, read cookies from local desktop browsers via the optional `browser-auth` add-ons (or load your own credentials), manage account lifecycle, and send your first prompt.
 
 ---
 
