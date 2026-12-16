@@ -1,6 +1,8 @@
 pub mod async_client;
 mod client;
 pub mod error;
+pub mod models;
+pub mod store;
 pub mod stream;
 pub mod sys;
 
@@ -12,14 +14,19 @@ use std::slice;
 use std::str::FromStr;
 
 pub use async_client::{
-    spawn_c_task, AsyncAudioView, AsyncChatSendOptions, AsyncChatsView, AsyncClient,
-    AsyncModelsView, AsyncProjectsView, AsyncResearchView, ChatStream,
+    spawn_c_task, AsyncAudioView, AsyncChatHandle, AsyncChatSendBuilder, AsyncChatSendOptions,
+    AsyncChatsView, AsyncClient, AsyncModelsView, AsyncProjectsView, AsyncResearchView, ChatStream,
 };
 pub use client::{
-    Account, AccountOptions, AudioView, CancelToken, ChatSendOptions, ChatsView, Client,
-    ClientOptions, ModelsView, ProjectsView, ResearchView, Runtime,
+    Account, AccountOptions, AudioView, CancelToken, ChatHandle, ChatSendBuilder, ChatSendOptions,
+    ChatsView, Client, ClientOptions, ModelsView, ProjectsView, ResearchView, Runtime,
 };
 pub use error::{ErrorKind, Result, WebAIError};
+pub use models::{
+    AttachmentInfo, AudioLimits, ChatPage, ChatSummary, DownloadedResource, MessageAction,
+    ModelCatalog, ModelInfo, ProjectInfo, ProjectPage, Response,
+};
+pub use store::{CredentialStore, FileCredentialStore, MemoryCredentialStore, StoredAccount};
 pub use stream::{
     JspbDecoder, OperationState, ResearchStatus, SseDecoder, SseFrame, StreamEvent,
     StreamEventKind, TimingSnapshot, ToolKind,

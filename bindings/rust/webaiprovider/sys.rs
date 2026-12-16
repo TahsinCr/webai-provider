@@ -200,6 +200,11 @@ pub const WP_TOOL_WEB_SEARCH: wp_tool_kind_t = 1;
 pub const WP_TOOL_IMAGE_GENERATION: wp_tool_kind_t = 2;
 pub const WP_TOOL_DEEP_RESEARCH: wp_tool_kind_t = 3;
 
+pub type wp_message_action_t = c_int;
+pub const WP_ACTION_SEND: wp_message_action_t = 0;
+pub const WP_ACTION_EDIT: wp_message_action_t = 1;
+pub const WP_ACTION_RETRY: wp_message_action_t = 2;
+
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct wp_timing_snapshot_t {
@@ -322,6 +327,8 @@ pub struct wp_chat_send_options_t {
     pub tool_timeout_ms: u32,
     pub temporary: u8,
     pub cancel_token: *mut wp_cancel_token_t,
+    pub action: wp_message_action_t,
+    pub target_message_id: wp_str_view_t,
 }
 
 pub enum wp_runtime_t {}
@@ -452,6 +459,20 @@ extern "C" {
         out_chat_json: *mut wp_owned_str_t,
         err: *mut wp_error_t,
     ) -> wp_status_t;
+    pub fn wp_chats_move_to_project(
+        client: *mut wp_client_t,
+        chat_id: wp_str_view_t,
+        project_id: wp_str_view_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_chats_download_resource(
+        client: *mut wp_client_t,
+        chat_id: wp_str_view_t,
+        resource_uri: wp_str_view_t,
+        out_bytes: *mut wp_owned_bytes_t,
+        out_mime_type: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
 
     pub fn wp_models_list(
         client: *mut wp_client_t,
@@ -464,6 +485,53 @@ extern "C" {
         cursor: wp_str_view_t,
         limit: u32,
         out_page_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_get(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        out_project_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_create(
+        client: *mut wp_client_t,
+        name: wp_str_view_t,
+        instructions: wp_str_view_t,
+        out_project_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_update(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        name: wp_str_view_t,
+        instructions: wp_str_view_t,
+        out_project_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_delete(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_attachments_list(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        out_list_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_attachments_upload(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        filename: wp_str_view_t,
+        mime_type: wp_str_view_t,
+        data: wp_bytes_view_t,
+        out_attachment_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_projects_attachments_delete(
+        client: *mut wp_client_t,
+        project_id: wp_str_view_t,
+        attachment_id: wp_str_view_t,
         err: *mut wp_error_t,
     ) -> wp_status_t;
     pub fn wp_audio_limits(

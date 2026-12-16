@@ -575,3 +575,246 @@ fn async_client_streaming_cancellation_and_browser_auth() {
     let _ = std::net::TcpStream::connect(format!("127.0.0.1:{port}"));
     handle.join().unwrap();
 }
+
+
+#[test]
+fn high_level_ergonomic_sdk_models_builders_and_stores() {
+    use std::collections::BTreeMap;
+    use webaiprovider::{
+        CredentialStore, FileCredentialStore, MemoryCredentialStore, StoredAccount, ToolKind,
+    };
+
+    // 1. CredentialStore (Memory + File with 0o600 atomic write)
+    let mem = MemoryCredentialStore::new();
+    let mut cookies = BTreeMap::new();
+    cookies.insert(
+        "__Secure-next-auth.session-token".to_string(),
+        "tok-store".to_string(),
+    );
+    let stored = StoredAccount {
+        provider: ProviderType::ChatGPT,
+        id: "acc-1".to_string(),
+        name: "Primary".to_string(),
+        cookies,
+    };
+    mem.save(&stored).unwrap();
+    assert_eq!(
+        mem.load(ProviderType::ChatGPT, "acc-1").unwrap(),
+        Some(stored.clone())
+    );
+    assert_eq!(mem.list(Some(ProviderType::ChatGPT)).unwrap().len(), 1);
+    assert!(mem.delete(ProviderType::ChatGPT, "acc-1").unwrap());
+    assert!(mem.load(ProviderType::ChatGPT, "acc-1").unwrap().is_none());
+
+    let store_dir = std::env::temp_dir().join(format!("wp-rs-store-{}", std::process::id()));
+    let store_file = store_dir.join("credentials.json");
+    let fstore = FileCredentialStore::new(&store_file);
+    fstore.save(&stored).unwrap();
+    assert_eq!(
+        fstore.load(ProviderType::ChatGPT, "acc-1").unwrap(),
+        Some(stored)
+    );
+    assert!(fstore.delete(ProviderType::ChatGPT, "acc-1").unwrap());
+    let _ = std::fs::remove_dir_all(&store_dir);
+
+    // 2. End-to-end fluent builders, ChatHandle, Response, ModelCatalog, Projects CRUD + attachments, download
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fixtures_dir = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/providers"
+    ));
+    let gpt_sse = std::fs::read(fixtures_dir.join("chatgpt_stream.sse")).unwrap();
+
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let send_resp = |sock: &mut std::net::TcpStream, status: &str, ctype: &str, body: &[u8]| {
+            let _ = sock.write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+            let _ = sock.write_all(body);
+        };
+        while stop_rx.try_recv().is_err() {
+            let Ok((mut sock, _)) = listener.accept() else {
+                break;
+            };
+            if stop_rx.try_recv().is_ok() {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            if first.starts_with("GET /api/auth/session") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"accessToken":"tok-ergo"}"#,
+                );
+            } else if first.starts_with("GET /backend-api/models") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"models":[{"slug":"gpt-5","title":"GPT-5"}]}"#,
+                );
+            } else if first.starts_with("GET /backend-api/conversations") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"items":[{"id":"c-1","title":"Demo Chat"}]}"#,
+                );
+            } else if first.starts_with("POST /backend-api/f/conversation") {
+                send_resp(&mut sock, "200 OK", "text/event-stream", &gpt_sse);
+            } else if first.starts_with("PATCH /backend-api/conversation/c-1") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"success":true}"#,
+                );
+            } else if first.starts_with("POST /backend-api/gizmos ") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"id":"p-1","name":"Rust Proj","instructions":"Keep fast"}"#,
+                );
+            } else if first.starts_with("GET /backend-api/gizmos/p-1 ") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"id":"p-1","name":"Rust Proj","instructions":"Keep fast"}"#,
+                );
+            } else if first.starts_with("PATCH /backend-api/gizmos/p-1 ") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"id":"p-1","name":"Renamed Proj","instructions":"Keep fast"}"#,
+                );
+            } else if first.starts_with("POST /backend-api/gizmos/p-1/files") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"id":"att-9","name":"spec.md","mime_type":"text/markdown"}"#,
+                );
+            } else if first.starts_with("GET /backend-api/gizmos/p-1/files") {
+                send_resp(
+                    &mut sock,
+                    "200 OK",
+                    "application/json",
+                    br#"{"files":[{"id":"att-9","name":"spec.md","mime_type":"text/markdown"}]}"#,
+                );
+            } else if first.starts_with("DELETE /backend-api/gizmos/p-1/files/att-9") {
+                send_resp(&mut sock, "204 No Content", "application/json", b"");
+            } else if first.starts_with("DELETE /backend-api/gizmos/p-1 ") {
+                send_resp(&mut sock, "204 No Content", "application/json", b"");
+            } else if first.starts_with("GET /backend-api/files/f-1/download") {
+                send_resp(&mut sock, "200 OK", "text/plain", b"rust-download-ok");
+            } else {
+                send_resp(
+                    &mut sock,
+                    "404 Not Found",
+                    "application/json",
+                    br#"{"error":"not found"}"#,
+                );
+            }
+        }
+    });
+
+    let opts = ClientOptions {
+        origin_override: Some(format!("http://127.0.0.1:{port}")),
+        allow_private_ips: true,
+        verify_tls: false,
+        ..Default::default()
+    };
+    let client = AsyncClient::from_cookies_with_options(
+        ProviderType::ChatGPT,
+        [
+            ("__Secure-next-auth.session-token", "tok"),
+            ("oai-did", "did-1"),
+        ],
+        &opts,
+    )
+    .unwrap();
+
+    test_block_on(async {
+        client.open().await.unwrap();
+
+        let catalog = client.models().catalog(false).await.unwrap();
+        assert_eq!(catalog.find("gpt-5").unwrap().title, "GPT-5");
+        let audio = client.audio().limits_info().await.unwrap();
+        assert_eq!(audio.provider, "chatgpt");
+        assert!(audio.default_sample_rate > 0);
+
+        let resp = client
+            .chats()
+            .send("Hello ergonomic Rust")
+            .model("gpt-5")
+            .tool(ToolKind::WebSearch)
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(resp.text, "Hello native world!");
+        assert_eq!(resp.thinking, "Let me inspect the query.");
+        assert!(resp.timing.is_some());
+
+        let page = client.chats().list_chats(None, 20).await.unwrap();
+        assert_eq!(page.items[0].id, "c-1");
+        let chat = client.chats().chat("c-1");
+        let edited = chat.edit("m-1", "Revised").collect().await.unwrap();
+        assert_eq!(edited.text, "Hello native world!");
+        let retried = chat.retry("m-2").collect().await.unwrap();
+        assert_eq!(retried.text, "Hello native world!");
+        let dl = chat
+            .download_resource("/backend-api/files/f-1/download")
+            .await
+            .unwrap();
+        assert_eq!(dl.bytes, b"rust-download-ok");
+
+        let proj = client
+            .projects()
+            .create("Rust Proj", "Keep fast")
+            .await
+            .unwrap();
+        assert_eq!(proj.id, "p-1");
+        assert_eq!(client.projects().get("p-1").await.unwrap().name, "Rust Proj");
+        let upd = client
+            .projects()
+            .update("p-1", Some("Renamed Proj"), None)
+            .await
+            .unwrap();
+        assert_eq!(upd.name, "Renamed Proj");
+        chat.move_to_project(Some("p-1")).await.unwrap();
+        let att = client
+            .projects()
+            .upload_attachment("p-1", "spec.md", "text/markdown", b"# Spec".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(att.id, "att-9");
+        let atts = client.projects().list_attachments("p-1").await.unwrap();
+        assert_eq!(atts.len(), 1);
+        client
+            .projects()
+            .delete_attachment("p-1", "att-9")
+            .await
+            .unwrap();
+        client.projects().delete("p-1").await.unwrap();
+
+        client.close().await.unwrap();
+    });
+
+    let _ = stop_tx.send(());
+    let _ = std::net::TcpStream::connect(format!("127.0.0.1:{port}"));
+    handle.join().unwrap();
+}

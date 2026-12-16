@@ -2,9 +2,13 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::async_client::AsyncClient;
+use crate::models::{
+    AttachmentInfo, AudioLimits, ChatPage, DownloadedResource, MessageAction, ModelCatalog,
+    ProjectInfo, ProjectPage, Response,
+};
 use crate::sys;
 
 use crate::error::{owned_str_to_string, str_view, view_to_string, ErrorGuard, Result};
@@ -34,6 +38,16 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// Returns a process-wide shared default [`Runtime`], lazily initialized on first use.
+    pub fn shared() -> Result<Self> {
+        static SHARED: OnceLock<Runtime> = OnceLock::new();
+        if let Some(rt) = SHARED.get() {
+            return Ok(rt.clone());
+        }
+        let created = Self::new()?;
+        Ok(SHARED.get_or_init(|| created).clone())
+    }
+
     pub fn new() -> Result<Self> {
         Self::with_worker_threads(0)
     }
@@ -287,6 +301,8 @@ pub struct ChatSendOptions<'a> {
     pub tool: ToolKind,
     pub temporary: bool,
     pub cancel_token: Option<&'a CancelToken>,
+    pub action: MessageAction,
+    pub target_message_id: Option<&'a str>,
 }
 
 pub struct Client {
@@ -375,6 +391,10 @@ impl<'a> ChatsView<'a> {
         o.tool = options.tool.to_raw();
         o.temporary = u8::from(options.temporary);
         o.cancel_token = options.cancel_token.map_or(null_mut(), |c| c.raw());
+        o.action = options.action.to_raw();
+        if let Some(mid) = options.target_message_id {
+            o.target_message_id = str_view(mid);
+        }
 
         let mut timing = sys::wp_timing_snapshot_t {
             struct_size: std::mem::size_of::<sys::wp_timing_snapshot_t>() as u32,
@@ -485,6 +505,217 @@ impl<'a> ChatsView<'a> {
         }
         Ok(owned_str_to_string(out))
     }
+
+    /// Fluent builder for sending, editing, or retrying a message synchronously.
+    pub fn send(&self, prompt: impl Into<String>) -> ChatSendBuilder<'a> {
+        ChatSendBuilder {
+            client: self.client,
+            prompt: prompt.into(),
+            chat_id: None,
+            model: None,
+            effort: None,
+            tool: ToolKind::None,
+            temporary: false,
+            cancel_token: None,
+            action: MessageAction::Send,
+            target_message_id: None,
+        }
+    }
+
+    /// Return a bound handle for a specific chat ID (`chat.send()`, `chat.rename()`, `chat.delete()`, etc.).
+    pub fn chat(&self, chat_id: impl Into<String>) -> ChatHandle<'a> {
+        ChatHandle {
+            client: self.client,
+            chat_id: chat_id.into(),
+        }
+    }
+
+    pub fn list_chats(&self, cursor: Option<&str>, limit: u32) -> Result<ChatPage> {
+        Ok(ChatPage::from_json(self.list_page(cursor, limit)?))
+    }
+
+    pub fn move_to_project(&self, chat_id: &str, project_id: Option<&str>) -> Result<()> {
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_chats_move_to_project(
+                self.client.raw,
+                str_view(chat_id),
+                str_view(project_id.unwrap_or("")),
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        Ok(())
+    }
+
+    pub fn download_resource(
+        &self,
+        chat_id: &str,
+        resource_uri: &str,
+    ) -> Result<DownloadedResource> {
+        let mut out_bytes = unsafe { MaybeUninit::<sys::wp_owned_bytes_t>::zeroed().assume_init() };
+        let mut out_mime = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_chats_download_resource(
+                self.client.raw,
+                str_view(chat_id),
+                str_view(resource_uri),
+                &mut out_bytes,
+                &mut out_mime,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe {
+                sys::wp_owned_bytes_free(&mut out_bytes);
+                sys::wp_owned_str_free(&mut out_mime);
+            }
+            return Err(err.into_error(rc));
+        }
+        let bytes = if out_bytes.data.is_null() || out_bytes.len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(out_bytes.data, out_bytes.len) }.to_vec()
+        };
+        unsafe { sys::wp_owned_bytes_free(&mut out_bytes) };
+        let mime_type = owned_str_to_string(out_mime);
+        Ok(DownloadedResource { bytes, mime_type })
+    }
+}
+
+/// Fluent synchronous message builder returned by [`ChatsView::send`].
+pub struct ChatSendBuilder<'a> {
+    client: &'a Client,
+    prompt: String,
+    chat_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    tool: ToolKind,
+    temporary: bool,
+    cancel_token: Option<&'a CancelToken>,
+    action: MessageAction,
+    target_message_id: Option<String>,
+}
+
+impl<'a> ChatSendBuilder<'a> {
+    pub fn chat_id(mut self, id: impl Into<String>) -> Self {
+        self.chat_id = Some(id.into());
+        self
+    }
+
+    pub fn model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
+
+    pub fn effort(mut self, effort: impl Into<String>) -> Self {
+        self.effort = Some(effort.into());
+        self
+    }
+
+    pub fn tool(mut self, tool: ToolKind) -> Self {
+        self.tool = tool;
+        self
+    }
+
+    pub fn temporary(mut self, temporary: bool) -> Self {
+        self.temporary = temporary;
+        self
+    }
+
+    pub fn cancel_token(mut self, token: &'a CancelToken) -> Self {
+        self.cancel_token = Some(token);
+        self
+    }
+
+    pub fn edit(mut self, message_id: impl Into<String>) -> Self {
+        self.action = MessageAction::Edit;
+        self.target_message_id = Some(message_id.into());
+        self
+    }
+
+    pub fn retry(mut self, message_id: impl Into<String>) -> Self {
+        self.action = MessageAction::Retry;
+        self.target_message_id = Some(message_id.into());
+        self
+    }
+
+    /// Execute and collect the full typed [`Response`].
+    pub fn collect(self) -> Result<Response> {
+        let mut events = Vec::new();
+        let opts = ChatSendOptions {
+            chat_id: self.chat_id.as_deref(),
+            model: self.model.as_deref(),
+            effort: self.effort.as_deref(),
+            tool: self.tool,
+            temporary: self.temporary,
+            cancel_token: self.cancel_token,
+            action: self.action,
+            target_message_id: self.target_message_id.as_deref(),
+        };
+        let timing = self.client.chats().send_stream(&self.prompt, &opts, |ev| {
+            events.push(ev);
+            true
+        })?;
+        Ok(Response::from_events(events, Some(timing)))
+    }
+}
+
+/// Bound synchronous handle for a single chat conversation.
+pub struct ChatHandle<'a> {
+    client: &'a Client,
+    chat_id: String,
+}
+
+impl<'a> ChatHandle<'a> {
+    pub fn id(&self) -> &str {
+        &self.chat_id
+    }
+
+    pub fn send(&self, prompt: impl Into<String>) -> ChatSendBuilder<'a> {
+        self.client.chats().send(prompt).chat_id(self.chat_id.clone())
+    }
+
+    pub fn edit(
+        &self,
+        message_id: impl Into<String>,
+        new_prompt: impl Into<String>,
+    ) -> ChatSendBuilder<'a> {
+        self.send(new_prompt).edit(message_id)
+    }
+
+    pub fn retry(&self, message_id: impl Into<String>) -> ChatSendBuilder<'a> {
+        self.send("").retry(message_id)
+    }
+
+    pub fn get(&self) -> Result<String> {
+        self.client.chats().get(&self.chat_id)
+    }
+
+    pub fn rename(&self, title: &str) -> Result<()> {
+        self.client.chats().rename(&self.chat_id, title)
+    }
+
+    pub fn delete(&self) -> Result<()> {
+        self.client.chats().delete(&self.chat_id)
+    }
+
+    pub fn branch(&self, message_id: &str) -> Result<String> {
+        self.client.chats().branch(&self.chat_id, message_id)
+    }
+
+    pub fn move_to_project(&self, project_id: Option<&str>) -> Result<()> {
+        self.client.chats().move_to_project(&self.chat_id, project_id)
+    }
+
+    pub fn download_resource(&self, resource_uri: &str) -> Result<DownloadedResource> {
+        self.client
+            .chats()
+            .download_resource(&self.chat_id, resource_uri)
+    }
 }
 
 impl<'a> ModelsView<'a> {
@@ -504,6 +735,10 @@ impl<'a> ModelsView<'a> {
             return Err(err.into_error(rc));
         }
         Ok(owned_str_to_string(out))
+    }
+
+    pub fn catalog(&self, force_refresh: bool) -> Result<ModelCatalog> {
+        Ok(ModelCatalog::from_json(self.list(force_refresh)?))
     }
 }
 
@@ -526,6 +761,147 @@ impl<'a> ProjectsView<'a> {
         }
         Ok(owned_str_to_string(out))
     }
+
+    pub fn list_projects(&self, cursor: Option<&str>, limit: u32) -> Result<ProjectPage> {
+        Ok(ProjectPage::from_json(self.list_page(cursor, limit)?))
+    }
+
+    pub fn get(&self, project_id: &str) -> Result<ProjectInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_get(
+                self.client.raw,
+                str_view(project_id),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ProjectInfo::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn create(&self, name: &str, instructions: &str) -> Result<ProjectInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_create(
+                self.client.raw,
+                str_view(name),
+                str_view(instructions),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ProjectInfo::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn update(
+        &self,
+        project_id: &str,
+        name: Option<&str>,
+        instructions: Option<&str>,
+    ) -> Result<ProjectInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_update(
+                self.client.raw,
+                str_view(project_id),
+                str_view(name.unwrap_or("")),
+                str_view(instructions.unwrap_or("")),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(ProjectInfo::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn delete(&self, project_id: &str) -> Result<()> {
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_delete(self.client.raw, str_view(project_id), err.as_mut_ptr())
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        Ok(())
+    }
+
+    pub fn list_attachments(&self, project_id: &str) -> Result<Vec<AttachmentInfo>> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_attachments_list(
+                self.client.raw,
+                str_view(project_id),
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(AttachmentInfo::list_from_json(&owned_str_to_string(out)))
+    }
+
+    pub fn upload_attachment(
+        &self,
+        project_id: &str,
+        filename: &str,
+        mime_type: &str,
+        data: &[u8],
+    ) -> Result<AttachmentInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_attachments_upload(
+                self.client.raw,
+                str_view(project_id),
+                str_view(filename),
+                str_view(mime_type),
+                sys::wp_bytes_view_t {
+                    data: if data.is_empty() { null() } else { data.as_ptr() },
+                    len: data.len(),
+                },
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(AttachmentInfo::from_json(owned_str_to_string(out)))
+    }
+
+    pub fn delete_attachment(&self, project_id: &str, attachment_id: &str) -> Result<()> {
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_projects_attachments_delete(
+                self.client.raw,
+                str_view(project_id),
+                str_view(attachment_id),
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        Ok(())
+    }
 }
 
 impl<'a> AudioView<'a> {
@@ -538,6 +914,10 @@ impl<'a> AudioView<'a> {
             return Err(err.into_error(rc));
         }
         Ok(owned_str_to_string(out))
+    }
+
+    pub fn limits_info(&self) -> Result<AudioLimits> {
+        Ok(AudioLimits::from_json(self.limits()?))
     }
 }
 
@@ -555,6 +935,40 @@ impl<'a> ResearchView<'a> {
 }
 
 impl Client {
+    /// One-step constructor using the shared process-wide [`Runtime`].
+    pub fn from_cookies<I, K, V>(provider: ProviderType, cookies: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        Self::from_cookies_with_options(provider, cookies, &ClientOptions::default())
+    }
+
+    /// One-step constructor with custom [`ClientOptions`] using the shared [`Runtime`].
+    pub fn from_cookies_with_options<I, K, V>(
+        provider: ProviderType,
+        cookies: I,
+        options: &ClientOptions,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let rt = Runtime::shared()?;
+        let owned: Vec<(String, String)> = cookies
+            .into_iter()
+            .map(|(k, v)| (k.as_ref().to_owned(), v.as_ref().to_owned()))
+            .collect();
+        let pairs: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let acc = Account::from_cookies(&rt, provider, &pairs)?;
+        Self::create_with_options(&rt, &acc, options)
+    }
+
     pub fn create(runtime: &Runtime, account: &Account) -> Result<Self> {
         Self::create_with_options(runtime, account, &ClientOptions::default())
     }
