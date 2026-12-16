@@ -2,7 +2,7 @@
 
 # 04 · Provider-Specific Guides
 
-All four bindings (**C**, **Python**, **Rust**, **Node.js**) share native C++20 protocol engines in `src/core/providers/` that normalize ChatGPT, Claude, Gemini, and Grok behind one contract, while each site's web protocol still imposes distinct cookie policies, file/size rules, branching/move capabilities, and provider-specific quirks.
+All four bindings (**C**, **Python**, **Rust**, **Node.js**) share native C++20 protocol engines in `src/providers/` that normalize ChatGPT, Claude, Gemini, and Grok behind one contract, while each site's web protocol still imposes distinct cookie policies, file/size rules, branching/move capabilities, and provider-specific quirks.
 
 ---
 

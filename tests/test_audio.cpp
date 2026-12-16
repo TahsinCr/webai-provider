@@ -15,10 +15,10 @@
 #include <thread>
 #include <vector>
 
-#include "core/audio/audio_pcm.hpp"
-#include "core/audio/s3_protobuf.hpp"
-#include "core/audio/speech_engines.hpp"
-#include "core/sentinel/sentinel.h"
+#include "audio/audio_pcm.hpp"
+#include "audio/s3_protobuf.hpp"
+#include "audio/speech_engines.hpp"
+#include "sentinel/sentinel.h"
 #include "webaiprovider/webaiprovider.hpp"
 
 namespace {

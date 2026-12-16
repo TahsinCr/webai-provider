@@ -19,7 +19,7 @@
   "files": [
     "binding.gyp",
     "include/",
-    "src/core/",
+    "src/",
     "cmake/",
     "CMakeLists.txt",
     "prebuilds/",

@@ -2,7 +2,7 @@
 
 # 04 · Sağlayıcı Rehberleri
 
-Dört bağlamanın tamamı (**C**, **Python**, **Rust**, **Node.js**) `src/core/providers/` altındaki yerel C++20 motorlarını paylaşarak ChatGPT, Claude, Gemini ve Grok’u tek sözleşmede birleştirir; ancak her platformun web protokolü çerez kuralları, dosya sınırları, dallandırma/taşıma desteği ve hata biçimleri açısından kendine özgü kısıtlar taşır.
+Dört bağlamanın tamamı (**C**, **Python**, **Rust**, **Node.js**) `src/providers/` altındaki yerel C++20 motorlarını paylaşarak ChatGPT, Claude, Gemini ve Grok’u tek sözleşmede birleştirir; ancak her platformun web protokolü çerez kuralları, dosya sınırları, dallandırma/taşıma desteği ve hata biçimleri açısından kendine özgü kısıtlar taşır.
 
 ---
 

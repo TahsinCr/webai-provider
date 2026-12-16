@@ -12,18 +12,18 @@
 #include <thread>
 #include <vector>
 
-#include "core/concurrency/bounded_cache.hpp"
-#include "core/concurrency/cancel_token.hpp"
-#include "core/concurrency/keyed_limiter.hpp"
-#include "core/concurrency/latest_coordinator.hpp"
-#include "core/concurrency/pipeline.hpp"
-#include "core/concurrency/single_flight.hpp"
-#include "core/cookie_policy.hpp"
-#include "core/frames/jspb_decoder.hpp"
-#include "core/frames/sse_decoder.hpp"
-#include "core/json/json.hpp"
-#include "core/state_machine.hpp"
-#include "core/timing.hpp"
+#include "concurrency/bounded_cache.hpp"
+#include "concurrency/cancel_token.hpp"
+#include "concurrency/keyed_limiter.hpp"
+#include "concurrency/latest_coordinator.hpp"
+#include "concurrency/pipeline.hpp"
+#include "concurrency/single_flight.hpp"
+#include "cookie_policy.hpp"
+#include "frames/jspb_decoder.hpp"
+#include "frames/sse_decoder.hpp"
+#include "json/json.hpp"
+#include "state_machine.hpp"
+#include "timing.hpp"
 #include "webaiprovider/webaiprovider.hpp"
 
 namespace {

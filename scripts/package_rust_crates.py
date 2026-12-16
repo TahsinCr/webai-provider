@@ -14,10 +14,10 @@ RUST_DIR = ROOT / "bindings" / "rust"
 DEFAULT_OUT = ROOT / "dist" / "crates"
 
 
-def _copy_tree(src: Path, dst: Path) -> None:
+def _copy_tree(src: Path, dst: Path, *, ignore: object = None) -> None:
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(src, dst)
+    shutil.copytree(src, dst, ignore=ignore)
 
 
 def _stage_common_vendor(vendor_dir: Path, *, include_browser_auth: bool) -> None:
@@ -26,9 +26,8 @@ def _stage_common_vendor(vendor_dir: Path, *, include_browser_auth: bool) -> Non
         shutil.copy2(ROOT / filename, vendor_dir / filename)
     _copy_tree(ROOT / "cmake", vendor_dir / "cmake")
     _copy_tree(ROOT / "include", vendor_dir / "include")
-    _copy_tree(ROOT / "src" / "core", vendor_dir / "src" / "core")
-    if include_browser_auth:
-        _copy_tree(ROOT / "src" / "browser_auth", vendor_dir / "src" / "browser_auth")
+    src_ignore = None if include_browser_auth else shutil.ignore_patterns("browser_auth.cpp")
+    _copy_tree(ROOT / "src", vendor_dir / "src", ignore=src_ignore)
 
 
 def _patch_cargo_toml(cargo_toml: Path, *, strip_workspace: bool = False) -> None:

@@ -4,7 +4,7 @@
 
 Transcribe recorded audio (`bytes`, `Path`, or binary streams) and live microphone chunks across **ChatGPT**, **Claude**, **Gemini**, and **Grok** using your existing web sessions—with zero extra PortAudio/audio runtime dependencies.
 
-> All four SDKs (`C99`, `Python`, `Rust`, `Node.js`) share full native support for querying audio limits (`audio.limits`), batch transcription (`transcribe`), live chunk streaming (`transcribe_stream`), and interactive bi-directional sessions (`open_stream` / `AudioStream`), executed natively inside `src/core/audio/`. Quotas and availability depend on your account.
+> All four SDKs (`C99`, `Python`, `Rust`, `Node.js`) share full native support for querying audio limits (`audio.limits`), batch transcription (`transcribe`), live chunk streaming (`transcribe_stream`), and interactive bi-directional sessions (`open_stream` / `AudioStream`), executed natively inside `src/audio/`. Quotas and availability depend on your account.
 
 ---
 

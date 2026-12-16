@@ -26,15 +26,14 @@ webapi-provider/
 ├── include/
 │   └── webaiprovider/            # Pure C99 ABI (`abi.h`, `errors.h`, `types.h`, `transport.h`, `webaiprovider.h`, `browser_auth.h`) + C++20 RAII (`webaiprovider.hpp`)
 ├── src/
-│   ├── core/                     # C++20 engine + C99 Sentinel (`libwebaiprovider`)
-│   │   ├── audio/                # PCM16/WAV normalization, S3 protobuf codec & 4 provider speech engines
-│   │   ├── concurrency/          # CancelToken, SingleFlight, LatestCoordinator, KeyedLimiter, BoundedCache, Pipeline
-│   │   ├── frames/               # Bounded incremental SSE and UTF-16-counted JSPB decoders
-│   │   ├── json/                 # Zero-copy `yyjson` document/builder facade (`JsonDoc`, `JsonBuilder`)
-│   │   ├── providers/            # Native C++20 engines (`chatgpt`, `claude`, `gemini`, `grok` + factory)
-│   │   ├── transport/            # Origin-scoped HTTP/2+TLS (`libcurl`), retry/rate-limit gating, WebSocket client
-│   │   └── sentinel/             # C99 FNV-1a / Base64 / XOR / PoW solver & C++20 Sentinel VM
-│   └── browser_auth/             # Optional desktop SQLite/Keyring/DPAPI, CDP & interactive browser login (`-DWP_BUILD_ADDONS=OFF` on mobile)
+│   ├── audio/                    # PCM16/WAV normalization, S3 protobuf codec & 4 provider speech engines
+│   ├── concurrency/              # CancelToken, SingleFlight, LatestCoordinator, KeyedLimiter, BoundedCache, Pipeline
+│   ├── frames/                   # Bounded incremental SSE and UTF-16-counted JSPB decoders
+│   ├── json/                     # Zero-copy `yyjson` document/builder facade (`JsonDoc`, `JsonBuilder`)
+│   ├── providers/                # Native C++20 engines (`chatgpt`, `claude`, `gemini`, `grok` + factory)
+│   ├── transport/                # Origin-scoped HTTP/2+TLS (`libcurl`), retry/rate-limit gating, WebSocket client
+│   ├── sentinel/                 # C99 FNV-1a / Base64 / XOR / PoW solver & C++20 Sentinel VM
+│   └── browser_auth.cpp          # Optional desktop SQLite/Keyring/DPAPI, CDP & interactive browser login (`-DWP_BUILD_ADDONS=OFF` on mobile)
 ├── bindings/
 │   ├── python/
 │   │   ├── webaiprovider/        # Thin Python sync/async OOP facade + EventBus + `_native_adapter.py` & C99 `_core.c`
@@ -66,7 +65,7 @@ webapi-provider/
 1. **C ABI never bends toward a single host runtime:** [include/webaiprovider/](../../include/webaiprovider/webaiprovider.h) uses opaque handles, `uint32_t struct_size` forward-compatibility fields, caller-provided allocator hooks (`wp_allocator_t`), callback-based cooperative cancellation (`wp_cancel_token_t`), and canonical `wp_<resource>_<action>` naming.
 2. **Learn once, use natively in every language:** `client -> chats / models / projects / audio / research` and the exact domain error taxonomy (`RateLimited`, `ChatRateLimit`, `PromptTooLong`, `AccountPaused`, etc.) stay aligned across C99, C++20, Python, Rust, Node.js, and future mobile targets (Swift / Kotlin).
 3. **Python stays a pure, zero-duplication API facade:** [`bindings/python/webaiprovider/`](../../bindings/python/webaiprovider/__init__.py) preserves its full public OOP API, typed exceptions, and `flowevent`-backed `EventBus` / `AsyncEventBus`, delegating every network, protocol, Sentinel VM, audio/speech, research, and attachment operation directly to `_core` via `_native_adapter.py` (with zero pure-Python HTTP/protocol fallback). `EventBus` remains strictly in Python; C++, Rust, and Node.js stay event-bus-free.
-4. **Add-on isolation for mobile and server builds:** Local desktop browser SQLite, keyring, and DPAPI code stays outside `libwebaiprovider` inside [`src/browser_auth/browser_auth.cpp`](../../src/browser_auth/browser_auth.cpp) behind [`browser_auth.h`](../../include/webaiprovider/browser_auth.h). Configuring CMake with `-DWP_BUILD_ADDONS=OFF` omits SQLite and desktop dependencies completely while mobile apps (`WKWebView` / Android `WebView`) pass session cookies straight into `wp_account_create()`.
+4. **Add-on isolation for mobile and server builds:** Local desktop browser SQLite, keyring, and DPAPI code stays outside `libwebaiprovider` inside [`src/browser_auth.cpp`](../../src/browser_auth.cpp) behind [`browser_auth.h`](../../include/webaiprovider/browser_auth.h). Configuring CMake with `-DWP_BUILD_ADDONS=OFF` omits SQLite and desktop dependencies completely while mobile apps (`WKWebView` / Android `WebView`) pass session cookies straight into `wp_account_create()`.
 5. **Single shared network engine:** Loopback Chrome DevTools Protocol (CDP) WebSocket extraction reuses core's `wp_ws_*` transport (`libcurl`) rather than pulling a duplicate async runtime or WebSocket stack into add-ons.
 
 [Back to top](#contents)
@@ -75,9 +74,9 @@ webapi-provider/
 
 ## Native Concurrency & Flow-Control Parity
 
-Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mirrored directly in `src/core/`:
+Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mirrored directly in `src/`:
 
-| Python Primitive | Native C++20 Module (`src/core/`) | Preserved Guarantee |
+| Python Primitive | Native C++20 Module (`src/`) | Preserved Guarantee |
 | :--- | :--- | :--- |
 | `AsyncSingleFlight` | `concurrency/single_flight.hpp` | Coalesces overlapping same-key operations (e.g., model catalog refreshes); cancelling one waiter unblocks only that waiter and cancels the shared flight only when zero active waiters remain |
 | `AsyncLatestTaskCoordinator` | `concurrency/latest_coordinator.hpp` | Monotonic generation lease automatically cancels superseded work on rapid key switches |
@@ -92,7 +91,7 @@ Logical concurrency guarantees from Python (`flowcoord` / `flowpipeline`) are mi
 
 ## Native Engine & Language Bindings
 
-- **C99 & C++20 Core (`src/core/`):** Houses `libcurl` HTTP/2+TLS (`CURLSH*` pooling, origin/path/Host/SSRF DNS-pinning policy, per-transport cooldowns, `wp_ws_*` WebSockets), `yyjson`, bounded LZ4 codecs, zero-copy/low-allocation SSE & UTF-16 JSPB decoders, the C99 Sentinel solver & C++20 Sentinel VM, audio normalization + S3/Realtime/Whisper/LiveKit speech engines (`src/core/audio/`), and native provider engines (`chatgpt`, `claude`, `gemini`, `grok` + factory). Cross-compilation presets cover `cmake/toolchains/android-ndk.cmake` and `cmake/toolchains/ios.cmake`.
+- **C99 & C++20 Core (`src/`):** Houses `libcurl` HTTP/2+TLS (`CURLSH*` pooling, origin/path/Host/SSRF DNS-pinning policy, per-transport cooldowns, `wp_ws_*` WebSockets), `yyjson`, bounded LZ4 codecs, zero-copy/low-allocation SSE & UTF-16 JSPB decoders, the C99 Sentinel solver & C++20 Sentinel VM, audio normalization + S3/Realtime/Whisper/LiveKit speech engines (`src/audio/`), and native provider engines (`chatgpt`, `claude`, `gemini`, `grok` + factory). Cross-compilation presets cover `cmake/toolchains/android-ndk.cmake` and `cmake/toolchains/ios.cmake`.
 - **CPython Bridge ([`bindings/python/webaiprovider/_core.c`](../../bindings/python/webaiprovider/_core.c)):** Exposes `webaiprovider._core` over `webaiprovider.h` with GIL release around blocking native calls, reference-counted `Runtime` / `Account` / `Client` / `CancelToken` / `AudioStream` / `SentinelRuntime` / `SseDecoder` / `JspbDecoder` wrappers, `_native_adapter.py` resource mappers, and structured `CoreError` translation in `_native_bridge.py`.
 - **Rust SDK ([`bindings/rust/webaiprovider/`](../../bindings/rust/webaiprovider/lib.rs)):** Flattened single-crate design bundling `webaiprovider::sys` FFI with `Clone + Send + Sync` handles, synchronous `Client` + `AudioStream`, and zero-dependency runtime-agnostic `AsyncClient` / `AsyncAudioStream` / `ChatStream` (`std::future::Future` + `CancelToken` drop-abort) + `SentinelRuntime`.
 - **Node.js SDK ([`bindings/nodejs/webaiprovider/`](../../bindings/nodejs/webaiprovider/wp_napi.c)):** Pure-C99 Node-API v8 binding running work on `libuv` (`napi_async_work` + `napi_threadsafe_function` for chat and live audio streams), high-level `WebAIProvider` (`EventEmitter`, `AbortSignal`, `Symbol.asyncDispose`), `AudioStream`, `SentinelRuntime`, and full TypeScript types (`index.d.ts`).

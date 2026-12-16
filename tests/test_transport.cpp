@@ -15,9 +15,9 @@
 #include <thread>
 #include <vector>
 
-#include "core/json/json.hpp"
-#include "core/transport/network_policy.hpp"
-#include "core/transport/retry.hpp"
+#include "json/json.hpp"
+#include "transport/network_policy.hpp"
+#include "transport/retry.hpp"
 #include "webaiprovider/webaiprovider.hpp"
 
 namespace {

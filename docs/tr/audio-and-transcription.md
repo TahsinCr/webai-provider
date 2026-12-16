@@ -4,7 +4,7 @@
 
 Kayıtlı ses dosyalarını (`bytes`, `Path`, ikili akışlar) ve canlı mikrofon parçalarını **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumların üzerinden — sıfır ek PortAudio bağımlılığıyla — yazıya dök.
 
-> Dört dilin tamamı (`C99`, `Python`, `Rust`, `Node.js`), `src/core/audio/` içindeki yerel motorlar sayesinde ses limitlerini (`audio.limits`), toplu çözümü (`transcribe`), canlı akışı (`transcribe_stream`) ve çift yönlü etkileşimli ses oturumlarını (`open_stream` / `AudioStream`) tam olarak destekler. Kotalar hesabına bağlıdır.
+> Dört dilin tamamı (`C99`, `Python`, `Rust`, `Node.js`), `src/audio/` içindeki yerel motorlar sayesinde ses limitlerini (`audio.limits`), toplu çözümü (`transcribe`), canlı akışı (`transcribe_stream`) ve çift yönlü etkileşimli ses oturumlarını (`open_stream` / `AudioStream`) tam olarak destekler. Kotalar hesabına bağlıdır.
 
 ---
 

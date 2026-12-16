@@ -22,43 +22,43 @@ include(cmake/CompilerFlags.cmake)
 include(cmake/Dependencies.cmake)
 
 set(WP_SENTINEL_SOURCES
-    src/core/sentinel/base64.c
-    src/core/sentinel/clock.c
-    src/core/sentinel/fnv1a.c
-    src/core/sentinel/pow.c
-    src/core/sentinel/xor.c
+    src/sentinel/base64.c
+    src/sentinel/clock.c
+    src/sentinel/fnv1a.c
+    src/sentinel/pow.c
+    src/sentinel/xor.c
 )
 
 set(WP_CORE_CXX_SOURCES
-    src/core/abi_version.cpp
-    src/core/memory.cpp
-    src/core/error.cpp
-    src/core/state_machine.cpp
-    src/core/timing.cpp
-    src/core/cookie_policy.cpp
-    src/core/runtime.cpp
-    src/core/account.cpp
-    src/core/client.cpp
-    src/core/sentinel_bridge.cpp
-    src/core/sentinel/sentinel_vm.cpp
-    src/core/audio/audio_pcm.cpp
-    src/core/audio/s3_protobuf.cpp
-    src/core/audio/speech_engines.cpp
-    src/core/concurrency/cancel_token.cpp
-    src/core/frames/sse_decoder.cpp
-    src/core/frames/jspb_decoder.cpp
-    src/core/compression/lz4_codec.cpp
-    src/core/json/json.cpp
-    src/core/transport/retry.cpp
-    src/core/transport/network_policy.cpp
-    src/core/transport/curl_transport.cpp
-    src/core/transport/curl_websocket.cpp
-    src/core/providers/common.cpp
-    src/core/providers/chatgpt_provider.cpp
-    src/core/providers/claude_provider.cpp
-    src/core/providers/gemini_provider.cpp
-    src/core/providers/grok_provider.cpp
-    src/core/providers/factory.cpp
+    src/abi_version.cpp
+    src/memory.cpp
+    src/error.cpp
+    src/state_machine.cpp
+    src/timing.cpp
+    src/cookie_policy.cpp
+    src/runtime.cpp
+    src/account.cpp
+    src/client.cpp
+    src/sentinel_bridge.cpp
+    src/sentinel/sentinel_vm.cpp
+    src/audio/audio_pcm.cpp
+    src/audio/s3_protobuf.cpp
+    src/audio/speech_engines.cpp
+    src/concurrency/cancel_token.cpp
+    src/frames/sse_decoder.cpp
+    src/frames/jspb_decoder.cpp
+    src/compression/lz4_codec.cpp
+    src/json/json.cpp
+    src/transport/retry.cpp
+    src/transport/network_policy.cpp
+    src/transport/curl_transport.cpp
+    src/transport/curl_websocket.cpp
+    src/providers/common.cpp
+    src/providers/chatgpt_provider.cpp
+    src/providers/claude_provider.cpp
+    src/providers/gemini_provider.cpp
+    src/providers/grok_provider.cpp
+    src/providers/factory.cpp
 )
 
 add_library(webaiprovider_obj OBJECT
@@ -77,7 +77,7 @@ target_include_directories(webaiprovider_obj
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/core/sentinel
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/sentinel
 )
 wp_apply_target_flags(webaiprovider_obj)
 target_link_libraries(webaiprovider_obj PRIVATE
@@ -144,7 +144,7 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
         SENTINEL_STATIC=1
         WP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     )
-    target_include_directories(test_sentinel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core/sentinel)
+    target_include_directories(test_sentinel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/sentinel)
     wp_apply_target_flags(test_sentinel)
     target_compile_options(test_sentinel PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     add_test(NAME sentinel_c99 COMMAND test_sentinel)
@@ -187,7 +187,7 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     add_test(NAME core_sentinel_vm COMMAND test_sentinel_vm)
 
     add_executable(test_audio tests/test_audio.cpp)
-    target_include_directories(test_audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/core/sentinel)
+    target_include_directories(test_audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/sentinel)
     wp_apply_target_flags(test_audio)
     target_compile_options(test_audio PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_audio PRIVATE webaiprovider_static)
@@ -196,7 +196,7 @@ endif()
 
 if(WP_BUILD_ADDONS)
     add_library(webaiprovider_browser_auth_obj OBJECT
-        src/browser_auth/browser_auth.cpp
+        src/browser_auth.cpp
     )
     target_compile_definitions(webaiprovider_browser_auth_obj PRIVATE
         WP_EXPORTS=1

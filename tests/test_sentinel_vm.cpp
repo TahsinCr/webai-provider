@@ -3,8 +3,8 @@
 #include <iostream>
 #include <string>
 
-#include "core/json/json.hpp"
-#include "core/sentinel/sentinel_vm.hpp"
+#include "json/json.hpp"
+#include "sentinel/sentinel_vm.hpp"
 #include "webaiprovider/webaiprovider.hpp"
 
 namespace {

@@ -9,6 +9,5 @@ include CMakePresets.json
 recursive-include cmake *.cmake
 recursive-include docs *.md
 recursive-include include *.h *.hpp
-recursive-include src/core *.h *.hpp *.c *.cpp
-recursive-include src/browser_auth *.h *.hpp *.c *.cpp
+recursive-include src *.h *.hpp *.c *.cpp
 include bindings/python/webaiprovider/_core.c
