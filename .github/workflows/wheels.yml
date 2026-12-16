@@ -154,6 +154,7 @@ jobs:
         run: pipx run cibuildwheel==4.3.5 --output-dir wheelhouse
 
       - name: Build and test webai-provider-browser-auth wheels
+        shell: bash
         env:
           CIBW_TEST_COMMAND_LINUX: >-
             python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
@@ -161,7 +162,17 @@ jobs:
             python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
           CIBW_TEST_COMMAND_WINDOWS: >-
             python -I -c "import webaiprovider_browser_auth as ba; assert ba.has_native_addon(); assert ba.abi_version() == 1"
-        run: pipx run cibuildwheel==4.3.5 bindings/python/browser-auth --output-dir wheelhouse-browser-auth
+        run: |
+          if command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+            PY=python
+          else
+            PY=python3
+          fi
+          HOST_WHEELHOUSE="$("$PY" -c 'from pathlib import Path; print(Path("wheelhouse").resolve().as_posix())')"
+          export CIBW_TEST_ENVIRONMENT_LINUX="PIP_FIND_LINKS=/project/wheelhouse"
+          export CIBW_TEST_ENVIRONMENT_MACOS="PIP_FIND_LINKS=\"${HOST_WHEELHOUSE}\""
+          export CIBW_TEST_ENVIRONMENT_WINDOWS="PIP_FIND_LINKS=\"${HOST_WHEELHOUSE}\""
+          pipx run cibuildwheel==4.3.5 bindings/python/browser-auth --output-dir wheelhouse-browser-auth
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
