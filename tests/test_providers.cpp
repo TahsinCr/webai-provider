@@ -242,11 +242,45 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
         if (req.method == "GET" && req.path.starts_with("/backend-api/gizmos/snorlax/sidebar")) {
             return {200, "application/json", R"({"items":[{"id":"proj-1","title":"Workspace"}]})"};
         }
+        if (req.method == "POST" && req.path == "/backend-api/gizmos") {
+            return {200, "application/json", R"({"id":"proj-new","name":"Created Project"})"};
+        }
+        if (req.method == "GET" && req.path == "/backend-api/gizmos/proj-new") {
+            return {200, "application/json", R"({"id":"proj-new","name":"Created Project"})"};
+        }
+        if (req.method == "PATCH" && req.path == "/backend-api/gizmos/proj-new") {
+            return {200, "application/json", R"({"id":"proj-new","name":"Updated Project"})"};
+        }
+        if (req.method == "DELETE" && req.path == "/backend-api/gizmos/proj-new") {
+            return {204, "application/json", ""};
+        }
+        if (req.method == "GET" && req.path == "/backend-api/gizmos/proj-new/files") {
+            return {200, "application/json", R"({"files":[{"id":"att-1","name":"notes.txt"}]})"};
+        }
+        if (req.method == "POST" && req.path == "/backend-api/gizmos/proj-new/files") {
+            return {200, "application/json", R"({"id":"att-1","name":"notes.txt"})"};
+        }
+        if (req.method == "DELETE" && req.path == "/backend-api/gizmos/proj-new/files/att-1") {
+            return {204, "application/json", ""};
+        }
+        if (req.method == "GET" && req.path == "/backend-api/files/res-1/download") {
+            return {200, "text/plain", "downloaded-payload"};
+        }
         if (req.method == "POST" && req.path == "/backend-api/f/conversation") {
             assert(req.headers.count("authorization") &&
                    req.headers.at("authorization") == "Bearer tok-gpt");
             assert(req.headers.count("oai-device-id") && !req.headers.at("oai-device-id").empty());
             std::lock_guard<std::mutex> lk(mode_mu);
+            if (stream_mode == "edit") {
+                assert(req.body.find("\"parent_message_id\":\"msg-u1\"") != std::string::npos);
+                assert(req.body.find("Edited prompt") != std::string::npos);
+                return {200, "text/event-stream", sse_fixture};
+            }
+            if (stream_mode == "retry") {
+                assert(req.body.find("\"action\":\"variant\"") != std::string::npos);
+                assert(req.body.find("\"parent_message_id\":\"msg-a1\"") != std::string::npos);
+                return {200, "text/event-stream", sse_fixture};
+            }
             if (stream_mode == "web_search") {
                 assert(req.body.find("\"system_hints\"") != std::string::npos);
                 assert(req.body.find("\"search\"") != std::string::npos);
@@ -316,6 +350,31 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(cli.chats().remove("gpt-c1").has_value());
     assert(cli.chats().branch("gpt-c1", "msg-99").value().find("msg-99") != std::string::npos);
     assert(cli.projects().list_page().value().find("proj-1") != std::string::npos);
+    assert(cli.projects().create("Created Project", "Be concise").value().find("proj-new") != std::string::npos);
+    assert(cli.projects().get("proj-new").value().find("Created Project") != std::string::npos);
+    assert(cli.projects().update("proj-new", "Updated Project").value().find("Updated Project") != std::string::npos);
+    assert(cli.chats().move_to_project("gpt-c1", "proj-new").has_value());
+    const std::string att_data = "hello-attachment";
+    assert(
+        cli.projects()
+            .upload_attachment(
+                "proj-new",
+                "notes.txt",
+                "text/plain",
+                std::span<const std::uint8_t>(
+                    reinterpret_cast<const std::uint8_t *>(att_data.data()), att_data.size()
+                )
+            )
+            .value()
+            .find("att-1") != std::string::npos
+    );
+    assert(cli.projects().list_attachments("proj-new").value().find("notes.txt") != std::string::npos);
+    assert(cli.projects().delete_attachment("proj-new", "att-1").has_value());
+    assert(cli.projects().remove("proj-new").has_value());
+    auto dl = cli.chats().download_resource("gpt-c1", "/backend-api/files/res-1/download");
+    assert(dl.has_value());
+    assert(std::string(dl.value().bytes.begin(), dl.value().bytes.end()) == "downloaded-payload");
+    assert(dl.value().mime_type.find("text/plain") != std::string::npos);
     assert(cli.audio().limits().value().find("24000") != std::string::npos);
 
     // Stream replay
@@ -370,6 +429,33 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     );
     assert(ws_res.has_value());
     assert(ws_out == "Hello native world!");
+
+    // Edit & Retry message actions
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "edit";
+    }
+    std::string edit_out;
+    assert(cli.chats()
+               .edit_stream("gpt-c1", "msg-u1", "Edited prompt", [&](const wp::StreamEvent &ev) {
+                   if (ev.kind == WP_EVENT_OUTPUT_DELTA) edit_out += ev.text;
+                   return true;
+               })
+               .has_value());
+    assert(edit_out == "Hello native world!");
+
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "retry";
+    }
+    std::string retry_out;
+    assert(cli.chats()
+               .retry_stream("gpt-c1", "msg-a1", [&](const wp::StreamEvent &ev) {
+                   if (ev.kind == WP_EVENT_OUTPUT_DELTA) retry_out += ev.text;
+                   return true;
+               })
+               .has_value());
+    assert(retry_out == "Hello native world!");
 
     // Error classification checks
     {

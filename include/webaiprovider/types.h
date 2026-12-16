@@ -126,6 +126,12 @@ typedef enum wp_tool_kind {
     WP_TOOL_DEEP_RESEARCH = 3
 } wp_tool_kind_t;
 
+typedef enum wp_message_action {
+    WP_ACTION_SEND = 0,
+    WP_ACTION_EDIT = 1,
+    WP_ACTION_RETRY = 2
+} wp_message_action_t;
+
 typedef struct wp_timing_snapshot {
     uint32_t struct_size;
     double dns_ms;

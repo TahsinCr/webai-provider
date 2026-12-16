@@ -430,7 +430,7 @@ wp_status_t ChatGPTProviderEngine::send_stream(
     std::string_view prompt = sv_from_c(opts->prompt);
     std::string_view model = sv_from_c(opts->model);
     std::string_view effort = sv_from_c(opts->effort);
-    if (prompt.empty()) {
+    if (prompt.empty() && opts->action != WP_ACTION_RETRY) {
         return set_error(err, WP_ERR_INVALID_ARG, "Prompt must not be empty", "chatgpt");
     }
 
@@ -448,22 +448,31 @@ wp_status_t ChatGPTProviderEngine::send_stream(
 
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
-    jb.obj_add_str(root, "action", "next");
+    const std::string_view target_msg = sv_from_c(opts->target_message_id);
+    if (opts->action == WP_ACTION_RETRY) {
+        jb.obj_add_str(root, "action", "variant");
+    } else if (opts->action == WP_ACTION_EDIT) {
+        jb.obj_add_str(root, "action", "next");
+    } else {
+        jb.obj_add_str(root, "action", "next");
+    }
 
-    auto *msgs = jb.new_arr();
-    auto *msg = jb.new_obj();
-    jb.obj_add_str(msg, "id", generate_uuid_v4());
-    auto *author = jb.new_obj();
-    jb.obj_add_str(author, "role", "user");
-    jb.obj_add_val(msg, "author", author);
-    auto *content = jb.new_obj();
-    jb.obj_add_str(content, "content_type", "text");
-    auto *parts = jb.new_arr();
-    jb.arr_append_str(parts, prompt);
-    jb.obj_add_val(content, "parts", parts);
-    jb.obj_add_val(msg, "content", content);
-    jb.arr_append(msgs, msg);
-    jb.obj_add_val(root, "messages", msgs);
+    if (opts->action != WP_ACTION_RETRY) {
+        auto *msgs = jb.new_arr();
+        auto *msg = jb.new_obj();
+        jb.obj_add_str(msg, "id", generate_uuid_v4());
+        auto *author = jb.new_obj();
+        jb.obj_add_str(author, "role", "user");
+        jb.obj_add_val(msg, "author", author);
+        auto *content = jb.new_obj();
+        jb.obj_add_str(content, "content_type", "text");
+        auto *parts = jb.new_arr();
+        jb.arr_append_str(parts, prompt);
+        jb.obj_add_val(content, "parts", parts);
+        jb.obj_add_val(msg, "content", content);
+        jb.arr_append(msgs, msg);
+        jb.obj_add_val(root, "messages", msgs);
+    }
 
     if (branch.has_value()) {
         jb.obj_add_str(root, "branching_from_conversation_id", branch->conversation_id);
@@ -471,7 +480,9 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         jb.obj_add_str(root, "parent_message_id", branch->message_id);
     } else if (!chat_id.empty()) {
         jb.obj_add_str(root, "conversation_id", chat_id);
-        jb.obj_add_str(root, "parent_message_id", generate_uuid_v4());
+        jb.obj_add_str(
+            root, "parent_message_id", !target_msg.empty() ? target_msg : generate_uuid_v4()
+        );
     } else {
         jb.obj_add_str(root, "parent_message_id", generate_uuid_v4());
     }
@@ -715,6 +726,206 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         emitter.emit_complete();
     }
     return emitter.result(err, "chatgpt");
+}
+
+wp_status_t ChatGPTProviderEngine::get_project(
+    std::string_view project_id, std::string &out_json, wp_error_t *err
+) {
+    HttpRespGuard resp;
+    std::string path = "/backend-api/gizmos/" + url_encode(project_id);
+    wp_status_t rc = http_send_raw(
+        transport_.handle, "GET", path, auth_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t ChatGPTProviderEngine::create_project(
+    std::string_view name,
+    std::string_view instructions,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    auto *display = jb.new_obj();
+    jb.obj_add_str(display, "name", name);
+    jb.obj_add_val(root, "display", display);
+    jb.obj_add_str(root, "instructions", instructions);
+    jb.obj_add_str(root, "gizmo_type", "snorlax");
+    HttpRespGuard resp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "POST",
+        "/backend-api/gizmos",
+        auth_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t ChatGPTProviderEngine::update_project(
+    std::string_view project_id,
+    std::string_view name,
+    std::string_view instructions,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    if (!name.empty()) jb.obj_add_str(root, "name", name);
+    if (!instructions.empty()) jb.obj_add_str(root, "instructions", instructions);
+    HttpRespGuard resp;
+    std::string path = "/backend-api/gizmos/" + url_encode(project_id);
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "PATCH",
+        path,
+        auth_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t ChatGPTProviderEngine::delete_project(std::string_view project_id, wp_error_t *err) {
+    HttpRespGuard resp;
+    std::string path = "/backend-api/gizmos/" + url_encode(project_id);
+    return http_send_raw(
+        transport_.handle, "DELETE", path, auth_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+}
+
+wp_status_t ChatGPTProviderEngine::move_chat_to_project(
+    std::string_view chat_id, std::string_view project_id, wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    if (project_id.empty()) jb.obj_add_null(root, "gizmo_id");
+    else jb.obj_add_str(root, "gizmo_id", project_id);
+    HttpRespGuard resp;
+    std::string path = "/backend-api/conversation/" + url_encode(chat_id);
+    return http_send_raw(
+        transport_.handle,
+        "PATCH",
+        path,
+        auth_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+}
+
+wp_status_t ChatGPTProviderEngine::list_project_attachments(
+    std::string_view project_id, std::string &out_json, wp_error_t *err
+) {
+    HttpRespGuard resp;
+    std::string path = "/backend-api/gizmos/" + url_encode(project_id) + "/files";
+    wp_status_t rc = http_send_raw(
+        transport_.handle, "GET", path, auth_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t ChatGPTProviderEngine::upload_project_attachment(
+    std::string_view project_id,
+    std::string_view filename,
+    std::string_view mime_type,
+    const std::uint8_t *data,
+    size_t len,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "name", filename);
+    jb.obj_add_str(root, "mime_type", mime_type);
+    jb.obj_add_i64(root, "size_bytes", static_cast<std::int64_t>(len));
+    if (data && len > 0) {
+        jb.obj_add_str(root, "content", std::string_view(reinterpret_cast<const char *>(data), len));
+    }
+    HttpRespGuard resp;
+    std::string path = "/backend-api/gizmos/" + url_encode(project_id) + "/files";
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "POST",
+        path,
+        auth_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t ChatGPTProviderEngine::delete_project_attachment(
+    std::string_view project_id, std::string_view attachment_id, wp_error_t *err
+) {
+    HttpRespGuard resp;
+    std::string path =
+        "/backend-api/gizmos/" + url_encode(project_id) + "/files/" + url_encode(attachment_id);
+    return http_send_raw(
+        transport_.handle, "DELETE", path, auth_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+}
+
+wp_status_t ChatGPTProviderEngine::download_resource(
+    std::string_view,
+    std::string_view resource_uri,
+    std::vector<std::uint8_t> &out_bytes,
+    std::string &out_mime_type,
+    wp_error_t *err
+) {
+    HttpRespGuard resp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "GET",
+        resource_uri,
+        auth_headers(),
+        cookies_,
+        {},
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    if (resp.raw.body.data && resp.raw.body.len > 0) {
+        out_bytes.assign(resp.raw.body.data, resp.raw.body.data + resp.raw.body.len);
+    }
+    wp_str_view_t ct = wp_http_response_header(&resp.raw, c_from_sv("content-type"));
+    out_mime_type = (ct.data && ct.len > 0) ? std::string(ct.data, ct.len)
+                                            : std::string("application/octet-stream");
+    return WP_OK;
 }
 
 }  // namespace wp::core::providers

@@ -104,6 +104,11 @@ private:
     bool ok_ = true;
 };
 
+struct DownloadedResource {
+    std::vector<std::uint8_t> bytes;
+    std::string mime_type;
+};
+
 struct SseFrame {
     std::string data;
     std::string event;
@@ -424,7 +429,152 @@ public:
             return s;
         }
 
+        template <typename Callback>
+        Result<void> edit_stream(
+            std::string_view chat_id,
+            std::string_view message_id,
+            std::string_view new_prompt,
+            Callback &&cb,
+            std::string_view model = {},
+            std::string_view effort = {},
+            wp_tool_kind_t tool = WP_TOOL_NONE,
+            const CancelToken *cancel_token = nullptr,
+            wp_timing_snapshot_t *out_timing = nullptr
+        ) const {
+            return action_stream(
+                WP_ACTION_EDIT,
+                chat_id,
+                message_id,
+                new_prompt,
+                std::forward<Callback>(cb),
+                model,
+                effort,
+                tool,
+                cancel_token,
+                out_timing
+            );
+        }
+
+        template <typename Callback>
+        Result<void> retry_stream(
+            std::string_view chat_id,
+            std::string_view message_id,
+            Callback &&cb,
+            std::string_view model = {},
+            std::string_view effort = {},
+            wp_tool_kind_t tool = WP_TOOL_NONE,
+            const CancelToken *cancel_token = nullptr,
+            wp_timing_snapshot_t *out_timing = nullptr
+        ) const {
+            return action_stream(
+                WP_ACTION_RETRY,
+                chat_id,
+                message_id,
+                {},
+                std::forward<Callback>(cb),
+                model,
+                effort,
+                tool,
+                cancel_token,
+                out_timing
+            );
+        }
+
+        Result<void> move_to_project(
+            std::string_view chat_id, std::string_view project_id = {}
+        ) const {
+            detail::ErrorGuard guard;
+            if (wp_chats_move_to_project(
+                    handle_, detail::to_view(chat_id), detail::to_view(project_id), guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
+        }
+
+        Result<DownloadedResource> download_resource(
+            std::string_view chat_id, std::string_view resource_uri
+        ) const {
+            wp_owned_bytes_t bytes{};
+            wp_owned_str_t mime{};
+            detail::ErrorGuard guard;
+            if (wp_chats_download_resource(
+                    handle_,
+                    detail::to_view(chat_id),
+                    detail::to_view(resource_uri),
+                    &bytes,
+                    &mime,
+                    guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            DownloadedResource res;
+            if (bytes.data && bytes.len > 0) {
+                res.bytes.assign(bytes.data, bytes.data + bytes.len);
+            }
+            if (mime.data && mime.len > 0) {
+                res.mime_type.assign(mime.data, mime.len);
+            }
+            wp_owned_bytes_free(&bytes);
+            wp_owned_str_free(&mime);
+            return res;
+        }
+
     private:
+        template <typename Callback>
+        Result<void> action_stream(
+            wp_message_action_t action,
+            std::string_view chat_id,
+            std::string_view message_id,
+            std::string_view prompt,
+            Callback &&cb,
+            std::string_view model,
+            std::string_view effort,
+            wp_tool_kind_t tool,
+            const CancelToken *cancel_token,
+            wp_timing_snapshot_t *out_timing
+        ) const {
+            struct Trampoline {
+                Callback &fn;
+                static int call(const wp_stream_event_t *ev, void *userdata) {
+                    auto *self = static_cast<Trampoline *>(userdata);
+                    StreamEvent out;
+                    out.kind = ev->kind;
+                    out.operation_state = ev->operation_state;
+                    if (ev->part_id.data && ev->part_id.len) {
+                        out.part_id.assign(ev->part_id.data, ev->part_id.len);
+                    }
+                    if (ev->text.data && ev->text.len) {
+                        out.text.assign(ev->text.data, ev->text.len);
+                    }
+                    if (ev->metadata_json.data && ev->metadata_json.len) {
+                        out.metadata_json.assign(ev->metadata_json.data, ev->metadata_json.len);
+                    }
+                    out.research_status = ev->research_status;
+                    return self->fn(out) ? 0 : 1;
+                }
+            } tramp{cb};
+
+            wp_chat_send_options_t opts{};
+            wp_chat_send_options_init(&opts);
+            opts.chat_id = detail::to_view(chat_id);
+            opts.prompt = detail::to_view(prompt);
+            opts.model = detail::to_view(model);
+            opts.effort = detail::to_view(effort);
+            opts.tool = tool;
+            opts.cancel_token = cancel_token ? cancel_token->raw() : nullptr;
+            opts.action = action;
+            opts.target_message_id = detail::to_view(message_id);
+
+            detail::ErrorGuard guard;
+            if (wp_chats_send_stream(
+                    handle_, &opts, &Trampoline::call, &tramp, out_timing, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
+        }
+
         wp_client_t *handle_;
     };
 
@@ -466,6 +616,111 @@ public:
             std::string s(out.data ? out.data : "", out.len);
             wp_owned_str_free(&out);
             return s;
+        }
+
+        Result<std::string> get(std::string_view project_id) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_get(handle_, detail::to_view(project_id), &out, guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> create(
+            std::string_view name, std::string_view instructions = {}
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_create(
+                    handle_, detail::to_view(name), detail::to_view(instructions), &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> update(
+            std::string_view project_id,
+            std::string_view name = {},
+            std::string_view instructions = {}
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_update(
+                    handle_,
+                    detail::to_view(project_id),
+                    detail::to_view(name),
+                    detail::to_view(instructions),
+                    &out,
+                    guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<void> remove(std::string_view project_id) const {
+            detail::ErrorGuard guard;
+            if (wp_projects_delete(handle_, detail::to_view(project_id), guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
+        }
+
+        Result<std::string> list_attachments(std::string_view project_id) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_attachments_list(
+                    handle_, detail::to_view(project_id), &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> upload_attachment(
+            std::string_view project_id,
+            std::string_view filename,
+            std::string_view mime_type,
+            std::span<const std::uint8_t> data
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_attachments_upload(
+                    handle_,
+                    detail::to_view(project_id),
+                    detail::to_view(filename),
+                    detail::to_view(mime_type),
+                    detail::to_bytes(data),
+                    &out,
+                    guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<void> delete_attachment(
+            std::string_view project_id, std::string_view attachment_id
+        ) const {
+            detail::ErrorGuard guard;
+            if (wp_projects_attachments_delete(
+                    handle_, detail::to_view(project_id), detail::to_view(attachment_id), guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
         }
 
     private:

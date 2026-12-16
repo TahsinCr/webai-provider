@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "webaiprovider/webaiprovider.h"
 
@@ -77,6 +78,121 @@ public:
         std::string &out_json,
         wp_error_t *err
     ) = 0;
+
+    virtual wp_status_t get_project(
+        std::string_view project_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t create_project(
+        std::string_view name,
+        std::string_view instructions,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)name;
+        (void)instructions;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t update_project(
+        std::string_view project_id,
+        std::string_view name,
+        std::string_view instructions,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)name;
+        (void)instructions;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t delete_project(
+        std::string_view project_id,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t move_chat_to_project(
+        std::string_view chat_id,
+        std::string_view project_id,
+        wp_error_t *err
+    ) {
+        (void)chat_id;
+        (void)project_id;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t list_project_attachments(
+        std::string_view project_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t upload_project_attachment(
+        std::string_view project_id,
+        std::string_view filename,
+        std::string_view mime_type,
+        const std::uint8_t *data,
+        size_t len,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)filename;
+        (void)mime_type;
+        (void)data;
+        (void)len;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t delete_project_attachment(
+        std::string_view project_id,
+        std::string_view attachment_id,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)attachment_id;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t download_resource(
+        std::string_view chat_id,
+        std::string_view resource_uri,
+        std::vector<std::uint8_t> &out_bytes,
+        std::string &out_mime_type,
+        wp_error_t *err
+    ) {
+        (void)chat_id;
+        (void)resource_uri;
+        (void)out_bytes;
+        (void)out_mime_type;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
 
     virtual wp_status_t audio_limits(
         std::string &out_json,

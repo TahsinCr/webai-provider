@@ -319,7 +319,25 @@ wp_status_t wp_chats_send_stream(
         );
     }
     wp_status_t rc = WP_OK;
-    auto *eng = require_open_engine(client, WP_CAP_CHAT, err, &rc);
+    wp_capability_t req_cap = WP_CAP_CHAT;
+    if (opts->action == WP_ACTION_EDIT) {
+        req_cap = WP_CAP_MESSAGE_EDIT;
+        if (!opts->chat_id.data || opts->chat_id.len == 0 ||
+            !opts->target_message_id.data || opts->target_message_id.len == 0) {
+            return wp::core::set_error(
+                err, WP_ERR_INVALID_ARG, "chat_id and target_message_id are required for edit"
+            );
+        }
+    } else if (opts->action == WP_ACTION_RETRY) {
+        req_cap = WP_CAP_MESSAGE_RETRY;
+        if (!opts->chat_id.data || opts->chat_id.len == 0 ||
+            !opts->target_message_id.data || opts->target_message_id.len == 0) {
+            return wp::core::set_error(
+                err, WP_ERR_INVALID_ARG, "chat_id and target_message_id are required for retry"
+            );
+        }
+    }
+    auto *eng = require_open_engine(client, req_cap, err, &rc);
     if (eng == nullptr) return rc;
     return eng->send_stream(opts, on_event, userdata, out_timing, err);
 }
@@ -420,6 +438,66 @@ wp_status_t wp_chats_branch(
     return client->allocator.make_owned_str(json, out_chat_json, err);
 }
 
+wp_status_t wp_chats_move_to_project(
+    wp_client_t *client,
+    wp_str_view_t chat_id,
+    wp_str_view_t project_id,
+    wp_error_t *err
+) {
+    if (!chat_id.data || chat_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty");
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECT_MEMBERSHIP, err, &rc);
+    if (eng == nullptr) return rc;
+    return eng->move_chat_to_project(
+        std::string_view(chat_id.data, chat_id.len),
+        (project_id.data && project_id.len > 0) ? std::string_view(project_id.data, project_id.len)
+                                                : std::string_view{},
+        err
+    );
+}
+
+wp_status_t wp_chats_download_resource(
+    wp_client_t *client,
+    wp_str_view_t chat_id,
+    wp_str_view_t resource_uri,
+    wp_owned_bytes_t *out_bytes,
+    wp_owned_str_t *out_mime_type,
+    wp_error_t *err
+) {
+    if (out_bytes == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "out_bytes must not be null");
+    }
+    if (!resource_uri.data || resource_uri.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "resource_uri must not be empty");
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_RESOURCES, err, &rc);
+    if (eng == nullptr) return rc;
+    std::vector<std::uint8_t> bytes;
+    std::string mime;
+    rc = eng->download_resource(
+        (chat_id.data && chat_id.len > 0) ? std::string_view(chat_id.data, chat_id.len)
+                                          : std::string_view{},
+        std::string_view(resource_uri.data, resource_uri.len),
+        bytes,
+        mime,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    rc = client->allocator.make_owned_bytes(bytes.data(), bytes.size(), out_bytes, err);
+    if (rc != WP_OK) return rc;
+    if (out_mime_type != nullptr) {
+        rc = client->allocator.make_owned_str(mime, out_mime_type, err);
+        if (rc != WP_OK) {
+            wp_owned_bytes_free(out_bytes);
+            return rc;
+        }
+    }
+    return WP_OK;
+}
+
 wp_status_t wp_models_list(
     wp_client_t *client,
     uint8_t force_refresh,
@@ -460,6 +538,172 @@ wp_status_t wp_projects_list_page(
     );
     if (rc != WP_OK) return rc;
     return client->allocator.make_owned_str(json, out_page_json, err);
+}
+
+wp_status_t wp_projects_get(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+) {
+    if (out_project_json == nullptr || !project_id.data || project_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id and out_project_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECTS, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->get_project(std::string_view(project_id.data, project_id.len), json, err);
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_project_json, err);
+}
+
+wp_status_t wp_projects_create(
+    wp_client_t *client,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+) {
+    if (out_project_json == nullptr || !name.data || name.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "name and out_project_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECT_CREATE, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->create_project(
+        std::string_view(name.data, name.len),
+        (instructions.data && instructions.len > 0)
+            ? std::string_view(instructions.data, instructions.len)
+            : std::string_view{},
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_project_json, err);
+}
+
+wp_status_t wp_projects_update(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+) {
+    if (out_project_json == nullptr || !project_id.data || project_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id and out_project_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECT_UPDATE, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->update_project(
+        std::string_view(project_id.data, project_id.len),
+        (name.data && name.len > 0) ? std::string_view(name.data, name.len) : std::string_view{},
+        (instructions.data && instructions.len > 0)
+            ? std::string_view(instructions.data, instructions.len)
+            : std::string_view{},
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_project_json, err);
+}
+
+wp_status_t wp_projects_delete(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id must not be empty");
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECT_DELETE, err, &rc);
+    if (eng == nullptr) return rc;
+    return eng->delete_project(std::string_view(project_id.data, project_id.len), err);
+}
+
+wp_status_t wp_projects_attachments_list(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_owned_str_t *out_list_json,
+    wp_error_t *err
+) {
+    if (out_list_json == nullptr || !project_id.data || project_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id and out_list_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_ATTACHMENTS, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->list_project_attachments(std::string_view(project_id.data, project_id.len), json, err);
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_list_json, err);
+}
+
+wp_status_t wp_projects_attachments_upload(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_str_view_t filename,
+    wp_str_view_t mime_type,
+    wp_bytes_view_t data,
+    wp_owned_str_t *out_attachment_json,
+    wp_error_t *err
+) {
+    if (out_attachment_json == nullptr || !project_id.data || project_id.len == 0 ||
+        !filename.data || filename.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id, filename, and out_attachment_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_ATTACHMENTS, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->upload_project_attachment(
+        std::string_view(project_id.data, project_id.len),
+        std::string_view(filename.data, filename.len),
+        (mime_type.data && mime_type.len > 0) ? std::string_view(mime_type.data, mime_type.len)
+                                              : std::string_view("application/octet-stream"),
+        data.data,
+        data.len,
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_attachment_json, err);
+}
+
+wp_status_t wp_projects_attachments_delete(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_str_view_t attachment_id,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0 || !attachment_id.data || attachment_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id and attachment_id are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_ATTACHMENTS, err, &rc);
+    if (eng == nullptr) return rc;
+    return eng->delete_project_attachment(
+        std::string_view(project_id.data, project_id.len),
+        std::string_view(attachment_id.data, attachment_id.len),
+        err
+    );
 }
 
 wp_status_t wp_audio_limits(

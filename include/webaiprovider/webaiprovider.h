@@ -135,7 +135,7 @@ typedef int (*wp_stream_event_cb)(const wp_stream_event_t *event, void *userdata
 
 typedef struct wp_chat_send_options {
     uint32_t struct_size;
-    wp_str_view_t chat_id;        /* empty creates a new conversation */
+    wp_str_view_t chat_id;           /* empty creates a new conversation */
     wp_str_view_t prompt;
     wp_str_view_t model;
     wp_str_view_t effort;
@@ -143,6 +143,8 @@ typedef struct wp_chat_send_options {
     uint32_t tool_timeout_ms;
     uint8_t temporary;
     wp_cancel_token_t *cancel_token;
+    wp_message_action_t action;      /* WP_ACTION_SEND (default), WP_ACTION_EDIT, WP_ACTION_RETRY */
+    wp_str_view_t target_message_id; /* required for WP_ACTION_EDIT and WP_ACTION_RETRY */
 } wp_chat_send_options_t;
 
 WP_API void wp_chat_send_options_init(wp_chat_send_options_t *opts);
@@ -186,6 +188,20 @@ WP_API wp_status_t wp_chats_branch(
     wp_owned_str_t *out_chat_json,
     wp_error_t *err
 );
+WP_API wp_status_t wp_chats_move_to_project(
+    wp_client_t *client,
+    wp_str_view_t chat_id,
+    wp_str_view_t project_id,     /* empty removes chat from its current project */
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_download_resource(
+    wp_client_t *client,
+    wp_str_view_t chat_id,
+    wp_str_view_t resource_uri,
+    wp_owned_bytes_t *out_bytes,
+    wp_owned_str_t *out_mime_type, /* optional; may be NULL */
+    wp_error_t *err
+);
 
 WP_API wp_status_t wp_models_list(
     wp_client_t *client,
@@ -198,6 +214,53 @@ WP_API wp_status_t wp_projects_list_page(
     wp_str_view_t cursor,
     uint32_t limit,
     wp_owned_str_t *out_page_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_get(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_create(
+    wp_client_t *client,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_update(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_delete(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_attachments_list(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_owned_str_t *out_list_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_attachments_upload(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_str_view_t filename,
+    wp_str_view_t mime_type,
+    wp_bytes_view_t data,
+    wp_owned_str_t *out_attachment_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_attachments_delete(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    wp_str_view_t attachment_id,
     wp_error_t *err
 );
 WP_API wp_status_t wp_audio_limits(

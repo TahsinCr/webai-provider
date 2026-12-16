@@ -362,7 +362,7 @@ wp_status_t GrokProviderEngine::send_stream(
 ) {
     std::string_view chat_id = sv_from_c(opts->chat_id);
     std::string_view prompt = sv_from_c(opts->prompt);
-    if (prompt.empty()) {
+    if (prompt.empty() && opts->action != WP_ACTION_RETRY) {
         return set_error(err, WP_ERR_INVALID_ARG, "Prompt must not be empty", "grok");
     }
 
@@ -370,7 +370,10 @@ wp_status_t GrokProviderEngine::send_stream(
     emitter.mark_preparing();
 
     std::string parent_id;
-    if (!chat_id.empty()) {
+    std::string_view target_msg = sv_from_c(opts->target_message_id);
+    if (!target_msg.empty()) {
+        parent_id.assign(target_msg);
+    } else if (!chat_id.empty()) {
         if (auto cached = continuations_.get(std::string(chat_id))) {
             parent_id = std::move(*cached);
         }
@@ -384,7 +387,7 @@ wp_status_t GrokProviderEngine::send_stream(
     jb.obj_add_val(root, "imageAttachments", jb.new_arr());
     jb.obj_add_bool(root, "disableSearch", false);
     jb.obj_add_bool(root, "temporary", opts->temporary != 0);
-    jb.obj_add_bool(root, "isRegenRequest", false);
+    jb.obj_add_bool(root, "isRegenRequest", opts->action == WP_ACTION_RETRY);
     jb.obj_add_str(root, "modelName", sv_from_c(opts->model).empty() ? "grok-3" : sv_from_c(opts->model));
 
     std::string path = chat_id.empty()
@@ -601,6 +604,202 @@ wp_status_t GrokProviderEngine::send_stream(
         emitter.emit_complete("{\"conversation_id\":\"" + sctx.conversation_id + "\"}");
     }
     return emitter.result(err, "grok");
+}
+
+wp_status_t GrokProviderEngine::get_project(
+    std::string_view project_id, std::string &out_json, wp_error_t *err
+) {
+    HttpRespGuard resp;
+    std::string path = "/rest/workspaces/" + url_encode(project_id);
+    wp_status_t rc = http_send_raw(
+        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::create_project(
+    std::string_view name,
+    std::string_view instructions,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "name", name);
+    jb.obj_add_str(root, "customInstructions", instructions);
+    HttpRespGuard resp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "POST",
+        "/rest/workspaces",
+        default_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::update_project(
+    std::string_view project_id,
+    std::string_view name,
+    std::string_view instructions,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    if (!name.empty()) jb.obj_add_str(root, "name", name);
+    if (!instructions.empty()) jb.obj_add_str(root, "customInstructions", instructions);
+    HttpRespGuard resp;
+    std::string path = "/rest/workspaces/" + url_encode(project_id);
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "PATCH",
+        path,
+        default_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::delete_project(std::string_view project_id, wp_error_t *err) {
+    HttpRespGuard resp;
+    std::string path = "/rest/workspaces/" + url_encode(project_id);
+    return http_send_raw(
+        transport_.handle, "DELETE", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+}
+
+wp_status_t GrokProviderEngine::move_chat_to_project(
+    std::string_view chat_id, std::string_view project_id, wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    if (project_id.empty()) jb.obj_add_null(root, "workspaceId");
+    else jb.obj_add_str(root, "workspaceId", project_id);
+    HttpRespGuard resp;
+    std::string path = "/rest/app-chat/conversations/" + url_encode(chat_id);
+    return http_send_raw(
+        transport_.handle,
+        "PATCH",
+        path,
+        default_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+}
+
+wp_status_t GrokProviderEngine::list_project_attachments(
+    std::string_view project_id, std::string &out_json, wp_error_t *err
+) {
+    HttpRespGuard resp;
+    std::string path = "/rest/workspaces/" + url_encode(project_id) + "/files";
+    wp_status_t rc = http_send_raw(
+        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::upload_project_attachment(
+    std::string_view project_id,
+    std::string_view filename,
+    std::string_view mime_type,
+    const std::uint8_t *data,
+    size_t len,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "fileName", filename);
+    jb.obj_add_str(root, "mimeType", mime_type);
+    if (data && len > 0) {
+        jb.obj_add_str(root, "content", std::string_view(reinterpret_cast<const char *>(data), len));
+    }
+    HttpRespGuard resp;
+    std::string path = "/rest/workspaces/" + url_encode(project_id) + "/files";
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "POST",
+        path,
+        default_headers(),
+        cookies_,
+        jb.dump().value_or("{}"),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::delete_project_attachment(
+    std::string_view project_id, std::string_view attachment_id, wp_error_t *err
+) {
+    HttpRespGuard resp;
+    std::string path =
+        "/rest/workspaces/" + url_encode(project_id) + "/files/" + url_encode(attachment_id);
+    return http_send_raw(
+        transport_.handle, "DELETE", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    );
+}
+
+wp_status_t GrokProviderEngine::download_resource(
+    std::string_view,
+    std::string_view resource_uri,
+    std::vector<std::uint8_t> &out_bytes,
+    std::string &out_mime_type,
+    wp_error_t *err
+) {
+    HttpRespGuard resp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "GET",
+        resource_uri,
+        default_headers(),
+        cookies_,
+        {},
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    if (resp.raw.body.data && resp.raw.body.len > 0) {
+        out_bytes.assign(resp.raw.body.data, resp.raw.body.data + resp.raw.body.len);
+    }
+    wp_str_view_t ct = wp_http_response_header(&resp.raw, c_from_sv("content-type"));
+    out_mime_type = (ct.data && ct.len > 0) ? std::string(ct.data, ct.len)
+                                            : std::string("application/octet-stream");
+    return WP_OK;
 }
 
 }  // namespace wp::core::providers
