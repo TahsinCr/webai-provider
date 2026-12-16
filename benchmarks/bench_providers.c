@@ -25,6 +25,8 @@ static wp_status_t provider_mock_buffered(
             body = "{\"accessToken\":\"tok-bench\"}";
         } else if (bench_sv_contains(req->url, "/backend-api/models")) {
             body = "{\"models\":[{\"slug\":\"gpt-5\"}]}";
+        } else if (bench_sv_contains(req->url, "/backend-api/sentinel/chat-requirements/prepare")) {
+            body = "{\"prepare_token\":\"prep-bench\",\"proofofwork\":{\"required\":false},\"turnstile\":{\"required\":false}}";
         }
     } else if (m->provider == WP_PROVIDER_CLAUDE) {
         if (bench_sv_contains(req->url, "/api/bootstrap")) {

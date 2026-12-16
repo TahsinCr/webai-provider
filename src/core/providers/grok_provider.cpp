@@ -379,15 +379,71 @@ wp_status_t GrokProviderEngine::send_stream(
         }
     }
 
+    std::vector<std::string> uploaded_file_ids;
+    std::vector<std::string> uploaded_image_ids;
+    if (opts->attachment_count > 0 && opts->attachments != nullptr) {
+        for (size_t i = 0; i < opts->attachment_count; ++i) {
+            std::string fname;
+            std::string fmime;
+            std::vector<std::uint8_t> fbytes;
+            if (!read_attachment_input(opts->attachments[i], fname, fmime, fbytes, err)) {
+                emitter.emit_terminal_failure(false);
+                return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
+            }
+            json::JsonBuilder ujb;
+            auto *uroot = ujb.make_root_obj();
+            auto *du = ujb.new_obj();
+            ujb.obj_add_str(du, "fileData", base64_encode_bytes(fbytes.data(), fbytes.size()));
+            ujb.obj_add_str(du, "fileName", fname);
+            ujb.obj_add_str(du, "fileMimeType", fmime);
+            ujb.obj_add_str(du, "fileSource", "SELF_UPLOAD_FILE_SOURCE");
+            ujb.obj_add_val(uroot, "directUpload", du);
+            auto udoc = http_send_json(
+                transport_.handle,
+                "POST",
+                "/rest/app-chat/upload-file-v2/complete",
+                default_headers(false),
+                cookies_,
+                ujb.dump().value_or("{}"),
+                true,
+                opts->cancel_token,
+                err
+            );
+            if (!udoc.has_value()) {
+                emitter.emit_terminal_failure(false);
+                return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
+            }
+            std::string asset_id;
+            if (auto a = json::JsonDoc::as_str(udoc->ptr("/fileMetadata/assetId"))) asset_id.assign(*a);
+            else if (auto b = json::JsonDoc::as_str(udoc->ptr("/fileMetadata/fileMetadataId"))) {
+                asset_id.assign(*b);
+            }
+            if (!asset_id.empty()) {
+                if (fmime.rfind("image/", 0) == 0) uploaded_image_ids.push_back(asset_id);
+                else uploaded_file_ids.push_back(asset_id);
+            }
+        }
+    }
+
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "message", prompt);
     jb.obj_add_str(root, "parentResponseId", parent_id);
-    jb.obj_add_val(root, "fileAttachments", jb.new_arr());
-    jb.obj_add_val(root, "imageAttachments", jb.new_arr());
+    auto *farr = jb.new_arr();
+    for (const auto &id : uploaded_file_ids) jb.arr_append_str(farr, id);
+    jb.obj_add_val(root, "fileAttachments", farr);
+    auto *iarr = jb.new_arr();
+    for (const auto &id : uploaded_image_ids) jb.arr_append_str(iarr, id);
+    jb.obj_add_val(root, "imageAttachments", iarr);
     jb.obj_add_bool(root, "disableSearch", false);
     jb.obj_add_bool(root, "temporary", opts->temporary != 0);
     jb.obj_add_bool(root, "isRegenRequest", opts->action == WP_ACTION_RETRY);
+    if (!sv_from_c(opts->project_id).empty()) {
+        jb.obj_add_str(root, "workspaceId", sv_from_c(opts->project_id));
+    }
+    if (opts->tool == WP_TOOL_IMAGE_GENERATION) {
+        jb.obj_add_bool(root, "enableImageGeneration", true);
+    }
     jb.obj_add_str(root, "modelName", sv_from_c(opts->model).empty() ? "grok-3" : sv_from_c(opts->model));
 
     std::string path = chat_id.empty()
@@ -799,6 +855,53 @@ wp_status_t GrokProviderEngine::download_resource(
     wp_str_view_t ct = wp_http_response_header(&resp.raw, c_from_sv("content-type"));
     out_mime_type = (ct.data && ct.len > 0) ? std::string(ct.data, ct.len)
                                             : std::string("application/octet-stream");
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::verify_account(std::string &out_json, wp_error_t *err) {
+    HttpRespGuard resp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle, "GET", "/rest/app-chat/models", default_headers(), cookies_, {}, true,
+        nullptr, resp, nullptr, err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::list_project_chats(
+    std::string_view project_id,
+    std::uint32_t limit,
+    std::string_view,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    std::string path = "/rest/workspaces/" + url_encode(project_id) + "/conversations?pageSize=" +
+                       std::to_string(limit > 0 ? limit : 50u);
+    HttpRespGuard resp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, resp,
+        nullptr, err
+    );
+    if (rc != WP_OK) return rc;
+    out_json.assign(resp.text());
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::project_options(std::string &out_json, wp_error_t *) {
+    out_json =
+        R"({"fields":["name","instructions"],"sources":[{"id":"text","title":"Text"},{"id":"file","title":"File","accept":"*/*"}],"remove_sources":true})";
+    return WP_OK;
+}
+
+wp_status_t GrokProviderEngine::speech_auth_context(
+    wp::core::audio::SpeechAuthContext &out, wp_error_t *
+) {
+    out.provider = WP_PROVIDER_GROK;
+    out.origin = origin_;
+    out.cookies = cookies_;
+    out.transport = transport_.handle;
+    wp_transport_config_init(&out.transport_cfg);
     return WP_OK;
 }
 

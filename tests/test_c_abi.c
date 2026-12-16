@@ -370,6 +370,8 @@ static wp_status_t c99_gpt_buffered(
         body = "{\"models\":[{\"slug\":\"gpt-5\",\"title\":\"GPT-5\"}]}";
     } else if (sv_eq(req->method, "GET") && sv_contains(req->url, "/backend-api/conversations")) {
         body = "{\"items\":[{\"id\":\"c99-1\",\"title\":\"C99 Chat\"}]}";
+    } else if (sv_eq(req->method, "POST") && sv_contains(req->url, "/backend-api/sentinel/chat-requirements/prepare")) {
+        body = "{\"prepare_token\":\"prep-c99\",\"proofofwork\":{\"required\":false},\"turnstile\":{\"required\":false}}";
     } else if (sv_eq(req->method, "GET") && sv_contains(req->url, "/backend-api/conversation/c99-1")) {
         body = "{\"conversation_id\":\"c99-1\",\"title\":\"C99 Chat\"}";
     } else if (sv_eq(req->method, "PATCH") && sv_contains(req->url, "/backend-api/conversation/c99-1")) {
@@ -378,6 +380,8 @@ static wp_status_t c99_gpt_buffered(
         body = "{\"success\":true}";
     } else if (sv_contains(req->url, "/backend-api/gizmos/snorlax/sidebar")) {
         body = "{\"items\":[{\"id\":\"proj-c99\",\"title\":\"Project C99\"}]}";
+    } else if (sv_contains(req->url, "/backend-api/gizmos/proj-c99/conversations")) {
+        body = "{\"items\":[{\"id\":\"c99-1\",\"title\":\"Project Chat\"}]}";
     } else {
         (void)err;
     }
@@ -598,9 +602,33 @@ static void test_c99_chatgpt_streaming_resources_and_leaks(void) {
     assert(wp_chats_delete(cli, sv("c99-1"), &err) == WP_OK);
 
     wp_audio_stream_t *astream = NULL;
-    assert(wp_audio_open_stream(cli, WP_AUDIO_PCM16, 24000, sv("en"), &astream, &err) == WP_ERR_UNSUPPORTED_OPERATION);
-    assert(astream == NULL && err.capability == WP_CAP_TRANSCRIBE);
+    assert(wp_audio_open_stream(cli, NULL, NULL, NULL, NULL, NULL, &err) == WP_ERR_INVALID_ARG);
+    assert(astream == NULL);
     wp_audio_stream_destroy(astream);
+
+    assert(wp_account_verify(cli, &out, &err) == WP_OK);
+    assert(out.data != NULL && strstr(out.data, "tok-c99-gpt") != NULL);
+    wp_owned_str_free(&out);
+
+    assert(wp_chats_prepare(cli, sv("c99-1"), &out, &err) == WP_OK);
+    assert(out.data != NULL && strstr(out.data, "c99-1") != NULL);
+    wp_owned_str_free(&out);
+
+    assert(wp_projects_list_chats(cli, sv("proj-c99"), 10, sv(""), &out, &err) == WP_OK);
+    assert(out.data != NULL && strstr(out.data, "Project Chat") != NULL);
+    wp_owned_str_free(&out);
+
+    assert(wp_projects_options(cli, &out, &err) == WP_OK);
+    assert(out.data != NULL && strstr(out.data, "instructions") != NULL);
+    wp_owned_str_free(&out);
+
+    wp_sentinel_runtime_t *srt = NULL;
+    assert(wp_sentinel_runtime_create(&srt, &err) == WP_OK);
+    assert(wp_sentinel_runtime_build_requirement_token(srt, sv("free"), sv("send"), sv("Mozilla/5.0"), &out, &err) == WP_OK);
+    assert(out.data != NULL && strncmp(out.data, "gAAAAAC", 7) == 0);
+    wp_owned_str_free(&out);
+    assert(wp_sentinel_runtime_clear(srt) == WP_OK);
+    wp_sentinel_runtime_destroy(srt);
 
     wp_chat_send_options_t send_opts;
     wp_chat_send_options_init(&send_opts);

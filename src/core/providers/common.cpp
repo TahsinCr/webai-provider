@@ -3,9 +3,12 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <openssl/rand.h>
 
 #include "core/error.hpp"
+#include "core/sentinel/sentinel.h"
 
 namespace wp::core::providers {
 
@@ -81,6 +84,109 @@ bool contains_ci(std::string_view haystack, std::string_view needle) noexcept {
         if (match) return true;
     }
     return false;
+}
+
+std::string base64_encode_bytes(const std::uint8_t *data, size_t len) {
+    if (data == nullptr || len == 0) return {};
+    size_t cap = sentinel_b64_encoded_size(len) + 1;
+    std::string out(cap, '\0');
+    size_t written = 0;
+    if (sentinel_b64_encode(data, len, out.data(), cap, &written) != SENTINEL_OK) return {};
+    out.resize(written);
+    return out;
+}
+
+bool read_attachment_input(
+    const wp_attachment_input_t &att,
+    std::string &out_name,
+    std::string &out_mime,
+    std::vector<std::uint8_t> &out_bytes,
+    wp_error_t *err
+) {
+    out_bytes.clear();
+    std::string_view path_sv = sv_from_c(att.path);
+    std::string_view name_sv = sv_from_c(att.name);
+    std::string_view mime_sv = sv_from_c(att.mime_type);
+
+    if (att.data != nullptr && att.data_len > 0) {
+        out_bytes.assign(att.data, att.data + att.data_len);
+        out_name = !name_sv.empty()
+                       ? std::string(name_sv)
+                       : (!path_sv.empty() ? std::filesystem::path(path_sv).filename().string()
+                                           : std::string("attachment.bin"));
+    } else if (!path_sv.empty()) {
+        std::error_code ec;
+        auto resolved = std::filesystem::path(path_sv);
+        if (!std::filesystem::is_regular_file(resolved, ec)) {
+            set_error(err, WP_ERR_INVALID_ARG, "Attachment path is not a regular file");
+            return false;
+        }
+        std::ifstream in(resolved, std::ios::binary | std::ios::ate);
+        if (!in.is_open()) {
+            set_error(err, WP_ERR_INVALID_ARG, "Failed to open attachment file");
+            return false;
+        }
+        auto sz = in.tellg();
+        if (sz <= 0 || sz > 64 * 1024 * 1024) {
+            set_error(err, WP_ERR_INVALID_ARG, "Attachment file is empty or too large");
+            return false;
+        }
+        out_bytes.resize(static_cast<size_t>(sz));
+        in.seekg(0);
+        if (!in.read(reinterpret_cast<char *>(out_bytes.data()), sz)) {
+            set_error(err, WP_ERR_INVALID_ARG, "Failed to read attachment file");
+            return false;
+        }
+        out_name = !name_sv.empty() ? std::string(name_sv) : resolved.filename().string();
+    } else {
+        set_error(err, WP_ERR_INVALID_ARG, "Attachment requires non-empty bytes or file path");
+        return false;
+    }
+
+    if (!mime_sv.empty()) {
+        out_mime = std::string(mime_sv);
+    } else {
+        std::string ext = ascii_lower(std::filesystem::path(out_name).extension().string());
+        if (ext == ".png") out_mime = "image/png";
+        else if (ext == ".jpg" || ext == ".jpeg") out_mime = "image/jpeg";
+        else if (ext == ".webp") out_mime = "image/webp";
+        else if (ext == ".pdf") out_mime = "application/pdf";
+        else if (ext == ".txt" || ext == ".md" || ext == ".csv") out_mime = "text/plain";
+        else if (ext == ".json") out_mime = "application/json";
+        else out_mime = "application/octet-stream";
+    }
+    return true;
+}
+
+std::string build_multipart_form_data(
+    std::string_view field_name,
+    std::string_view filename,
+    std::string_view content_type,
+    const std::uint8_t *data,
+    size_t len,
+    std::string &out_boundary
+) {
+    out_boundary = "----wpboundary" + generate_uuid_v4();
+    std::string clean_name(filename.empty() ? "file.bin" : filename);
+    for (char &c : clean_name) {
+        if (c == '"' || c == '\r' || c == '\n') c = '_';
+    }
+    std::string body;
+    body.reserve(256 + len);
+    body.append("--").append(out_boundary).append("\r\n");
+    body.append("Content-Disposition: form-data; name=\"")
+        .append(field_name)
+        .append("\"; filename=\"")
+        .append(clean_name)
+        .append("\"\r\n");
+    body.append("Content-Type: ")
+        .append(content_type.empty() ? "application/octet-stream" : content_type)
+        .append("\r\n\r\n");
+    if (data != nullptr && len > 0) {
+        body.append(reinterpret_cast<const char *>(data), len);
+    }
+    body.append("\r\n--").append(out_boundary).append("--\r\n");
+    return body;
 }
 
 wp_status_t http_send_raw(

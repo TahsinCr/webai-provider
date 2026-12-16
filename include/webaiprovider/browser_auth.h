@@ -88,6 +88,19 @@ WP_API wp_status_t wp_browser_cdp_extract_cookies(
     wp_error_t *err
 );
 
+WP_API wp_status_t wp_browser_login_interactive(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t browser_selector,
+    wp_str_view_t profile_id,
+    uint32_t timeout_ms,
+    int headless,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    wp_browser_cookie_list_t *out_cookies,
+    wp_error_t *err
+);
+
 WP_API void wp_browser_profile_list_free(wp_browser_profile_list_t *list);
 WP_API void wp_browser_cookie_list_free(wp_browser_cookie_list_t *list);
 

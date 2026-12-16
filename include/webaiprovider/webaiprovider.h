@@ -145,6 +145,9 @@ typedef struct wp_chat_send_options {
     wp_cancel_token_t *cancel_token;
     wp_message_action_t action;      /* WP_ACTION_SEND (default), WP_ACTION_EDIT, WP_ACTION_RETRY */
     wp_str_view_t target_message_id; /* required for WP_ACTION_EDIT and WP_ACTION_RETRY */
+    const wp_attachment_input_t *attachments;
+    size_t attachment_count;
+    wp_str_view_t project_id;
 } wp_chat_send_options_t;
 
 WP_API void wp_chat_send_options_init(wp_chat_send_options_t *opts);
@@ -268,23 +271,151 @@ WP_API wp_status_t wp_audio_limits(
     wp_owned_str_t *out_limits_json,
     wp_error_t *err
 );
-/* Reserved for live transcription. Currently returns WP_ERR_UNSUPPORTED_OPERATION
- * for valid calls on an open client and leaves *out_stream null. */
+
+typedef void (*wp_audio_event_fn)(
+    const wp_transcription_event_t *event,
+    void *user_data
+);
+
 WP_API wp_status_t wp_audio_open_stream(
     wp_client_t *client,
-    wp_audio_format_t format,
-    uint32_t sample_rate_hz,
-    wp_str_view_t language_hint,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
     wp_audio_stream_t **out_stream,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_stream_push(
+    wp_audio_stream_t *stream,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_stream_finish(
+    wp_audio_stream_t *stream,
+    wp_owned_str_t *out_result_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_stream_cancel(
+    wp_audio_stream_t *stream,
     wp_error_t *err
 );
 WP_API void wp_audio_stream_destroy(wp_audio_stream_t *stream);
 
+WP_API wp_status_t wp_audio_transcribe(
+    wp_client_t *client,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_result_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_transcribe_stream(
+    wp_client_t *client,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_result_json,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_account_verify(
+    wp_client_t *client,
+    wp_owned_str_t *out_account_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_prepare(
+    wp_client_t *client,
+    wp_str_view_t chat_id,
+    wp_owned_str_t *out_chat_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_list_chats(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    uint32_t limit,
+    wp_str_view_t cursor,
+    wp_owned_str_t *out_chats_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_options(
+    wp_client_t *client,
+    wp_owned_str_t *out_options_json,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_research_start(
+    wp_client_t *client,
+    wp_str_view_t prompt,
+    wp_str_view_t chat_id,
+    wp_str_view_t model_id,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_session_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_research_approve(
+    wp_client_t *client,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_session_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_research_poll(
+    wp_client_t *client,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_session_json,
+    wp_error_t *err
+);
 WP_API wp_status_t wp_research_cancel(
     wp_client_t *client,
     wp_str_view_t session_id,
     wp_error_t *err
 );
+
+typedef struct wp_sentinel_runtime wp_sentinel_runtime_t;
+
+WP_API wp_status_t wp_sentinel_runtime_create(
+    wp_sentinel_runtime_t **out_rt,
+    wp_error_t *err
+);
+WP_API void wp_sentinel_runtime_destroy(wp_sentinel_runtime_t *rt);
+WP_API wp_status_t wp_sentinel_runtime_prepare_turn(
+    wp_sentinel_runtime_t *rt,
+    wp_transport_t *transport,
+    wp_str_view_t base_url,
+    wp_str_view_t headers_json,
+    wp_str_view_t flow,
+    wp_str_view_t cached_token,
+    int force_refresh,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_bundle_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_sentinel_runtime_build_requirement_token(
+    wp_sentinel_runtime_t *rt,
+    wp_str_view_t persona,
+    wp_str_view_t flow,
+    wp_str_view_t user_agent,
+    wp_owned_str_t *out_token,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_sentinel_runtime_solve_challenge(
+    wp_sentinel_runtime_t *rt,
+    wp_str_view_t req_json,
+    wp_str_view_t user_agent,
+    wp_str_view_t cached_token,
+    wp_owned_str_t *out_bundle_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_sentinel_runtime_clear(wp_sentinel_runtime_t *rt);
 
 /* --- Native Sentinel PoW & Hashing Primitives --- */
 

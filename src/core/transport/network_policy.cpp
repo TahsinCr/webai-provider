@@ -336,6 +336,7 @@ std::optional<std::string> OriginPolicy::resolve_url(
         return std::nullopt;
     }
 
+    std::string owned_rel;
     std::string_view rel = path_or_url;
     if (path_or_url.find("://") != std::string_view::npos) {
         auto parsed = parse_http_or_ws_url(path_or_url, true, false, err);
@@ -344,7 +345,8 @@ std::optional<std::string> OriginPolicy::resolve_url(
             set_error(err, WP_ERR_INVALID_ARG, "Transport request must remain on its origin");
             return std::nullopt;
         }
-        rel = parsed->path_and_query;
+        owned_rel = std::move(parsed->path_and_query);
+        rel = owned_rel;
     }
 
     if (rel.empty() || rel.front() != '/' || (rel.size() >= 2 && rel[1] == '/')) {

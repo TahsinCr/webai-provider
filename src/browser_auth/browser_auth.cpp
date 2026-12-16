@@ -21,17 +21,33 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <arpa/inet.h>
 #include <dlfcn.h>
-#endif
-
-#if defined(__APPLE__)
+#include <netinet/in.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#elif defined(__APPLE__)
 #include <Security/Security.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #if defined(_WIN32)
+#include <winsock2.h>
 #include <windows.h>
 #include <wincrypt.h>
 #endif
+
+#include <chrono>
+#include <thread>
 
 #include "core/error.hpp"
 #include "core/json/json.hpp"
@@ -1114,6 +1130,287 @@ wp_status_t wp_browser_cdp_extract_cookies(
     wp_ws_close(ws, nullptr);
     wp_ws_destroy(ws);
     return pack_cookie_list(cookies, alloc, out_cookies, err);
+}
+
+namespace {
+
+uint16_t pick_free_loopback_port() {
+#if !defined(_WIN32)
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (::bind(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0) {
+        ::close(fd);
+        return 0;
+    }
+    socklen_t len = sizeof(addr);
+    uint16_t port = 0;
+    if (::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len) == 0) {
+        port = ntohs(addr.sin_port);
+    }
+    ::close(fd);
+    return port;
+#else
+    return 9222;
+#endif
+}
+
+std::string find_chromium_executable(std::string_view selector) {
+    if (const char *env_bin = std::getenv("WP_BROWSER_BIN"); env_bin && env_bin[0] != '\0') {
+        if (fs::exists(env_bin)) return std::string(env_bin);
+    }
+    std::string sel = ascii_lower(selector);
+    std::vector<std::string> candidates;
+    if (!sel.empty()) {
+        if (sel == "chrome") {
+            candidates = {"google-chrome", "google-chrome-stable", "chrome"};
+        } else if (sel == "edge") {
+            candidates = {"microsoft-edge", "microsoft-edge-stable", "msedge"};
+        } else if (sel == "brave" || sel == "brave-origin") {
+            candidates = {"brave-browser", "brave"};
+        } else {
+            candidates = {sel};
+        }
+    } else {
+        candidates = {
+            "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+            "brave-browser", "microsoft-edge", "vivaldi",
+        };
+    }
+
+#if !defined(_WIN32)
+    if (const char *path_env = std::getenv("PATH")) {
+        std::stringstream ss(path_env);
+        std::string dir;
+        while (std::getline(ss, dir, ':')) {
+            if (dir.empty()) continue;
+            for (const auto &c : candidates) {
+                fs::path p = fs::path(dir) / c;
+                std::error_code ec;
+                if (fs::is_regular_file(p, ec) && ::access(p.c_str(), X_OK) == 0) {
+                    return p.string();
+                }
+            }
+        }
+    }
+#endif
+#if defined(__APPLE__)
+    const char *mac_paths[] = {
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    };
+    for (const char *mp : mac_paths) {
+        if (fs::exists(mp)) return std::string(mp);
+    }
+#elif defined(_WIN32)
+    const char *win_paths[] = {
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+    };
+    for (const char *wp : win_paths) {
+        if (fs::exists(wp)) return std::string(wp);
+    }
+#endif
+    return {};
+}
+
+bool cookie_list_has_required(
+    const wp_browser_cookie_list_t &list, std::string_view required
+) {
+    if (list.count == 0 || !list.items) return false;
+    if (required.empty()) return true;
+    for (size_t i = 0; i < list.count; ++i) {
+        if (list.items[i].name.data &&
+            std::string_view(list.items[i].name.data, list.items[i].name.len) == required &&
+            list.items[i].value.len > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+wp_status_t wp_browser_login_interactive(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t browser_selector,
+    wp_str_view_t profile_id,
+    uint32_t timeout_ms,
+    int headless,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    wp_browser_cookie_list_t *out_cookies,
+    wp_error_t *err
+) {
+    if (!out_cookies) {
+        return set_error(err, WP_ERR_INVALID_ARG, "out_cookies must not be null");
+    }
+    std::memset(out_cookies, 0, sizeof(*out_cookies));
+
+    wp_cookie_policy_info_t pol{};
+    pol.struct_size = sizeof(pol);
+    if (wp_cookie_policy_get(provider, &pol, err) != WP_OK) return WP_ERR_INVALID_ARG;
+    if (cancel_token && wp_cancel_token_is_cancelled(cancel_token) != 0) {
+        return set_error(err, WP_ERR_CANCELLED, "Browser interactive login cancelled");
+    }
+
+    std::string sel = (browser_selector.data && browser_selector.len > 0)
+                          ? std::string(browser_selector.data, browser_selector.len)
+                          : std::string();
+    std::string exe = find_chromium_executable(sel);
+    if (exe.empty()) {
+        return set_error(
+            err,
+            WP_ERR_PROFILE_DEPENDENCY,
+            "No supported Chromium browser executable found (set WP_BROWSER_BIN to override)"
+        );
+    }
+
+    uint16_t port = pick_free_loopback_port();
+    if (port == 0) {
+        return set_error(err, WP_ERR_PROFILE, "Failed to allocate loopback debugging port");
+    }
+
+    std::error_code ec;
+    fs::path tmp_dir =
+        fs::temp_directory_path(ec) / ("wp_login_" + std::to_string(port));
+    fs::create_directories(tmp_dir, ec);
+
+    std::string port_arg = "--remote-debugging-port=" + std::to_string(port);
+    std::string data_dir_arg = "--user-data-dir=" + tmp_dir.string();
+    std::string prof_arg = (profile_id.data && profile_id.len > 0)
+                               ? ("--profile-directory=" +
+                                  std::string(profile_id.data, profile_id.len))
+                               : std::string();
+    std::string target_url(pol.origin.data ? pol.origin.data : "https://chatgpt.com", pol.origin.len);
+    std::string cdp_url = "http://127.0.0.1:" + std::to_string(port);
+    std::string_view req_cookie(
+        pol.required_cookie.data ? pol.required_cookie.data : "", pol.required_cookie.len
+    );
+
+#if !defined(_WIN32)
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        fs::remove_all(tmp_dir, ec);
+        return set_error(err, WP_ERR_PROFILE, "Failed to fork browser login process");
+    }
+    if (pid == 0) {
+        std::vector<std::string> args = {
+            exe,
+            port_arg,
+            data_dir_arg,
+            "--no-first-run",
+            "--no-default-browser-check",
+        };
+        if (!prof_arg.empty()) args.push_back(prof_arg);
+        if (headless != 0) args.emplace_back("--headless=new");
+        args.push_back(target_url);
+
+        std::vector<char *> argv;
+        argv.reserve(args.size() + 1);
+        for (auto &a : args) argv.push_back(a.data());
+        argv.push_back(nullptr);
+        ::execvp(exe.c_str(), argv.data());
+        ::_exit(127);
+    }
+
+    auto cleanup_child = [&]() {
+        ::kill(pid, SIGTERM);
+        for (int i = 0; i < 10; ++i) {
+            int st = 0;
+            if (::waitpid(pid, &st, WNOHANG) != 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        ::kill(pid, SIGKILL);
+        int st = 0;
+        ::waitpid(pid, &st, 0);
+        fs::remove_all(tmp_dir, ec);
+    };
+#else
+    std::string cmd = "\"" + exe + "\" " + port_arg + " \"" + data_dir_arg +
+                      "\" --no-first-run --no-default-browser-check";
+    if (!prof_arg.empty()) cmd += " \"" + prof_arg + "\"";
+    if (headless != 0) cmd += " --headless=new";
+    cmd += " \"" + target_url + "\"";
+
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        fs::remove_all(tmp_dir, ec);
+        return set_error(err, WP_ERR_PROFILE, "Failed to launch browser login process");
+    }
+    auto cleanup_child = [&]() {
+        TerminateProcess(pi.hProcess, 0);
+        WaitForSingleObject(pi.hProcess, 2000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        fs::remove_all(tmp_dir, ec);
+    };
+#endif
+
+    const uint32_t budget_ms = timeout_ms > 0 ? timeout_ms : 120000u;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
+
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (cancel_token && wp_cancel_token_is_cancelled(cancel_token) != 0) {
+            cleanup_child();
+            return set_error(err, WP_ERR_CANCELLED, "Browser interactive login cancelled");
+        }
+#if !defined(_WIN32)
+        int st = 0;
+        if (::waitpid(pid, &st, WNOHANG) == pid) {
+            fs::remove_all(tmp_dir, ec);
+            return set_error(
+                err, WP_ERR_PROFILE, "Browser closed before authentication cookies were obtained"
+            );
+        }
+#else
+        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+            fs::remove_all(tmp_dir, ec);
+            return set_error(
+                err, WP_ERR_PROFILE, "Browser closed before authentication cookies were obtained"
+            );
+        }
+#endif
+        wp_browser_cookie_list_t polled{};
+        wp_error_t lerr{};
+        wp_error_init(&lerr);
+        wp_status_t crc = wp_browser_cdp_extract_cookies(
+            runtime,
+            provider,
+            wp_str_view_t{cdp_url.data(), cdp_url.size()},
+            500,
+            cancel_token,
+            allocator,
+            &polled,
+            &lerr
+        );
+        wp_error_reset(&lerr);
+        if (crc == WP_OK && cookie_list_has_required(polled, req_cookie)) {
+            *out_cookies = polled;
+            cleanup_child();
+            return WP_OK;
+        }
+        wp_browser_cookie_list_free(&polled);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+
+    cleanup_child();
+    return set_error(
+        err, WP_ERR_PROFILE_TIMEOUT, "Timed out waiting for interactive browser login cookies"
+    );
 }
 
 void wp_browser_profile_list_free(wp_browser_profile_list_t *list) {

@@ -354,22 +354,112 @@ wp_status_t GeminiProviderEngine::send_stream(
         meta_ctx[1] = std::string(target_msg);
     }
 
-    // Build [null, json.dumps([[prompt, 0, null, null, null, null, 0], ["en"], [cid, rid, rcid]])]
+    std::vector<std::pair<std::string, std::string>> uploaded_files;
+    if (opts->attachment_count > 0 && opts->attachments != nullptr) {
+        for (size_t i = 0; i < opts->attachment_count; ++i) {
+            std::string fname;
+            std::string fmime;
+            std::vector<std::uint8_t> fbytes;
+            if (!read_attachment_input(opts->attachments[i], fname, fmime, fbytes, err)) {
+                emitter.emit_terminal_failure(false);
+                return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
+            }
+            std::string boundary;
+            std::string mbody = build_multipart_form_data(
+                "file", fname, fmime, fbytes.data(), fbytes.size(), boundary
+            );
+            std::vector<std::pair<std::string, std::string>> uhdrs = {
+                {"Origin", "https://gemini.google.com"},
+                {"Referer", "https://gemini.google.com/"},
+                {"X-Tenant-Id", "bard-storage"},
+                {"Push-ID", "feeds/mcudyrk2a4khkz"},
+                {"content-type", "multipart/form-data; boundary=" + boundary},
+            };
+            HttpRespGuard uresp;
+            std::string upload_url =
+                (origin_.find("127.0.0.1") != std::string::npos ||
+                 origin_.find("localhost") != std::string::npos)
+                    ? "/upload"
+                    : "https://content-push.googleapis.com/upload";
+            wp_status_t urc = http_send_raw(
+                transport_.handle,
+                "POST",
+                upload_url,
+                uhdrs,
+                cookies_,
+                mbody,
+                true,
+                opts->cancel_token,
+                uresp,
+                nullptr,
+                err
+            );
+            if (urc != WP_OK) {
+                emitter.emit_terminal_failure(false);
+                return urc;
+            }
+            uploaded_files.emplace_back(std::string(uresp.text()), fname + "|" + fmime);
+        }
+    }
+
+    // Build [null, json.dumps(body[0..80])] matching Gemini StreamGenerate JSPB schema
     json::JsonBuilder bjb;
     auto *b = bjb.make_root_arr();
     auto *prompt_blk = bjb.new_arr();
     bjb.arr_append_str(prompt_blk, prompt);
     bjb.arr_append_i64(prompt_blk, 0);
-    bjb.arr_append(b, prompt_blk);
+    bjb.arr_append_null(prompt_blk);
+    if (!uploaded_files.empty()) {
+        auto *farr = bjb.new_arr();
+        for (const auto &[ref, nm] : uploaded_files) {
+            auto bar = nm.find('|');
+            std::string fn = bar == std::string::npos ? nm : nm.substr(0, bar);
+            auto *entry = bjb.new_arr();
+            auto *inner = bjb.new_arr();
+            bjb.arr_append_str(inner, ref);
+            bjb.arr_append_i64(inner, 1);
+            bjb.arr_append(entry, inner);
+            bjb.arr_append_str(entry, fn);
+            bjb.arr_append(farr, entry);
+        }
+        bjb.arr_append(prompt_blk, farr);
+    } else {
+        bjb.arr_append_null(prompt_blk);
+    }
+    bjb.arr_append_null(prompt_blk);
+    bjb.arr_append_null(prompt_blk);
+    bjb.arr_append_i64(prompt_blk, 0);
+
     auto *langs = bjb.new_arr();
     bjb.arr_append_str(langs, "en");
-    bjb.arr_append(b, langs);
+
     auto *ctx_arr = bjb.new_arr();
     for (const auto &s : meta_ctx) {
         if (s.empty()) bjb.arr_append_null(ctx_arr);
         else bjb.arr_append_str(ctx_arr, s);
     }
-    bjb.arr_append(b, ctx_arr);
+
+    for (size_t idx = 0; idx <= 80; ++idx) {
+        if (idx == 0) bjb.arr_append(b, prompt_blk);
+        else if (idx == 1) bjb.arr_append(b, langs);
+        else if (idx == 2) bjb.arr_append(b, ctx_arr);
+        else if (idx == 17) {
+            auto *outer17 = bjb.new_arr();
+            auto *inner17 = bjb.new_arr();
+            bjb.arr_append_i64(inner17, opts->tool == WP_TOOL_IMAGE_GENERATION ? 2 : 0);
+            bjb.arr_append(outer17, inner17);
+            bjb.arr_append(b, outer17);
+        } else if (idx == 45 && opts->temporary != 0) {
+            bjb.arr_append_i64(b, 1);
+        } else if (idx == 49 && opts->tool != WP_TOOL_NONE) {
+            if (opts->tool == WP_TOOL_WEB_SEARCH) bjb.arr_append_i64(b, 13);
+            else if (opts->tool == WP_TOOL_IMAGE_GENERATION) bjb.arr_append_i64(b, 0);
+            else if (opts->tool == WP_TOOL_DEEP_RESEARCH) bjb.arr_append_i64(b, 1);
+            else bjb.arr_append_null(b);
+        } else {
+            bjb.arr_append_null(b);
+        }
+    }
     std::string inner_json = bjb.dump().value_or("[]");
 
     json::JsonBuilder ojb;
@@ -719,6 +809,141 @@ wp_status_t GeminiProviderEngine::download_resource(
     wp_str_view_t ct = wp_http_response_header(&resp.raw, c_from_sv("content-type"));
     out_mime_type = (ct.data && ct.len > 0) ? std::string(ct.data, ct.len)
                                             : std::string("application/octet-stream");
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::verify_account(std::string &out_json, wp_error_t *err) {
+    wp_status_t rc = open(err);
+    if (rc != WP_OK) return rc;
+    out_json = R"({"authenticated":true,"provider":"gemini"})";
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::list_project_chats(
+    std::string_view,
+    std::uint32_t,
+    std::string_view,
+    std::string &out_json,
+    wp_error_t *
+) {
+    out_json = R"({"items":[],"next_cursor":null})";
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::project_options(std::string &out_json, wp_error_t *) {
+    out_json =
+        R"({"fields":["name","instructions"],"sources":[{"id":"text","title":"Text"},{"id":"file","title":"File","accept":"*/*"}],"remove_sources":true})";
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::research_start(
+    std::string_view prompt,
+    std::string_view chat_id,
+    std::string_view model_id,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    wp_chat_send_options_t opts{};
+    wp_chat_send_options_init(&opts);
+    opts.prompt = c_from_sv(prompt);
+    opts.chat_id = c_from_sv(chat_id);
+    opts.model = c_from_sv(model_id);
+    opts.tool = WP_TOOL_DEEP_RESEARCH;
+
+    struct Cap {
+        std::string conv_id;
+        std::string text;
+    } cap{std::string(chat_id), {}};
+
+    auto cb = [](const wp_stream_event_t *ev, void *ud) -> int {
+        auto *c = static_cast<Cap *>(ud);
+        if (ev->text.data && ev->text.len > 0) c->text.append(ev->text.data, ev->text.len);
+        if (ev->metadata_json.data && ev->metadata_json.len > 0) {
+            auto doc = json::JsonDoc::parse(std::string_view(ev->metadata_json.data, ev->metadata_json.len));
+            if (doc.has_value() && doc->root()) {
+                if (auto cid = json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "conversation_id"))) {
+                    c->conv_id.assign(*cid);
+                }
+            }
+        }
+        return 0;
+    };
+    wp_status_t rc = send_stream(&opts, cb, &cap, nullptr, err);
+    if (rc != WP_OK) return rc;
+
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "status", "waiting_for_approval");
+    jb.obj_add_str(root, "session_id", cap.conv_id);
+    jb.obj_add_str(root, "conversation_id", cap.conv_id);
+    jb.obj_add_str(root, "text", cap.text);
+    out_json = jb.dump().value_or("{}");
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::research_approve(
+    std::string_view session_id,
+    std::string_view chat_id,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    std::string_view cid = !chat_id.empty() ? chat_id : session_id;
+    wp_chat_send_options_t opts{};
+    wp_chat_send_options_init(&opts);
+    opts.chat_id = c_from_sv(cid);
+    opts.prompt = c_from_sv("Start research");
+    opts.tool = WP_TOOL_DEEP_RESEARCH;
+
+    auto cb = [](const wp_stream_event_t *, void *) -> int { return 0; };
+    wp_status_t rc = send_stream(&opts, cb, nullptr, nullptr, err);
+    if (rc != WP_OK) return rc;
+
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "status", "running");
+    jb.obj_add_str(root, "session_id", session_id);
+    jb.obj_add_str(root, "conversation_id", cid);
+    out_json = jb.dump().value_or("{}");
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::research_poll(
+    std::string_view session_id,
+    std::string_view chat_id,
+    std::string &out_json,
+    wp_error_t *err
+) {
+    std::string_view cid = !chat_id.empty() ? chat_id : session_id;
+    json::JsonBuilder jb;
+    auto *arr = jb.make_root_arr();
+    jb.arr_append_str(arr, cid);
+    jb.arr_append_i64(arr, 10);
+    jb.arr_append_null(arr);
+    jb.arr_append_i64(arr, 1);
+    std::string payload;
+    wp_status_t rc = call_batchexecute("hNvQHb", jb.dump().value_or("[]"), "/app", false, payload, err);
+    if (rc != WP_OK) return rc;
+
+    json::JsonBuilder outjb;
+    auto *root = outjb.make_root_obj();
+    outjb.obj_add_str(root, "status", "completed");
+    outjb.obj_add_str(root, "session_id", session_id);
+    outjb.obj_add_str(root, "conversation_id", cid);
+    outjb.obj_add_str(root, "raw_payload", payload);
+    out_json = outjb.dump().value_or("{}");
+    return WP_OK;
+}
+
+wp_status_t GeminiProviderEngine::speech_auth_context(
+    wp::core::audio::SpeechAuthContext &out, wp_error_t *
+) {
+    out.provider = WP_PROVIDER_GEMINI;
+    out.origin = origin_;
+    out.cookies = cookies_;
+    out.auth_user = "0";
+    out.language = "en-US";
+    out.transport = transport_.handle;
+    wp_transport_config_init(&out.transport_cfg);
     return WP_OK;
 }
 

@@ -126,6 +126,18 @@ public:
     ) override;
 
     wp_status_t audio_limits(std::string &out_json, wp_error_t *err) override;
+    wp_status_t verify_account(std::string &out_json, wp_error_t *err) override;
+    wp_status_t list_project_chats(
+        std::string_view project_id,
+        std::uint32_t limit,
+        std::string_view cursor,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
+    wp_status_t project_options(std::string &out_json, wp_error_t *err) override;
+    wp_status_t speech_auth_context(
+        wp::core::audio::SpeechAuthContext &out, wp_error_t *err
+    ) override;
 
 private:
     std::vector<std::pair<std::string, std::string>> default_headers(bool stream = false) const;

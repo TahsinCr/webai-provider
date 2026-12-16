@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/audio/speech_engines.hpp"
 #include "webaiprovider/webaiprovider.h"
 
 namespace wp::core::providers {
@@ -206,6 +207,97 @@ public:
         (void)session_id;
         (void)err;
         return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t verify_account(
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t prepare_chat(
+        std::string_view chat_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        return get_chat(chat_id, out_json, err);
+    }
+
+    virtual wp_status_t list_project_chats(
+        std::string_view project_id,
+        std::uint32_t limit,
+        std::string_view cursor,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)project_id;
+        (void)limit;
+        (void)cursor;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t project_options(
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t research_start(
+        std::string_view prompt,
+        std::string_view chat_id,
+        std::string_view model_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)prompt;
+        (void)chat_id;
+        (void)model_id;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t research_approve(
+        std::string_view session_id,
+        std::string_view chat_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)session_id;
+        (void)chat_id;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t research_poll(
+        std::string_view session_id,
+        std::string_view chat_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        (void)session_id;
+        (void)chat_id;
+        (void)out_json;
+        (void)err;
+        return WP_ERR_FEATURE_UNAVAILABLE;
+    }
+
+    virtual wp_status_t speech_auth_context(
+        wp::core::audio::SpeechAuthContext &out,
+        wp_error_t *err
+    ) {
+        (void)out;
+        (void)err;
+        return WP_ERR_UNSUPPORTED_OPERATION;
     }
 };
 

@@ -1,8 +1,16 @@
 #include "core/handles.hpp"
 
 #include <cstring>
+#include <memory>
 
+#include "core/audio/speech_engines.hpp"
 #include "core/error.hpp"
+
+struct wp_audio_stream {
+    std::unique_ptr<wp::core::audio::AudioStreamSession> session;
+    wp::core::Allocator allocator;
+    wp_provider_type_t provider = WP_PROVIDER_UNKNOWN;
+};
 
 namespace {
 
@@ -725,9 +733,10 @@ wp_status_t wp_audio_limits(
 
 wp_status_t wp_audio_open_stream(
     wp_client_t *client,
-    wp_audio_format_t,
-    uint32_t,
-    wp_str_view_t,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
     wp_audio_stream_t **out_stream,
     wp_error_t *err
 ) {
@@ -736,22 +745,285 @@ wp_status_t wp_audio_open_stream(
     }
     *out_stream = nullptr;
     wp_status_t rc = WP_OK;
-    if (require_open_engine(client, WP_CAP_TRANSCRIBE, err, &rc) == nullptr) {
-        return rc;
+    auto *eng = require_open_engine(client, WP_CAP_TRANSCRIBE, err, &rc);
+    if (eng == nullptr) return rc;
+
+    wp::core::audio::SpeechAuthContext auth;
+    rc = eng->speech_auth_context(auth, err);
+    if (rc != WP_OK) return rc;
+
+    auto sess = wp::core::audio::create_speech_session(
+        auth, config, on_event, user_data, cancel, err
+    );
+    if (!sess) {
+        return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
     }
-    return wp::core::set_error(
-        err,
-        WP_ERR_UNSUPPORTED_OPERATION,
-        "The native API supports audio limits only. Use the Python SDK for live transcription.",
-        wp_provider_type_name(client->provider),
-        0,
-        -1,
-        WP_TRISTATE_FALSE,
-        WP_CAP_TRANSCRIBE
+    auto handle = std::make_unique<wp_audio_stream>();
+    handle->session = std::move(sess);
+    handle->allocator = client->allocator;
+    handle->provider = client->provider;
+    *out_stream = handle.release();
+    return WP_OK;
+}
+
+wp_status_t wp_audio_stream_push(
+    wp_audio_stream_t *stream,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_error_t *err
+) {
+    if (stream == nullptr || !stream->session) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "stream must not be null");
+    }
+    return stream->session->push(audio_bytes, audio_len, err);
+}
+
+wp_status_t wp_audio_stream_finish(
+    wp_audio_stream_t *stream,
+    wp_owned_str_t *out_result_json,
+    wp_error_t *err
+) {
+    if (stream == nullptr || !stream->session || out_result_json == nullptr) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "stream and out_result_json must not be null"
+        );
+    }
+    std::string json;
+    wp_status_t rc = stream->session->finish(json, err);
+    if (rc != WP_OK) return rc;
+    return stream->allocator.make_owned_str(json, out_result_json, err);
+}
+
+wp_status_t wp_audio_stream_cancel(
+    wp_audio_stream_t *stream,
+    wp_error_t *err
+) {
+    if (stream == nullptr || !stream->session) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "stream must not be null");
+    }
+    return stream->session->cancel(err);
+}
+
+void wp_audio_stream_destroy(wp_audio_stream_t *stream) {
+    delete stream;
+}
+
+wp_status_t wp_audio_transcribe(
+    wp_client_t *client,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_result_json,
+    wp_error_t *err
+) {
+    return wp_audio_transcribe_stream(
+        client, audio_bytes, audio_len, config, nullptr, nullptr, cancel, out_result_json, err
     );
 }
 
-void wp_audio_stream_destroy(wp_audio_stream_t *) {}
+wp_status_t wp_audio_transcribe_stream(
+    wp_client_t *client,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_result_json,
+    wp_error_t *err
+) {
+    if (out_result_json == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "out_result_json must not be null");
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_TRANSCRIBE, err, &rc);
+    if (eng == nullptr) return rc;
+
+    wp::core::audio::SpeechAuthContext auth;
+    rc = eng->speech_auth_context(auth, err);
+    if (rc != WP_OK) return rc;
+
+    std::string json;
+    rc = wp::core::audio::transcribe_audio_bytes(
+        auth, audio_bytes, audio_len, config, on_event, user_data, cancel, json, err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_result_json, err);
+}
+
+wp_status_t wp_account_verify(
+    wp_client_t *client,
+    wp_owned_str_t *out_account_json,
+    wp_error_t *err
+) {
+    if (out_account_json == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "out_account_json must not be null");
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_AUTH, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->verify_account(json, err);
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_account_json, err);
+}
+
+wp_status_t wp_chats_prepare(
+    wp_client_t *client,
+    wp_str_view_t chat_id,
+    wp_owned_str_t *out_chat_json,
+    wp_error_t *err
+) {
+    if (out_chat_json == nullptr || !chat_id.data || chat_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "chat_id and out_chat_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_CHAT, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->prepare_chat(std::string_view(chat_id.data, chat_id.len), json, err);
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_chat_json, err);
+}
+
+wp_status_t wp_projects_list_chats(
+    wp_client_t *client,
+    wp_str_view_t project_id,
+    uint32_t limit,
+    wp_str_view_t cursor,
+    wp_owned_str_t *out_chats_json,
+    wp_error_t *err
+) {
+    if (out_chats_json == nullptr || !project_id.data || project_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id and out_chats_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECTS, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->list_project_chats(
+        std::string_view(project_id.data, project_id.len),
+        limit,
+        (cursor.data && cursor.len > 0) ? std::string_view(cursor.data, cursor.len)
+                                        : std::string_view{},
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_chats_json, err);
+}
+
+wp_status_t wp_projects_options(
+    wp_client_t *client,
+    wp_owned_str_t *out_options_json,
+    wp_error_t *err
+) {
+    if (out_options_json == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "out_options_json must not be null");
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_PROJECTS, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->project_options(json, err);
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_options_json, err);
+}
+
+wp_status_t wp_research_start(
+    wp_client_t *client,
+    wp_str_view_t prompt,
+    wp_str_view_t chat_id,
+    wp_str_view_t model_id,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_session_json,
+    wp_error_t *err
+) {
+    (void)cancel;
+    if (out_session_json == nullptr || !prompt.data || prompt.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "prompt and out_session_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_DEEP_RESEARCH, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->research_start(
+        std::string_view(prompt.data, prompt.len),
+        (chat_id.data && chat_id.len > 0) ? std::string_view(chat_id.data, chat_id.len)
+                                          : std::string_view{},
+        (model_id.data && model_id.len > 0) ? std::string_view(model_id.data, model_id.len)
+                                            : std::string_view{},
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_session_json, err);
+}
+
+wp_status_t wp_research_approve(
+    wp_client_t *client,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_session_json,
+    wp_error_t *err
+) {
+    (void)cancel;
+    if (out_session_json == nullptr || !session_id.data || session_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "session_id and out_session_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_DEEP_RESEARCH, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->research_approve(
+        std::string_view(session_id.data, session_id.len),
+        (chat_id.data && chat_id.len > 0) ? std::string_view(chat_id.data, chat_id.len)
+                                          : std::string_view{},
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_session_json, err);
+}
+
+wp_status_t wp_research_poll(
+    wp_client_t *client,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_owned_str_t *out_session_json,
+    wp_error_t *err
+) {
+    (void)cancel;
+    if (out_session_json == nullptr || !session_id.data || session_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "session_id and out_session_json are required"
+        );
+    }
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_DEEP_RESEARCH, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string json;
+    rc = eng->research_poll(
+        std::string_view(session_id.data, session_id.len),
+        (chat_id.data && chat_id.len > 0) ? std::string_view(chat_id.data, chat_id.len)
+                                          : std::string_view{},
+        json,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    return client->allocator.make_owned_str(json, out_session_json, err);
+}
 
 wp_status_t wp_research_cancel(
     wp_client_t *client,

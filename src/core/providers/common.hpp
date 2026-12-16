@@ -67,6 +67,22 @@ std::string url_encode(std::string_view s);
 std::string build_cookie_header(const std::map<std::string, std::string> &cookies);
 std::string ascii_lower(std::string_view s);
 bool contains_ci(std::string_view haystack, std::string_view needle) noexcept;
+std::string base64_encode_bytes(const std::uint8_t *data, size_t len);
+bool read_attachment_input(
+    const wp_attachment_input_t &att,
+    std::string &out_name,
+    std::string &out_mime,
+    std::vector<std::uint8_t> &out_bytes,
+    wp_error_t *err
+);
+std::string build_multipart_form_data(
+    std::string_view field_name,
+    std::string_view filename,
+    std::string_view content_type,
+    const std::uint8_t *data,
+    size_t len,
+    std::string &out_boundary
+);
 
 wp_status_t http_send_raw(
     wp_transport_t *transport,

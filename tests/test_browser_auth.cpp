@@ -344,11 +344,50 @@ void test_cdp_extraction() {
     ::close(lfd);
 }
 
+void test_interactive_login_guards() {
+    wp_runtime_t *rt = nullptr;
+    wp_error_t err{};
+    wp_error_init(&err);
+    assert(wp_runtime_create(nullptr, &rt, &err) == WP_OK);
+
+    // 1. Null out_cookies rejected
+    assert(
+        wp_browser_login_interactive(
+            rt, WP_PROVIDER_CHATGPT, {nullptr, 0}, {nullptr, 0}, 500, 1, nullptr, nullptr, nullptr,
+            &err
+        ) == WP_ERR_INVALID_ARG
+    );
+
+    // 2. Pre-cancelled token rejected immediately
+    wp_cancel_token_t *tok = nullptr;
+    assert(wp_cancel_token_create(nullptr, &tok, &err) == WP_OK);
+    wp_cancel_token_cancel(tok);
+    wp_browser_cookie_list_t out{};
+    assert(
+        wp_browser_login_interactive(
+            rt, WP_PROVIDER_CHATGPT, {nullptr, 0}, {nullptr, 0}, 500, 1, tok, nullptr, &out, &err
+        ) == WP_ERR_CANCELLED
+    );
+    wp_cancel_token_destroy(tok);
+
+    // 3. Unknown non-existent browser binary -> WP_ERR_PROFILE_DEPENDENCY
+    wp_str_view_t bad_browser{"__nonexistent_wp_browser__", 26};
+    assert(
+        wp_browser_login_interactive(
+            rt, WP_PROVIDER_CHATGPT, bad_browser, {nullptr, 0}, 500, 1, nullptr, nullptr, &out, &err
+        ) == WP_ERR_PROFILE_DEPENDENCY
+    );
+
+    wp_runtime_destroy(rt);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
     test_profiles_and_sqlite_extraction();
     test_cdp_extraction();
+    test_interactive_login_guards();
     std::cout << "All browser_auth addon tests passed." << std::endl;
     return 0;
 }

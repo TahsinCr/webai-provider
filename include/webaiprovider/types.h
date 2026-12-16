@@ -106,7 +106,8 @@ typedef enum wp_transcription_event_kind {
     WP_TRANSCRIBE_PARTIAL = 4,
     WP_TRANSCRIBE_FINAL = 5,
     WP_TRANSCRIBE_DONE = 6,
-    WP_TRANSCRIBE_WARNING = 7
+    WP_TRANSCRIBE_WARNING = 7,
+    WP_TRANSCRIBE_ERROR = 8
 } wp_transcription_event_kind_t;
 
 typedef enum wp_research_status {
@@ -131,6 +132,31 @@ typedef enum wp_message_action {
     WP_ACTION_EDIT = 1,
     WP_ACTION_RETRY = 2
 } wp_message_action_t;
+
+typedef struct wp_attachment_input {
+    wp_str_view_t path;
+    wp_str_view_t name;
+    wp_str_view_t mime_type;
+    const uint8_t *data;
+    size_t data_len;
+} wp_attachment_input_t;
+
+typedef struct wp_audio_config {
+    wp_audio_format_t format;
+    uint32_t sample_rate_hz;
+    uint16_t channels;
+    uint16_t bits_per_sample;
+    wp_str_view_t language_hint;
+} wp_audio_config_t;
+
+typedef struct wp_transcription_event {
+    wp_transcription_event_kind_t kind;
+    wp_str_view_t text;
+    wp_str_view_t utterance_id;
+    wp_str_view_t language;
+    wp_str_view_t error_message;
+    int is_final;
+} wp_transcription_event_t;
 
 typedef struct wp_timing_snapshot {
     uint32_t struct_size;

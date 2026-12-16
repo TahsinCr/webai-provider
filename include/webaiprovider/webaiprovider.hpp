@@ -575,6 +575,55 @@ public:
             return Result<void>::ok();
         }
 
+        public:
+        template <typename Callback>
+        Result<void> send_with_options(
+            const wp_chat_send_options_t &opts,
+            Callback &&cb,
+            wp_timing_snapshot_t *out_timing = nullptr
+        ) const {
+            struct Trampoline {
+                Callback &fn;
+                static int call(const wp_stream_event_t *ev, void *userdata) {
+                    auto *self = static_cast<Trampoline *>(userdata);
+                    StreamEvent out;
+                    out.kind = ev->kind;
+                    out.operation_state = ev->operation_state;
+                    if (ev->part_id.data && ev->part_id.len) {
+                        out.part_id.assign(ev->part_id.data, ev->part_id.len);
+                    }
+                    if (ev->text.data && ev->text.len) {
+                        out.text.assign(ev->text.data, ev->text.len);
+                    }
+                    if (ev->metadata_json.data && ev->metadata_json.len) {
+                        out.metadata_json.assign(ev->metadata_json.data, ev->metadata_json.len);
+                    }
+                    out.research_status = ev->research_status;
+                    return self->fn(out) ? 0 : 1;
+                }
+            } tramp{cb};
+
+            detail::ErrorGuard guard;
+            if (wp_chats_send_stream(
+                    handle_, &opts, &Trampoline::call, &tramp, out_timing, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
+        }
+
+        Result<std::string> prepare(std::string_view chat_id) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_chats_prepare(handle_, detail::to_view(chat_id), &out, guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        private:
         wp_client_t *handle_;
     };
 
@@ -723,8 +772,90 @@ public:
             return Result<void>::ok();
         }
 
+        Result<std::string> list_chats(
+            std::string_view project_id, std::uint32_t limit = 50, std::string_view cursor = {}
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_list_chats(
+                    handle_, detail::to_view(project_id), limit, detail::to_view(cursor), &out,
+                    guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> options() const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_projects_options(handle_, &out, guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
     private:
         wp_client_t *handle_;
+    };
+
+    class AudioStream {
+    public:
+        AudioStream() = default;
+        explicit AudioStream(wp_audio_stream_t *h) noexcept : handle_(h) {}
+        ~AudioStream() { reset(); }
+
+        AudioStream(const AudioStream &) = delete;
+        AudioStream &operator=(const AudioStream &) = delete;
+        AudioStream(AudioStream &&o) noexcept : handle_(std::exchange(o.handle_, nullptr)) {}
+        AudioStream &operator=(AudioStream &&o) noexcept {
+            if (this != &o) {
+                reset();
+                handle_ = std::exchange(o.handle_, nullptr);
+            }
+            return *this;
+        }
+
+        Result<void> push(std::span<const std::uint8_t> bytes) {
+            detail::ErrorGuard guard;
+            if (wp_audio_stream_push(handle_, bytes.data(), bytes.size(), guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
+        }
+
+        Result<std::string> finish() {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_audio_stream_finish(handle_, &out, guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<void> cancel() {
+            detail::ErrorGuard guard;
+            if (wp_audio_stream_cancel(handle_, guard.ptr()) != WP_OK) {
+                return guard.to_error();
+            }
+            return Result<void>::ok();
+        }
+
+        void reset() noexcept {
+            if (handle_ != nullptr) {
+                wp_audio_stream_destroy(handle_);
+                handle_ = nullptr;
+            }
+        }
+
+    private:
+        wp_audio_stream_t *handle_ = nullptr;
     };
 
     class AudioView {
@@ -742,6 +873,61 @@ public:
             return s;
         }
 
+        Result<AudioStream> open_stream(
+            const wp_audio_config_t *cfg = nullptr,
+            wp_audio_event_fn on_event = nullptr,
+            void *user_data = nullptr,
+            const CancelToken *cancel = nullptr
+        ) const {
+            wp_audio_stream_t *raw = nullptr;
+            detail::ErrorGuard guard;
+            if (wp_audio_open_stream(
+                    handle_, cfg, on_event, user_data, cancel ? cancel->raw() : nullptr, &raw,
+                    guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            return AudioStream(raw);
+        }
+
+        Result<std::string> transcribe(
+            std::span<const std::uint8_t> audio_bytes,
+            const wp_audio_config_t *cfg = nullptr,
+            const CancelToken *cancel = nullptr
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_audio_transcribe(
+                    handle_, audio_bytes.data(), audio_bytes.size(), cfg,
+                    cancel ? cancel->raw() : nullptr, &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> transcribe_stream(
+            std::span<const std::uint8_t> audio_bytes,
+            const wp_audio_config_t *cfg,
+            wp_audio_event_fn on_event,
+            void *user_data,
+            const CancelToken *cancel = nullptr
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_audio_transcribe_stream(
+                    handle_, audio_bytes.data(), audio_bytes.size(), cfg, on_event, user_data,
+                    cancel ? cancel->raw() : nullptr, &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
     private:
         wp_client_t *handle_;
     };
@@ -749,6 +935,61 @@ public:
     class ResearchView {
     public:
         explicit ResearchView(wp_client_t *handle) noexcept : handle_(handle) {}
+
+        Result<std::string> start(
+            std::string_view prompt,
+            std::string_view chat_id = {},
+            std::string_view model_id = {},
+            const CancelToken *cancel = nullptr
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_research_start(
+                    handle_, detail::to_view(prompt), detail::to_view(chat_id),
+                    detail::to_view(model_id), cancel ? cancel->raw() : nullptr, &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> approve(
+            std::string_view session_id,
+            std::string_view chat_id = {},
+            const CancelToken *cancel = nullptr
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_research_approve(
+                    handle_, detail::to_view(session_id), detail::to_view(chat_id),
+                    cancel ? cancel->raw() : nullptr, &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
+
+        Result<std::string> poll(
+            std::string_view session_id,
+            std::string_view chat_id = {},
+            const CancelToken *cancel = nullptr
+        ) const {
+            wp_owned_str_t out{};
+            detail::ErrorGuard guard;
+            if (wp_research_poll(
+                    handle_, detail::to_view(session_id), detail::to_view(chat_id),
+                    cancel ? cancel->raw() : nullptr, &out, guard.ptr()
+                ) != WP_OK) {
+                return guard.to_error();
+            }
+            std::string s(out.data ? out.data : "", out.len);
+            wp_owned_str_free(&out);
+            return s;
+        }
 
         Result<void> cancel(std::string_view session_id) const {
             detail::ErrorGuard guard;
@@ -804,6 +1045,17 @@ public:
             return guard.to_error();
         }
         return Result<void>::ok();
+    }
+
+    Result<std::string> verify_account() const {
+        wp_owned_str_t out{};
+        detail::ErrorGuard guard;
+        if (wp_account_verify(handle_, &out, guard.ptr()) != WP_OK) {
+            return guard.to_error();
+        }
+        std::string s(out.data ? out.data : "", out.len);
+        wp_owned_str_free(&out);
+        return s;
     }
 
     [[nodiscard]] ChatsView chats() const noexcept { return ChatsView(handle_); }
@@ -1230,6 +1482,114 @@ public:
 private:
     explicit WebSocket(wp_ws_t *handle) noexcept : handle_(handle) {}
     wp_ws_t *handle_ = nullptr;
+};
+
+class SentinelRuntime {
+public:
+    SentinelRuntime() = default;
+    ~SentinelRuntime() { reset(); }
+
+    SentinelRuntime(const SentinelRuntime &) = delete;
+    SentinelRuntime &operator=(const SentinelRuntime &) = delete;
+    SentinelRuntime(SentinelRuntime &&o) noexcept : handle_(std::exchange(o.handle_, nullptr)) {}
+    SentinelRuntime &operator=(SentinelRuntime &&o) noexcept {
+        if (this != &o) {
+            reset();
+            handle_ = std::exchange(o.handle_, nullptr);
+        }
+        return *this;
+    }
+
+    static Result<SentinelRuntime> create() {
+        detail::ErrorGuard guard;
+        wp_sentinel_runtime_t *rt = nullptr;
+        if (wp_sentinel_runtime_create(&rt, guard.ptr()) != WP_OK) {
+            return guard.to_error();
+        }
+        return SentinelRuntime(rt);
+    }
+
+    Result<std::string> build_requirement_token(
+        std::string_view persona = {},
+        std::string_view flow = {},
+        std::string_view user_agent = {}
+    ) {
+        wp_owned_str_t out{};
+        detail::ErrorGuard guard;
+        if (wp_sentinel_runtime_build_requirement_token(
+                handle_, detail::to_view(persona), detail::to_view(flow),
+                detail::to_view(user_agent), &out, guard.ptr()
+            ) != WP_OK) {
+            return guard.to_error();
+        }
+        std::string s(out.data ? out.data : "", out.len);
+        wp_owned_str_free(&out);
+        return s;
+    }
+
+    Result<std::string> solve_challenge(
+        std::string_view req_json,
+        std::string_view user_agent = {},
+        std::string_view cached_token = {}
+    ) {
+        wp_owned_str_t out{};
+        detail::ErrorGuard guard;
+        if (wp_sentinel_runtime_solve_challenge(
+                handle_, detail::to_view(req_json), detail::to_view(user_agent),
+                detail::to_view(cached_token), &out, guard.ptr()
+            ) != WP_OK) {
+            return guard.to_error();
+        }
+        std::string s(out.data ? out.data : "", out.len);
+        wp_owned_str_free(&out);
+        return s;
+    }
+
+    Result<std::string> prepare_turn(
+        wp_transport_t *transport,
+        std::string_view base_url,
+        std::string_view headers_json = {},
+        std::string_view flow = {},
+        std::string_view cached_token = {},
+        bool force_refresh = false,
+        const CancelToken *cancel = nullptr
+    ) {
+        wp_owned_str_t out{};
+        detail::ErrorGuard guard;
+        if (wp_sentinel_runtime_prepare_turn(
+                handle_, transport, detail::to_view(base_url), detail::to_view(headers_json),
+                detail::to_view(flow), detail::to_view(cached_token), force_refresh ? 1 : 0,
+                cancel ? cancel->raw() : nullptr, &out, guard.ptr()
+            ) != WP_OK) {
+            return guard.to_error();
+        }
+        std::string s(out.data ? out.data : "", out.len);
+        wp_owned_str_free(&out);
+        return s;
+    }
+
+    Result<void> clear() {
+        if (wp_sentinel_runtime_clear(handle_) != WP_OK) {
+            Error e;
+            e.status = WP_ERR_INVALID_ARG;
+            e.message = "Invalid sentinel runtime handle";
+            return e;
+        }
+        return Result<void>::ok();
+    }
+
+    [[nodiscard]] wp_sentinel_runtime_t *raw() const noexcept { return handle_; }
+
+    void reset() noexcept {
+        if (handle_ != nullptr) {
+            wp_sentinel_runtime_destroy(handle_);
+            handle_ = nullptr;
+        }
+    }
+
+private:
+    explicit SentinelRuntime(wp_sentinel_runtime_t *handle) noexcept : handle_(handle) {}
+    wp_sentinel_runtime_t *handle_ = nullptr;
 };
 
 }  // namespace wp

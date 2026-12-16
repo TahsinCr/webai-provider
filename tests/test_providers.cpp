@@ -266,10 +266,45 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
         if (req.method == "GET" && req.path == "/backend-api/files/res-1/download") {
             return {200, "text/plain", "downloaded-payload"};
         }
+        if (req.method == "POST" && req.path == "/backend-api/sentinel/chat-requirements/prepare") {
+            return {
+                200,
+                "application/json",
+                R"({"prepare_token":"prep-gpt-1","proofofwork":{"required":true,"seed":"0.5","difficulty":"0"},"turnstile":{"required":false}})"
+            };
+        }
+        if (req.method == "POST" && req.path == "/backend-api/files") {
+            std::string host = req.headers.count("host") ? req.headers.at("host") : "127.0.0.1";
+            return {
+                200,
+                "application/json",
+                std::string(R"({"file_id":"f-att-1","upload_url":"http://)") + host +
+                    R"(/upload-blob"})"
+            };
+        }
+        if (req.method == "PUT" && req.path == "/upload-blob") {
+            return {201, "text/plain", ""};
+        }
+        if (req.method == "POST" && req.path == "/backend-api/files/f-att-1/uploaded") {
+            return {200, "application/json", R"({"status":"success"})"};
+        }
+        if (req.method == "GET" && req.path.starts_with("/backend-api/gizmos/proj-1/conversations")) {
+            return {200, "application/json", R"({"items":[{"id":"gpt-c1","title":"Proj Chat"}]})"};
+        }
+        if (req.method == "POST" && req.path == "/backend-api/ecosystem/call_mcp") {
+            if (req.body.find("start_task") != std::string::npos) {
+                return {200, "application/json", R"({"status":"running"})"};
+            }
+            return {200, "application/json", R"({"_meta":{"deep_research_widget_messages":[]}})"};
+        }
         if (req.method == "POST" && req.path == "/backend-api/f/conversation") {
             assert(req.headers.count("authorization") &&
                    req.headers.at("authorization") == "Bearer tok-gpt");
             assert(req.headers.count("oai-device-id") && !req.headers.at("oai-device-id").empty());
+            assert(req.headers.count("openai-sentinel-chat-requirements-prepare-token") &&
+                   req.headers.at("openai-sentinel-chat-requirements-prepare-token") == "prep-gpt-1");
+            assert(req.headers.count("openai-sentinel-proof-token") &&
+                   req.headers.at("openai-sentinel-proof-token").starts_with("gAAAAAB"));
             std::lock_guard<std::mutex> lk(mode_mu);
             if (stream_mode == "edit") {
                 assert(req.body.find("\"parent_message_id\":\"msg-u1\"") != std::string::npos);
@@ -376,6 +411,35 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(std::string(dl.value().bytes.begin(), dl.value().bytes.end()) == "downloaded-payload");
     assert(dl.value().mime_type.find("text/plain") != std::string::npos);
     assert(cli.audio().limits().value().find("24000") != std::string::npos);
+    assert(cli.verify_account().value().find("tok-gpt") != std::string::npos);
+    assert(cli.chats().prepare("gpt-c1").value().find("gpt-c1") != std::string::npos);
+    assert(cli.projects().list_chats("proj-1").value().find("Proj Chat") != std::string::npos);
+    assert(cli.projects().options().value().find("instructions") != std::string::npos);
+
+    // Research start / approve / poll
+    auto rstart = cli.research().start("Deep topic").value();
+    assert(rstart.find("waiting_for_approval") != std::string::npos);
+    assert(cli.research().approve("dr-1", "gpt-c1").value().find("running") != std::string::npos);
+    assert(cli.research().poll("dr-1", "gpt-c1").value().find("deep_research_widget_messages") != std::string::npos);
+
+    // Attachment + project_id + image tool via send_with_options
+    {
+        const std::string inline_bytes = "hello-inline";
+        wp_attachment_input_t att{};
+        att.name = wp_str_view_t{"hello.txt", 9};
+        att.mime_type = wp_str_view_t{"text/plain", 10};
+        att.data = reinterpret_cast<const std::uint8_t *>(inline_bytes.data());
+        att.data_len = inline_bytes.size();
+
+        wp_chat_send_options_t sopts{};
+        wp_chat_send_options_init(&sopts);
+        sopts.prompt = wp_str_view_t{"Draw diagram", 12};
+        sopts.tool = WP_TOOL_IMAGE_GENERATION;
+        sopts.project_id = wp_str_view_t{"proj-1", 6};
+        sopts.attachments = &att;
+        sopts.attachment_count = 1;
+        assert(cli.chats().send_with_options(sopts, [](const wp::StreamEvent &) { return true; }).has_value());
+    }
 
     // Stream replay
     std::string thinking;

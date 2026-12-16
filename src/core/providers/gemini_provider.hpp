@@ -109,6 +109,37 @@ public:
     ) override;
 
     wp_status_t audio_limits(std::string &out_json, wp_error_t *err) override;
+    wp_status_t verify_account(std::string &out_json, wp_error_t *err) override;
+    wp_status_t list_project_chats(
+        std::string_view project_id,
+        std::uint32_t limit,
+        std::string_view cursor,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
+    wp_status_t project_options(std::string &out_json, wp_error_t *err) override;
+    wp_status_t research_start(
+        std::string_view prompt,
+        std::string_view chat_id,
+        std::string_view model_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
+    wp_status_t research_approve(
+        std::string_view session_id,
+        std::string_view chat_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
+    wp_status_t research_poll(
+        std::string_view session_id,
+        std::string_view chat_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
+    wp_status_t speech_auth_context(
+        wp::core::audio::SpeechAuthContext &out, wp_error_t *err
+    ) override;
 
 private:
     wp_status_t call_batchexecute(

@@ -40,6 +40,10 @@ set(WP_CORE_CXX_SOURCES
     src/core/account.cpp
     src/core/client.cpp
     src/core/sentinel_bridge.cpp
+    src/core/sentinel/sentinel_vm.cpp
+    src/core/audio/audio_pcm.cpp
+    src/core/audio/s3_protobuf.cpp
+    src/core/audio/speech_engines.cpp
     src/core/concurrency/cancel_token.cpp
     src/core/frames/sse_decoder.cpp
     src/core/frames/jspb_decoder.cpp
@@ -174,6 +178,20 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     target_compile_options(test_providers PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_providers PRIVATE webaiprovider_static)
     add_test(NAME core_providers COMMAND test_providers)
+
+    add_executable(test_sentinel_vm tests/test_sentinel_vm.cpp)
+    target_include_directories(test_sentinel_vm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    wp_apply_target_flags(test_sentinel_vm)
+    target_compile_options(test_sentinel_vm PRIVATE ${WP_TEST_UNDEF_NDEBUG})
+    target_link_libraries(test_sentinel_vm PRIVATE webaiprovider_static)
+    add_test(NAME core_sentinel_vm COMMAND test_sentinel_vm)
+
+    add_executable(test_audio tests/test_audio.cpp)
+    target_include_directories(test_audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/core/sentinel)
+    wp_apply_target_flags(test_audio)
+    target_compile_options(test_audio PRIVATE ${WP_TEST_UNDEF_NDEBUG})
+    target_link_libraries(test_audio PRIVATE webaiprovider_static)
+    add_test(NAME core_audio COMMAND test_audio)
 endif()
 
 if(WP_BUILD_ADDONS)
