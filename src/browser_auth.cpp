@@ -1132,6 +1132,8 @@ wp_status_t wp_browser_cdp_extract_cookies(
     return pack_cookie_list(cookies, alloc, out_cookies, err);
 }
 
+}  // extern "C"
+
 namespace {
 
 uint16_t pick_free_loopback_port() {
@@ -1237,6 +1239,8 @@ bool cookie_list_has_required(
 }
 
 }  // namespace
+
+extern "C" {
 
 wp_status_t wp_browser_login_interactive(
     struct wp_runtime *runtime,
