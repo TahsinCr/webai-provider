@@ -6,6 +6,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- Universal C/C++ core operations across all 4 providers (`WP_ACTION_EDIT`/`WP_ACTION_RETRY` in `wp_chats_send_stream`, `wp_chats_move_to_project`, `wp_chats_download_resource`, `wp_projects_{get,create,update,delete}`, and `wp_projects_attachments_{list,upload,delete}`) with full C++20 `webaiprovider.hpp` wrappers and ASan/Release test coverage.
+- Python-grade ergonomic Rust SDK (`Runtime::shared()`, `Client::from_cookies` / `AsyncClient::from_cookies`, fluent `ChatSendBuilder`/`AsyncChatSendBuilder`, `ChatHandle`/`AsyncChatHandle`, typed `Response`/`ChatPage`/`ModelCatalog`/`ProjectInfo`/`AttachmentInfo`/`AudioLimits`/`DownloadedResource`, and `MemoryCredentialStore`/`FileCredentialStore`).
+- Python-grade TypeScript-first Node.js SDK (`WebAIProvider` with `EventEmitter` lifecycle/stream hooks, `Symbol.asyncDispose`, native `AbortSignal` → `CancelToken` bridging, typed `Chat`/`Project`/`Response`/`ModelCatalog`/`AudioLimits`, and `MemoryCredentialStore`/`FileCredentialStore`).
 - Unified cross-language test runners (`./run_tests.sh`, `./run_live_tests.sh`, `scripts/run_tests_c.sh`, `scripts/run_tests_rust.sh`, `scripts/run_tests_node.sh`) and expanded C/C++ native contract & provider test coverage across `tests/test_sentinel.c`, `tests/test_cpp_core.cpp`, `tests/test_transport.cpp`, and `tests/test_providers.cpp` (reading `fixtures/` directly, covering provider limit errors, tools, auth failures, and capabilities).
 - OIDC Trusted Publishing automation for npm (`publish` job in `.github/workflows/npm.yml`) and crates.io (`.github/workflows/crates.yml`), plus PyPI `browser-auth` extra (`webai-provider[browser-auth]`) and 5-platform `webaiprovider-browser-auth` wheel/sdist publishing in `wheels.yml` and `release.yml`.
 

@@ -985,7 +985,16 @@ typedef enum {
     ASYNC_CHATS_BRANCH,
     ASYNC_PROJECTS_LIST_PAGE,
     ASYNC_AUDIO_LIMITS,
-    ASYNC_RESEARCH_CANCEL
+    ASYNC_RESEARCH_CANCEL,
+    ASYNC_CHATS_MOVE_TO_PROJECT,
+    ASYNC_CHATS_DOWNLOAD_RESOURCE,
+    ASYNC_PROJECTS_GET,
+    ASYNC_PROJECTS_CREATE,
+    ASYNC_PROJECTS_UPDATE,
+    ASYNC_PROJECTS_DELETE,
+    ASYNC_PROJECTS_ATT_LIST,
+    ASYNC_PROJECTS_ATT_UPLOAD,
+    ASYNC_PROJECTS_ATT_DELETE
 } client_async_op_t;
 
 typedef struct {
@@ -994,10 +1003,15 @@ typedef struct {
     napi_ref client_ref;
     wp_cstr_buf_t s1;
     wp_cstr_buf_t s2;
+    wp_cstr_buf_t s3;
+    uint8_t *in_bytes;
+    size_t in_bytes_len;
     uint32_t u32;
     uint8_t flag;
     int returns_str;
+    int returns_download;
     wp_owned_str_t out_str;
+    wp_owned_bytes_t out_bytes;
     wp_status_t status;
     wp_error_t err;
     napi_deferred deferred;
@@ -1047,6 +1061,65 @@ static void exec_client_async(napi_env env, void *data) {
         case ASYNC_RESEARCH_CANCEL:
             r->status = wp_research_cancel(r->client, view_from_buf(&r->s1), &r->err);
             break;
+        case ASYNC_CHATS_MOVE_TO_PROJECT:
+            r->status = wp_chats_move_to_project(
+                r->client, view_from_buf(&r->s1), view_from_buf(&r->s2), &r->err
+            );
+            break;
+        case ASYNC_CHATS_DOWNLOAD_RESOURCE:
+            r->status = wp_chats_download_resource(
+                r->client,
+                view_from_buf(&r->s1),
+                view_from_buf(&r->s2),
+                &r->out_bytes,
+                &r->out_str,
+                &r->err
+            );
+            break;
+        case ASYNC_PROJECTS_GET:
+            r->status = wp_projects_get(r->client, view_from_buf(&r->s1), &r->out_str, &r->err);
+            break;
+        case ASYNC_PROJECTS_CREATE:
+            r->status = wp_projects_create(
+                r->client, view_from_buf(&r->s1), view_from_buf(&r->s2), &r->out_str, &r->err
+            );
+            break;
+        case ASYNC_PROJECTS_UPDATE:
+            r->status = wp_projects_update(
+                r->client,
+                view_from_buf(&r->s1),
+                view_from_buf(&r->s2),
+                view_from_buf(&r->s3),
+                &r->out_str,
+                &r->err
+            );
+            break;
+        case ASYNC_PROJECTS_DELETE:
+            r->status = wp_projects_delete(r->client, view_from_buf(&r->s1), &r->err);
+            break;
+        case ASYNC_PROJECTS_ATT_LIST:
+            r->status = wp_projects_attachments_list(
+                r->client, view_from_buf(&r->s1), &r->out_str, &r->err
+            );
+            break;
+        case ASYNC_PROJECTS_ATT_UPLOAD: {
+            wp_bytes_view_t bv = {r->in_bytes, r->in_bytes_len};
+            r->status = wp_projects_attachments_upload(
+                r->client,
+                view_from_buf(&r->s1),
+                view_from_buf(&r->s2),
+                view_from_buf(&r->s3),
+                bv,
+                &r->out_str,
+                &r->err
+            );
+            break;
+        }
+        case ASYNC_PROJECTS_ATT_DELETE:
+            r->status = wp_projects_attachments_delete(
+                r->client, view_from_buf(&r->s1), view_from_buf(&r->s2), &r->err
+            );
+            break;
     }
 }
 
@@ -1055,7 +1128,28 @@ static void done_client_async(napi_env env, napi_status st, void *data) {
     if (st != napi_ok) r->status = st == napi_cancelled ? WP_ERR_CANCELLED : WP_ERR_INVALID_STATE;
     if (r->status != WP_OK) {
         wp_owned_str_free(&r->out_str);
+        wp_owned_bytes_free(&r->out_bytes);
         napi_reject_deferred(env, r->deferred, make_wp_error_obj(env, r->status, &r->err));
+    } else if (r->returns_download) {
+        napi_value obj, buf, mime;
+        napi_create_object(env, &obj);
+        void *copied = NULL;
+        napi_create_buffer_copy(
+            env,
+            r->out_bytes.len,
+            r->out_bytes.data ? (const void *)r->out_bytes.data : (const void *)"",
+            &copied,
+            &buf
+        );
+        napi_create_string_utf8(
+            env, r->out_str.data ? r->out_str.data : "", r->out_str.len, &mime
+        );
+        napi_set_named_property(env, obj, "bytes", buf);
+        napi_set_named_property(env, obj, "mimeType", mime);
+        wp_owned_bytes_free(&r->out_bytes);
+        wp_owned_str_free(&r->out_str);
+        wp_error_reset(&r->err);
+        napi_resolve_deferred(env, r->deferred, obj);
     } else if (r->returns_str) {
         napi_value out;
         napi_create_string_utf8(
@@ -1072,14 +1166,16 @@ static void done_client_async(napi_env env, napi_status st, void *data) {
     }
     free(r->s1.data);
     free(r->s2.data);
+    free(r->s3.data);
+    free(r->in_bytes);
     if (r->client_ref) napi_delete_reference(env, r->client_ref);
     if (r->work) napi_delete_async_work(env, r->work);
     free(r);
 }
 
 static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
-    size_t argc = 6;
-    napi_value argv[6];
+    size_t argc = 8;
+    napi_value argv[8];
     NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 
     wp_js_client_t *w = NULL;
@@ -1095,9 +1191,13 @@ static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
     r->op = (client_async_op_t)op_i;
     r->client = w->handle;
     wp_error_init(&r->err);
+    r->returns_download = (r->op == ASYNC_CHATS_DOWNLOAD_RESOURCE);
     r->returns_str = (r->op == ASYNC_MODELS_LIST || r->op == ASYNC_CHATS_LIST_PAGE ||
                       r->op == ASYNC_CHATS_GET || r->op == ASYNC_CHATS_BRANCH ||
-                      r->op == ASYNC_PROJECTS_LIST_PAGE || r->op == ASYNC_AUDIO_LIMITS);
+                      r->op == ASYNC_PROJECTS_LIST_PAGE || r->op == ASYNC_AUDIO_LIMITS ||
+                      r->op == ASYNC_PROJECTS_GET || r->op == ASYNC_PROJECTS_CREATE ||
+                      r->op == ASYNC_PROJECTS_UPDATE || r->op == ASYNC_PROJECTS_ATT_LIST ||
+                      r->op == ASYNC_PROJECTS_ATT_UPLOAD);
 
     if (argc >= 3) {
         napi_valuetype t;
@@ -1130,11 +1230,52 @@ static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
             r->flag = b ? 1u : 0u;
         }
     }
+    if (argc >= 7) {
+        napi_valuetype t;
+        napi_typeof(env, argv[6], &t);
+        if (t == napi_string && copy_utf8_arg(env, argv[6], &r->s3) != 0) {
+            free(r->s1.data);
+            free(r->s2.data);
+            free(r);
+            return NULL;
+        }
+    }
+    if (argc >= 8) {
+        bool is_buf = false;
+        bool is_ta = false;
+        napi_is_buffer(env, argv[7], &is_buf);
+        napi_is_typedarray(env, argv[7], &is_ta);
+        void *src = NULL;
+        size_t slen = 0;
+        if (is_buf) {
+            napi_get_buffer_info(env, argv[7], &src, &slen);
+        } else if (is_ta) {
+            napi_typedarray_type tt;
+            napi_value ab;
+            size_t off = 0;
+            napi_get_typedarray_info(env, argv[7], &tt, &slen, &src, &ab, &off);
+        }
+        if (src && slen > 0) {
+            r->in_bytes = (uint8_t *)malloc(slen);
+            if (!r->in_bytes) {
+                free(r->s1.data);
+                free(r->s2.data);
+                free(r->s3.data);
+                free(r);
+                napi_throw_error(env, NULL, "Out of memory");
+                return NULL;
+            }
+            memcpy(r->in_bytes, src, slen);
+            r->in_bytes_len = slen;
+        }
+    }
 
     napi_value promise, res_name;
     if (napi_create_promise(env, &r->deferred, &promise) != napi_ok) {
         free(r->s1.data);
         free(r->s2.data);
+        free(r->s3.data);
+        free(r->in_bytes);
         free(r);
         napi_throw_error(env, NULL, "Could not create request promise");
         return NULL;
@@ -1169,7 +1310,9 @@ typedef struct {
     wp_cstr_buf_t chat_id;
     wp_cstr_buf_t model;
     wp_cstr_buf_t effort;
+    wp_cstr_buf_t target_message_id;
     wp_tool_kind_t tool;
+    wp_message_action_t action;
     uint8_t temporary;
     wp_timing_snapshot_t timing;
     wp_status_t status;
@@ -1186,6 +1329,7 @@ static void free_stream_request(napi_env env, stream_req_t *sr) {
     free(sr->chat_id.data);
     free(sr->model.data);
     free(sr->effort.data);
+    free(sr->target_message_id.data);
     if (sr->cancel_ref) napi_delete_reference(env, sr->cancel_ref);
     if (sr->client_ref) napi_delete_reference(env, sr->client_ref);
     if (sr->work) napi_delete_async_work(env, sr->work);
@@ -1316,6 +1460,8 @@ static void exec_stream_async(napi_env env, void *data) {
     opts.tool = sr->tool;
     opts.temporary = sr->temporary;
     opts.cancel_token = sr->cancel;
+    opts.action = sr->action;
+    opts.target_message_id = view_from_buf(&sr->target_message_id);
 
     sr->status = wp_chats_send_stream(
         sr->client, &opts, on_worker_stream_event, sr, &sr->timing, &sr->err
@@ -1334,11 +1480,11 @@ static void done_stream_async(napi_env env, napi_status st, void *data) {
 }
 
 static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
-    size_t argc = 9;
-    napi_value argv[9];
+    size_t argc = 11;
+    napi_value argv[11];
     NAPI_CHECK(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
 
-    if (argc != 9) {
+    if (argc < 9) {
         napi_throw_type_error(env, NULL, "Expected normalized stream arguments");
         return NULL;
     }
@@ -1346,10 +1492,16 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
     wp_js_cancel_t *cw = NULL;
     int32_t tool;
     bool temporary;
+    int32_t action = WP_ACTION_SEND;
     NAPI_CHECK(env, napi_get_value_external(env, argv[0], (void **)&w));
     NAPI_CHECK(env, napi_get_value_int32(env, argv[6], &tool));
     NAPI_CHECK(env, napi_get_value_bool(env, argv[7], &temporary));
     NAPI_CHECK(env, napi_get_value_external(env, argv[8], (void **)&cw));
+    if (argc >= 10) {
+        napi_valuetype t;
+        napi_typeof(env, argv[9], &t);
+        if (t == napi_number) napi_get_value_int32(env, argv[9], &action);
+    }
 
     stream_req_t *sr = (stream_req_t *)calloc(1, sizeof(stream_req_t));
     if (!sr) {
@@ -1359,6 +1511,7 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
     sr->client = w->handle;
     sr->cancel = cw->handle;
     sr->tool = (wp_tool_kind_t)tool;
+    sr->action = (wp_message_action_t)action;
     sr->temporary = temporary;
     sr->timing.struct_size = (uint32_t)sizeof(sr->timing);
     wp_error_init(&sr->err);
@@ -1367,6 +1520,7 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
         copy_utf8_arg(env, argv[3], &sr->chat_id) != 0 ||
         copy_utf8_arg(env, argv[4], &sr->model) != 0 ||
         copy_utf8_arg(env, argv[5], &sr->effort) != 0 ||
+        (argc >= 11 && copy_utf8_arg(env, argv[10], &sr->target_message_id) != 0) ||
         napi_create_promise(env, &sr->deferred, &promise) != napi_ok) {
         free_stream_request(env, sr);
         napi_throw_error(env, NULL, "Could not prepare stream arguments");

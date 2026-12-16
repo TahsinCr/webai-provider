@@ -213,3 +213,158 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+
+test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, and CredentialStores", async () => {
+  const os = await import("node:os");
+
+  // 1. CredentialStore (Memory + File)
+  const mem = new wp.MemoryCredentialStore();
+  await mem.save({
+    provider: "chatgpt",
+    id: "acc-1",
+    name: "Work",
+    cookies: { "__Secure-next-auth.session-token": "tok-mem" },
+  });
+  const loadedMem = await mem.load("chatgpt", "acc-1");
+  assert.equal(loadedMem.cookies["__Secure-next-auth.session-token"], "tok-mem");
+  assert.equal((await mem.list("chatgpt")).length, 1);
+  assert.equal(await mem.delete("chatgpt", "acc-1"), true);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wp-node-store-"));
+  const fstore = new wp.FileCredentialStore(path.join(tmpDir, "creds.json"));
+  await fstore.save({
+    provider: "claude",
+    id: "acc-2",
+    name: "Personal",
+    cookies: { sessionKey: "sk-ant-1" },
+  });
+  assert.equal((await fstore.load("claude", "acc-2")).cookies.sessionKey, "sk-ant-1");
+  assert.equal(await fstore.delete("claude", "acc-2"), true);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  // 2. High-level WebAIProvider end-to-end
+  const sseFixture = fs.readFileSync(path.join(FIXTURES_DIR, "chatgpt_stream.sse"));
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      if (req.method === "GET" && req.url === "/api/auth/session") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ accessToken: "tok-node-hl" }));
+      } else if (req.method === "GET" && req.url === "/backend-api/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ models: [{ slug: "gpt-5", title: "GPT-5" }] }));
+      } else if (req.method === "GET" && req.url.startsWith("/backend-api/conversations")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ items: [{ id: "c-1", title: "Node Chat" }] }));
+      } else if (req.method === "POST" && req.url === "/backend-api/f/conversation") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(sseFixture);
+      } else if (req.method === "PATCH" && req.url === "/backend-api/conversation/c-1") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: true }));
+      } else if (req.method === "POST" && req.url === "/backend-api/gizmos") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "p-1", name: "Node Proj", instructions: "Be fast" }));
+      } else if (req.method === "GET" && req.url === "/backend-api/gizmos/p-1") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "p-1", name: "Node Proj", instructions: "Be fast" }));
+      } else if (req.method === "PATCH" && req.url === "/backend-api/gizmos/p-1") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "p-1", name: "Updated Proj", instructions: "Be fast" }));
+      } else if (req.method === "POST" && req.url === "/backend-api/gizmos/p-1/files") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "att-1", name: "readme.md", mime_type: "text/markdown" }));
+      } else if (req.method === "GET" && req.url === "/backend-api/gizmos/p-1/files") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ files: [{ id: "att-1", name: "readme.md", mime_type: "text/markdown" }] }));
+      } else if (req.method === "DELETE" && req.url === "/backend-api/gizmos/p-1/files/att-1") {
+        res.writeHead(204);
+        res.end();
+      } else if (req.method === "DELETE" && req.url === "/backend-api/gizmos/p-1") {
+        res.writeHead(204);
+        res.end();
+      } else if (req.method === "GET" && req.url === "/backend-api/files/f-1/download") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("node-download-ok");
+      } else {
+        res.writeHead(404);
+        res.end("{}");
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const origin = `http://127.0.0.1:${port}`;
+
+  try {
+    const provider = wp.WebAIProvider.create(
+      "chatgpt",
+      { "__Secure-next-auth.session-token": "tok", "oai-did": "did-1" },
+      { originOverride: origin, allowPrivateIps: true, verifyTls: false }
+    );
+    const lifecycleEvents = [];
+    provider.on("open", () => lifecycleEvents.push("open"));
+    provider.on("send", () => lifecycleEvents.push("send"));
+    provider.on("close", () => lifecycleEvents.push("close"));
+
+    await provider.open();
+    assert.deepEqual(lifecycleEvents, ["open"]);
+
+    // Typed ModelCatalog & AudioLimits
+    const catalog = await provider.models.catalog();
+    assert.equal(catalog.find("gpt-5").title, "GPT-5");
+    const audio = await provider.audio.limits();
+    assert.equal(audio.provider, "chatgpt");
+    assert.ok(audio.defaultSampleRate > 0);
+
+    // Typed Response from send() + AbortSignal pre-aborted check
+    const resp = await provider.chats.send("Hello Node", {
+      model: "gpt-5",
+      tool: wp.ToolKind.WebSearch,
+    });
+    assert.equal(resp.text, "Hello native world!");
+    assert.equal(resp.thinking, "Let me inspect the query.");
+    assert.ok(resp.timing.totalMs >= 0);
+
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      provider.chats.send("Should cancel", { signal: ac.signal }),
+      wp.OperationCancelledError
+    );
+
+    // Typed Chat + edit + retry + moveToProject + download
+    const page = await provider.chats.list();
+    assert.equal(page.items[0].id, "c-1");
+    const chat = page.items[0];
+    const edited = await chat.edit("m-1", "Edited text");
+    assert.equal(edited.text, "Hello native world!");
+    const retried = await chat.retry("m-2");
+    assert.equal(retried.text, "Hello native world!");
+    const dl = await chat.download("/backend-api/files/f-1/download");
+    assert.equal(dl.bytes.toString("utf8"), "node-download-ok");
+    assert.ok(dl.mimeType.includes("text/plain"));
+
+    // Typed Project CRUD + attachments
+    const proj = await provider.projects.create("Node Proj", "Be fast");
+    assert.equal(proj.id, "p-1");
+    assert.equal((await provider.projects.get("p-1")).name, "Node Proj");
+    await proj.update({ name: "Updated Proj" });
+    assert.equal(proj.name, "Updated Proj");
+    await chat.moveToProject("p-1");
+    const att = await proj.attachments.upload("readme.md", "# Hi", "text/markdown");
+    assert.equal(att.id, "att-1");
+    assert.equal((await proj.attachments.list()).length, 1);
+    await proj.attachments.delete("att-1");
+    await proj.delete();
+
+    await provider[Symbol.asyncDispose]();
+    assert.equal(provider.lifecycleState(), wp.LifecycleState.Closed);
+    assert.ok(lifecycleEvents.includes("send"));
+    assert.ok(lifecycleEvents.includes("close"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
