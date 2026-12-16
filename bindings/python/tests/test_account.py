@@ -423,3 +423,10 @@ class AuthTests(unittest.TestCase):
         store_acc = WebAIAccount.from_store("claude", mem, id="store-1", name="Claude Store")
         self.assertEqual(store_acc.provider, "claude")
         self.assertEqual(store_acc.store().load()["sessionKey"], "sk-mem-store")
+
+        with patch(
+            "webaiprovider.accounts.importer.list_profiles",
+            return_value=["profile-1"],
+        ) as mocked_profiles:
+            self.assertEqual(WebAIAccount.list_profiles("firefox"), ["profile-1"])
+            mocked_profiles.assert_called_once_with("firefox")

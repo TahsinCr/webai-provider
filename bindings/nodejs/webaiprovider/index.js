@@ -408,6 +408,10 @@ class Account {
     const profiles = await ba.listProfiles();
     return profiles[0]?.browser ?? null;
   }
+  static async listProfiles(browser = "") {
+    const ba = loadBrowserAuthAddon();
+    return ba.listProfiles(browser);
+  }
   static async fromBrowser(provider, options = {}) {
     const ba = loadBrowserAuthAddon();
     const extracted = await ba.extractCookies(

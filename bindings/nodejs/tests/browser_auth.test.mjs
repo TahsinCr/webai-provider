@@ -132,4 +132,6 @@ test("Node-API browser-auth loginInteractive & Account.fromLogin reject cleanly 
       headless: true,
     })
   );
+  const profiles = await wp.Account.listProfiles("__nonexistent_wp_browser__");
+  assert.ok(Array.isArray(profiles));
 });

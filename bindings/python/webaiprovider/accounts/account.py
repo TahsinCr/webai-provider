@@ -253,6 +253,13 @@ class WebAIAccount:
         return default_browser()
 
     @staticmethod
+    def list_profiles(browser: str | None = None) -> list[BrowserProfile]:
+        """List detected local browser profiles via the optional ``browser-auth`` add-on."""
+        from .importer import list_profiles
+
+        return list_profiles(browser)
+
+    @staticmethod
     def fingerprint_for(provider: WebAIProviderType | str, data: Any) -> str | None:
         """Compute the persistent session fingerprint for raw credential data."""
         return session_fingerprint(provider, data)

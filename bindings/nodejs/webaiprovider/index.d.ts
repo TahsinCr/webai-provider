@@ -220,6 +220,16 @@ export class Account {
     options?: AccountFromCookiesOptions
   ): Promise<Account>;
   static defaultBrowser(): Promise<string | null>;
+  static listProfiles(browser?: string): Promise<
+    Array<{
+      family: string;
+      browser: string;
+      id: string;
+      name: string;
+      cookiesPath: string;
+      keyFilePath: string;
+    }>
+  >;
   static fromBrowser(
     provider: string | number,
     options?: AccountFromBrowserOptions

@@ -28,7 +28,7 @@
 
 ## Пакеты и SDK
 
-Все четыре языка опираются на единый C99 ABI и ядро `libwebaiprovider`. Десктопные модули **browser-auth** поставляются отдельно, поэтому мобильные и серверные сборки (`WP_BUILD_ADDONS=OFF`) не зависят от SQLite и браузеров.
+Все четыре языка опираются на единый C99 ABI и ядро `libwebaiprovider`. Десктопные модули **browser-auth** поставляются отдельно, поэтому мобильные и серверные сборки (`WP_BUILD_ADDONS=OFF`) не имеют зависимостей от локальных браузеров и баз cookies.
 
 | Язык | Основной пакет | Десктопный модуль `browser-auth` | Среда / стандарт |
 | --- | --- | --- | --- |
@@ -49,7 +49,7 @@
 cmake --preset release
 cmake --build --preset release
 
-# Исключить десктопные аддоны и SQLite для Android/iOS или серверов:
+# Исключить опциональные десктопные модули browser-auth для Android/iOS или серверов:
 cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_TESTS=OFF
 ```
 
@@ -83,11 +83,14 @@ npm install @webaiprovider/browser-auth
 
 ## Быстрый старт
 
+> Все примеры **browser-auth** ниже автоматически извлекают cookies из **браузера и профиля по умолчанию вашей ОС**, если браузер/профиль не указаны. Вызовите `list_profiles` / `Account.listProfiles`, чтобы получить список найденных профилей, и передайте `browser` (например, `"chrome"`, `"firefox"`, `"edge"`, `"brave"`) и/или `profile` для выбора конкретного профиля. На headless-серверах, мобильных устройствах (`WP_BUILD_ADDONS=OFF`) или при блокировке расшифровки с диска (например, Windows `v20` App-Bound Encryption) используйте `from_login`, `from_cdp`, `from_store` либо прямую передачу через `from_cookies`.
+
 ### C (`C99 ABI`)
 
 ```c
 #include <stdio.h>
 #include "webaiprovider/webaiprovider.h"
+#include "webaiprovider/browser_auth.h"
 
 static int on_event(const wp_stream_event_t *ev, void *userdata) {
     (void)userdata;
@@ -107,14 +110,16 @@ int main(void) {
     wp_runtime_t *rt = NULL;
     wp_runtime_create(&rt_opts, &rt, &err);
 
-    wp_kv_t cookies[] = {{WP_STR_LIT("__Secure-next-auth.session-token"), WP_STR_LIT("<token>")}};
-    wp_account_options_t acc_opts;
-    wp_account_options_init(&acc_opts);
-    acc_opts.provider = WP_PROVIDER_CHATGPT;
-    acc_opts.cookies = (wp_kv_list_t){cookies, 1};
+    /* Опционально: просмотр найденных профилей (items[i].browser, items[i].id, items[i].name) */
+    wp_browser_profile_list_t profiles = {0};
+    wp_browser_list_profiles(WP_STR_LIT(""), NULL, &profiles, &err);
+    wp_browser_profile_list_free(&profiles);
 
+    /* Пустые значения выбирают браузер и профиль по умолчанию; передайте, например,
+       WP_STR_LIT("firefox"), WP_STR_LIT("default-release") для выбора вручную. */
     wp_account_t *acc = NULL;
-    wp_account_create(rt, &acc_opts, &acc, &err);
+    wp_browser_account_from_browser(
+        rt, WP_PROVIDER_CHATGPT, WP_STR_LIT(""), WP_STR_LIT(""), NULL, &acc, &err);
 
     wp_client_options_t cli_opts;
     wp_client_options_init(&cli_opts);
@@ -145,7 +150,11 @@ from webaiprovider import AsyncChatGPTWebAIProvider, OutputDelta, WebAIAccount, 
 
 
 async def main() -> None:
-    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox")
+    # Опционально: список профилей; без аргументов используется браузер и профиль по умолчанию
+    _profiles = WebAIAccount.list_profiles()
+    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
+    # Или выберите браузер и профиль явно:
+    # account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox", profile="default-release")
 
     async with AsyncChatGPTWebAIProvider(account) as provider:
         models = await provider.models.list()
@@ -160,18 +169,21 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-В блокирующем режиме `ChatGPTWebAIProvider(account)` выполняется напрямую в вызывающем потоке без фонового цикла событий. Если расшифровка cookies с диска заблокирована (например, Windows `v20` App-Bound Encryption), используйте `WebAIAccount.from_login(provider)` или CDP через `browser-auth`.
+В блокирующем режиме `ChatGPTWebAIProvider(account)` выполняется напрямую в вызывающем потоке без фонового цикла событий.
 
-### Rust (`webaiprovider`)
+### Rust (`webaiprovider` + `webaiprovider-browser-auth`)
 
 ```rust
-use webaiprovider::{AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
+use webaiprovider::{Account, AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
+use webaiprovider_browser_auth::prelude::*;
 
-// Синхронный режим (без зависимостей, вызывающий поток):
-let client = Client::from_cookies(
-    ProviderType::ChatGPT,
-    [("__Secure-next-auth.session-token", "<token>")],
-)?;
+// Опционально: список профилей (`Account::list_profiles(Some("firefox"))`)
+let _profiles = Account::list_profiles(None)?;
+
+// Синхронный режим (вызывающий поток; None/None выбирает браузер и профиль по умолчанию):
+let client = Client::from_browser(ProviderType::ChatGPT, None, None)?;
+// Или укажите браузер и профиль явно:
+// let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), Some("default-release"))?;
 client.open()?;
 let reply = client
     .chats()
@@ -182,10 +194,7 @@ println!("{}", reply.text);
 client.close()?;
 
 // Асинхронный режим (независим от рантайма: tokio, smol, async-std, tauri и др.):
-let async_client = AsyncClient::from_cookies(
-    ProviderType::ChatGPT,
-    [("__Secure-next-auth.session-token", "<token>")],
-)?;
+let async_client = AsyncClient::from_browser_async(ProviderType::ChatGPT, None, None).await?;
 async_client.open().await?;
 let mut stream = async_client.chats().send("Привет!").stream();
 while let Some(item) = stream.next().await {
@@ -195,14 +204,20 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webaiprovider`)
+### Node.js (`webaiprovider` + `@webaiprovider/browser-auth`)
 
 ```ts
-import { ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
+import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
 
-await using provider = await WebAIProvider.open(ProviderType.ChatGPT, {
-  "__Secure-next-auth.session-token": "<token>",
-});
+// Опционально: список профилей (`await Account.listProfiles("firefox")`)
+const _profiles = await Account.listProfiles();
+
+// По умолчанию используется браузер и профиль ОС; для выбора передайте `{ browser, profile }`:
+await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT);
+// await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, {
+//   browser: "firefox",
+//   profile: "default-release",
+// });
 
 for await (const ev of provider.chats.stream("Привет!")) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
@@ -260,8 +275,9 @@ python -m build --sdist --wheel && twine check dist/*
 
 ## Зависимости и лицензия
 
-- **Нативное ядро (`libwebaiprovider`):** C99/C++20, `libcurl` (или `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(только при включении десктопного модуля `browser_auth`)*.
-- **Python (`webai-provider`):** C-расширение `webaiprovider._core` (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(плюс опциональный `webaiprovider-browser-auth` для чтения cookies/CDP/входа в браузере)*.
+- **Нативное ядро (`libwebaiprovider`):** C99/C++20, `libcurl` (или `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(без зависимости от SQLite)*.
+- **Десктопные модули `browser-auth` (`webaiprovider_browser_auth`):** `sqlite3` — используется **исключительно** опциональным десктопным аддоном для чтения локальных баз cookies Chromium/Firefox *(исключается при `WP_BUILD_ADDONS=OFF`)*.
+- **Python (`webai-provider`):** C-расширение `webaiprovider._core` (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(плюс опциональный `webaiprovider-browser-auth` -> `webai-provider[browser-auth]` для чтения cookies/CDP/входа в браузере)*.
 
 Лицензия **GPL-3.0-only**. Подробности см. в [LICENSE][license] и [COPYRIGHT][copyright].
 

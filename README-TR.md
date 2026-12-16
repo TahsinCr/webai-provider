@@ -28,7 +28,7 @@ Her dilde kırılgan web protokollerini baştan yazmayın. WebAI Provider; yüks
 
 ## Paketler ve SDK'lar
 
-Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini paylaşır. Masaüstü **browser-auth** eklentileri ayrı paketlenir; mobil ve sunucu derlemelerinde (`WP_BUILD_ADDONS=OFF`) SQLite veya tarayıcı bağımlılığı gerekmez.
+Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini paylaşır. Masaüstü **browser-auth** eklentileri ayrı paketlenir; mobil ve sunucu derlemelerinde (`WP_BUILD_ADDONS=OFF`) hiçbir yerel tarayıcı veya çerez veritabanı bağımlılığı bulunmaz.
 
 | Dil | Çekirdek Paket | Masaüstü `browser-auth` Eklentisi | Çalışma Zamanı / Standart |
 | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini payl
 cmake --preset release
 cmake --build --preset release
 
-# Android/iOS veya sunucu derlemelerinde masaüstü eklentilerini ve SQLite'ı dışarıda bırakın:
+# Android/iOS veya sunucu derlemelerinde isteğe bağlı masaüstü browser-auth eklentilerini dışarıda bırakın:
 cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_TESTS=OFF
 ```
 
@@ -83,11 +83,14 @@ npm install @webaiprovider/browser-auth
 
 ## Hızlı Başlangıç
 
+> Aşağıdaki tüm **browser-auth** örnekleri tarayıcı/profil argümanları boş bırakıldığında otomatik olarak **işletim sisteminizin varsayılan tarayıcısı ve varsayılan profilinden** çerez çeker. Algılanan profilleri listelemek için `list_profiles` / `Account.listProfiles` çağırabilir ve başka bir tarayıcı/profil hedeflemek için `browser` (ör. `"chrome"`, `"firefox"`, `"edge"`, `"brave"`) ile `profile` kimliğini verebilirsiniz. Başsız sunucularda, mobilde (`WP_BUILD_ADDONS=OFF`) veya diskten çerez çözme engellendiğinde (ör. Windows `v20` App-Bound Encryption) `from_login`, `from_cdp`, `from_store` ya da doğrudan `from_cookies` kullanın.
+
 ### C (`C99 ABI`)
 
 ```c
 #include <stdio.h>
 #include "webaiprovider/webaiprovider.h"
+#include "webaiprovider/browser_auth.h"
 
 static int on_event(const wp_stream_event_t *ev, void *userdata) {
     (void)userdata;
@@ -107,14 +110,16 @@ int main(void) {
     wp_runtime_t *rt = NULL;
     wp_runtime_create(&rt_opts, &rt, &err);
 
-    wp_kv_t cookies[] = {{WP_STR_LIT("__Secure-next-auth.session-token"), WP_STR_LIT("<token>")}};
-    wp_account_options_t acc_opts;
-    wp_account_options_init(&acc_opts);
-    acc_opts.provider = WP_PROVIDER_CHATGPT;
-    acc_opts.cookies = (wp_kv_list_t){cookies, 1};
+    /* İsteğe bağlı: algılanan profilleri listeleyin (items[i].browser, items[i].id, items[i].name) */
+    wp_browser_profile_list_t profiles = {0};
+    wp_browser_list_profiles(WP_STR_LIT(""), NULL, &profiles, &err);
+    wp_browser_profile_list_free(&profiles);
 
+    /* Boş değerler OS varsayılan tarayıcı & profilini seçer; belirli bir profil için ör.
+       WP_STR_LIT("firefox"), WP_STR_LIT("default-release") verebilirsiniz. */
     wp_account_t *acc = NULL;
-    wp_account_create(rt, &acc_opts, &acc, &err);
+    wp_browser_account_from_browser(
+        rt, WP_PROVIDER_CHATGPT, WP_STR_LIT(""), WP_STR_LIT(""), NULL, &acc, &err);
 
     wp_client_options_t cli_opts;
     wp_client_options_init(&cli_opts);
@@ -145,7 +150,11 @@ from webaiprovider import AsyncChatGPTWebAIProvider, OutputDelta, WebAIAccount, 
 
 
 async def main() -> None:
-    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox")
+    # İsteğe bağlı: profilleri listeleyin; argümansız çağrıda varsayılan tarayıcı & profil seçilir
+    _profiles = WebAIAccount.list_profiles()
+    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
+    # Belirli bir tarayıcı/profil seçmek için:
+    # account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox", profile="default-release")
 
     async with AsyncChatGPTWebAIProvider(account) as provider:
         models = await provider.models.list()
@@ -160,18 +169,21 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Bloklayan kodda `ChatGPTWebAIProvider(account)` arka planda ayrı bir olay döngüsü başlatmadan doğrudan çağıran iş parçacığında çalışır. Diskten çerez çözme engellendiğinde (ör. Windows `v20` App-Bound Encryption), `WebAIAccount.from_login(provider)` veya `browser-auth` üzerinden CDP kullanın.
+Bloklayan kodda `ChatGPTWebAIProvider(account)` arka planda ayrı bir olay döngüsü başlatmadan doğrudan çağıran iş parçacığında çalışır.
 
-### Rust (`webaiprovider`)
+### Rust (`webaiprovider` + `webaiprovider-browser-auth`)
 
 ```rust
-use webaiprovider::{AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
+use webaiprovider::{Account, AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
+use webaiprovider_browser_auth::prelude::*;
 
-// Bloklayan (sıfır bağımlılık, çağıran iş parçacığı):
-let client = Client::from_cookies(
-    ProviderType::ChatGPT,
-    [("__Secure-next-auth.session-token", "<token>")],
-)?;
+// İsteğe bağlı: profilleri listeleyin (`Account::list_profiles(Some("firefox"))`)
+let _profiles = Account::list_profiles(None)?;
+
+// Bloklayan (çağıran iş parçacığı; None/None varsayılan tarayıcı & profili kullanır):
+let client = Client::from_browser(ProviderType::ChatGPT, None, None)?;
+// Belirli bir tarayıcı/profil seçmek için:
+// let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), Some("default-release"))?;
 client.open()?;
 let reply = client
     .chats()
@@ -182,10 +194,7 @@ println!("{}", reply.text);
 client.close()?;
 
 // Asenkron (çalışma zamanından bağımsız: tokio, smol, async-std, tauri vb.):
-let async_client = AsyncClient::from_cookies(
-    ProviderType::ChatGPT,
-    [("__Secure-next-auth.session-token", "<token>")],
-)?;
+let async_client = AsyncClient::from_browser_async(ProviderType::ChatGPT, None, None).await?;
 async_client.open().await?;
 let mut stream = async_client.chats().send("Merhaba!").stream();
 while let Some(item) = stream.next().await {
@@ -195,14 +204,20 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webaiprovider`)
+### Node.js (`webaiprovider` + `@webaiprovider/browser-auth`)
 
 ```ts
-import { ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
+import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
 
-await using provider = await WebAIProvider.open(ProviderType.ChatGPT, {
-  "__Secure-next-auth.session-token": "<token>",
-});
+// İsteğe bağlı: profilleri listeleyin (`await Account.listProfiles("firefox")`)
+const _profiles = await Account.listProfiles();
+
+// Varsayılan olarak OS varsayılan tarayıcı & profilini kullanır; seçmek için `{ browser, profile }` verin:
+await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT);
+// await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, {
+//   browser: "firefox",
+//   profile: "default-release",
+// });
 
 for await (const ev of provider.chats.stream("Merhaba!")) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
@@ -260,8 +275,9 @@ python -m build --sdist --wheel && twine check dist/*
 
 ## Bağımlılıklar ve Lisans
 
-- **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (veya `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(yalnızca isteğe bağlı masaüstü `browser_auth` için)*.
-- **Python (`webai-provider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webaiprovider-browser-auth`)*.
+- **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (veya `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(SQLite bağımlılığı yoktur)*.
+- **Masaüstü `browser-auth` Eklentileri (`webaiprovider_browser_auth`):** `sqlite3` — **yalnızca** isteğe bağlı masaüstü eklentisinde yerel Chromium/Firefox tarayıcı çerez veritabanlarını okumak için kullanılır *(mobil/sunucu derlemelerinde `WP_BUILD_ADDONS=OFF` ile tamamen dışarıda bırakılır)*.
+- **Python (`webai-provider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webai-provider[browser-auth]`)*.
 
 **GPL-3.0-only** ile lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 

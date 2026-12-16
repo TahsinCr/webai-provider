@@ -28,7 +28,7 @@ Stop re-implementing fragile web protocols per language. WebAI Provider pairs a 
 
 ## Packages & SDKs
 
-All four language targets share the same `libwebaiprovider` C99 ABI and C++20 core. Desktop **browser-auth** add-ons are packaged separately so mobile and server builds (`WP_BUILD_ADDONS=OFF`) have zero SQLite or browser dependencies.
+All four language targets share the same `libwebaiprovider` C99 ABI and C++20 core. Desktop **browser-auth** add-ons are packaged separately so mobile and server builds (`WP_BUILD_ADDONS=OFF`) have zero desktop browser or cookie-database dependencies.
 
 | Language | Core Package | Desktop `browser-auth` Add-on | Runtime / Standard |
 | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 cmake --preset release
 cmake --build --preset release
 
-# Exclude desktop addons & SQLite for Android/iOS or server builds:
+# Exclude optional desktop browser-auth addons for Android/iOS or server builds:
 cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_TESTS=OFF
 ```
 
@@ -83,11 +83,14 @@ npm install @webaiprovider/browser-auth
 
 ## Quick Start
 
+> All **browser-auth** examples below read cookies from your **system default browser and default profile** when browser/profile arguments are omitted or empty. Call `list_profiles` / `Account.listProfiles` to inspect detected profiles and pass an explicit `browser` (e.g. `"chrome"`, `"firefox"`, `"edge"`, `"brave"`) and/or `profile` ID to target another profile. On headless servers, mobile (`WP_BUILD_ADDONS=OFF`), or when disk decryption is blocked (such as Windows `v20` App-Bound Encryption), use `from_login`, `from_cdp`, `from_store`, or direct `from_cookies`.
+
 ### C (`C99 ABI`)
 
 ```c
 #include <stdio.h>
 #include "webaiprovider/webaiprovider.h"
+#include "webaiprovider/browser_auth.h"
 
 static int on_event(const wp_stream_event_t *ev, void *userdata) {
     (void)userdata;
@@ -107,14 +110,16 @@ int main(void) {
     wp_runtime_t *rt = NULL;
     wp_runtime_create(&rt_opts, &rt, &err);
 
-    wp_kv_t cookies[] = {{WP_STR_LIT("__Secure-next-auth.session-token"), WP_STR_LIT("<token>")}};
-    wp_account_options_t acc_opts;
-    wp_account_options_init(&acc_opts);
-    acc_opts.provider = WP_PROVIDER_CHATGPT;
-    acc_opts.cookies = (wp_kv_list_t){cookies, 1};
+    /* Optional: inspect detected profiles (items[i].browser, items[i].id, items[i].name) */
+    wp_browser_profile_list_t profiles = {0};
+    wp_browser_list_profiles(WP_STR_LIT(""), NULL, &profiles, &err);
+    wp_browser_profile_list_free(&profiles);
 
+    /* Empty browser/profile selects your OS default browser & profile; pass e.g.
+       WP_STR_LIT("firefox"), WP_STR_LIT("default-release") to pick a specific one. */
     wp_account_t *acc = NULL;
-    wp_account_create(rt, &acc_opts, &acc, &err);
+    wp_browser_account_from_browser(
+        rt, WP_PROVIDER_CHATGPT, WP_STR_LIT(""), WP_STR_LIT(""), NULL, &acc, &err);
 
     wp_client_options_t cli_opts;
     wp_client_options_init(&cli_opts);
@@ -145,7 +150,11 @@ from webaiprovider import AsyncChatGPTWebAIProvider, OutputDelta, WebAIAccount, 
 
 
 async def main() -> None:
-    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox")
+    # Optional: list detected browser profiles; omit args to use the OS default browser & profile
+    _profiles = WebAIAccount.list_profiles()
+    account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT)
+    # Or target a specific browser/profile:
+    # account = WebAIAccount.from_browser(WebAIProviderType.CHATGPT, browser="firefox", profile="default-release")
 
     async with AsyncChatGPTWebAIProvider(account) as provider:
         models = await provider.models.list()
@@ -160,20 +169,21 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For blocking code, `ChatGPTWebAIProvider(account)` executes directly on the calling thread without spawning a background event loop. When disk cookie decryption is blocked (such as Windows `v20` App-Bound Encryption), use `WebAIAccount.from_login(provider)` or CDP extraction via `browser-auth`.
+For blocking code, `ChatGPTWebAIProvider(account)` executes directly on the calling thread without spawning a background event loop.
 
-### Rust (`webaiprovider`)
+### Rust (`webaiprovider` + `webaiprovider-browser-auth`)
 
 ```rust
-use webaiprovider::{
-    AsyncClient, ChatSendBuilder, Client, ProviderType, StreamEventKind, ToolKind,
-};
+use webaiprovider::{Account, AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
+use webaiprovider_browser_auth::prelude::*;
 
-// Blocking (zero dependencies, caller thread):
-let client = Client::from_cookies(
-    ProviderType::ChatGPT,
-    [("__Secure-next-auth.session-token", "<token>")],
-)?;
+// Optional: inspect detected profiles (`Account::list_profiles(Some("firefox"))`)
+let _profiles = Account::list_profiles(None)?;
+
+// Blocking (caller thread; None/None uses the OS default browser & profile):
+let client = Client::from_browser(ProviderType::ChatGPT, None, None)?;
+// Or target a specific browser/profile:
+// let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), Some("default-release"))?;
 client.open()?;
 let reply = client
     .chats()
@@ -184,10 +194,7 @@ println!("{}", reply.text);
 client.close()?;
 
 // Async (runtime-agnostic: works identically on tokio, smol, async-std, tauri, etc.):
-let async_client = AsyncClient::from_cookies(
-    ProviderType::ChatGPT,
-    [("__Secure-next-auth.session-token", "<token>")],
-)?;
+let async_client = AsyncClient::from_browser_async(ProviderType::ChatGPT, None, None).await?;
 async_client.open().await?;
 let mut stream = async_client.chats().send("Hello!").stream();
 while let Some(item) = stream.next().await {
@@ -197,14 +204,20 @@ while let Some(item) = stream.next().await {
 async_client.close().await?;
 ```
 
-### Node.js (`webaiprovider`)
+### Node.js (`webaiprovider` + `@webaiprovider/browser-auth`)
 
 ```ts
-import { ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
+import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webaiprovider";
 
-await using provider = await WebAIProvider.open(ProviderType.ChatGPT, {
-  "__Secure-next-auth.session-token": "<token>",
-});
+// Optional: inspect detected profiles (`await Account.listProfiles("firefox")`)
+const _profiles = await Account.listProfiles();
+
+// Uses the OS default browser & profile by default; pass `{ browser, profile }` to override:
+await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT);
+// await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, {
+//   browser: "firefox",
+//   profile: "default-release",
+// });
 
 for await (const ev of provider.chats.stream("Hello!")) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
@@ -262,8 +275,9 @@ For the offline pure-C99 performance & invariant suite, see [benchmarks/README.m
 
 ## Dependencies & Licensing
 
-- **Native Core (`libwebaiprovider`):** C99/C++20, `libcurl` (or `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson`, `sqlite3` *(optional desktop `browser_auth` only)*.
-- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webaiprovider-browser-auth` extra for local cookie/CDP/interactive browser login)*.
+- **Native Core (`libwebaiprovider`):** C99/C++20, `libcurl` (or `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(no SQLite dependency)*.
+- **Desktop `browser-auth` Add-ons (`webaiprovider_browser_auth`):** `sqlite3` — used **solely** by the optional desktop add-on to read local Chromium/Firefox browser cookie databases *(omitted when `WP_BUILD_ADDONS=OFF`)*.
+- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webai-provider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
 
 Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyright].
 

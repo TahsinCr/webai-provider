@@ -969,4 +969,5 @@ fn sentinel_runtime_audio_types_and_browser_login_validation() {
         true
     ))
     .is_err());
+    assert!(Account::list_profiles(Some("__nonexistent_wp_browser__")).is_ok());
 }
