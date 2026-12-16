@@ -1413,6 +1413,111 @@ wp_status_t wp_browser_login_interactive(
     );
 }
 
+namespace {
+
+wp_status_t create_account_from_cookies(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_browser_cookie_list_t *cookies,
+    struct wp_account **out_account,
+    wp_error_t *err
+) {
+    std::vector<wp_kv_t> kvs;
+    kvs.reserve(cookies->count);
+    for (size_t i = 0; i < cookies->count; ++i) {
+        if (cookies->items[i].name.len == 0 || cookies->items[i].value.len == 0) continue;
+        kvs.push_back(wp_kv_t{
+            wp_str_view_t{cookies->items[i].name.data, cookies->items[i].name.len},
+            wp_str_view_t{cookies->items[i].value.data, cookies->items[i].value.len},
+        });
+    }
+    wp_account_options_t acc_opts{};
+    wp_account_options_init(&acc_opts);
+    acc_opts.provider = provider;
+    acc_opts.cookies = wp_kv_list_t{kvs.empty() ? nullptr : kvs.data(), kvs.size()};
+    wp_status_t st = wp_account_create(runtime, &acc_opts, out_account, err);
+    wp_browser_cookie_list_free(cookies);
+    return st;
+}
+
+}  // namespace
+
+wp_status_t wp_browser_account_from_browser(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t browser_selector,
+    wp_str_view_t profile_id,
+    const wp_allocator_t *allocator,
+    struct wp_account **out_account,
+    wp_error_t *err
+) {
+    if (!runtime || !out_account) {
+        return set_error(err, WP_ERR_INVALID_ARG, "runtime and out_account must not be null");
+    }
+    *out_account = nullptr;
+    wp_browser_cookie_list_t cookies{};
+    wp_status_t st = wp_browser_extract_cookies(
+        provider, browser_selector, profile_id, allocator, &cookies, err
+    );
+    if (st != WP_OK) return st;
+    return create_account_from_cookies(runtime, provider, &cookies, out_account, err);
+}
+
+wp_status_t wp_browser_account_from_cdp(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t cdp_http_url,
+    uint32_t timeout_ms,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    struct wp_account **out_account,
+    wp_error_t *err
+) {
+    if (!runtime || !out_account) {
+        return set_error(err, WP_ERR_INVALID_ARG, "runtime and out_account must not be null");
+    }
+    *out_account = nullptr;
+    wp_browser_cookie_list_t cookies{};
+    wp_status_t st = wp_browser_cdp_extract_cookies(
+        runtime, provider, cdp_http_url, timeout_ms, cancel_token, allocator, &cookies, err
+    );
+    if (st != WP_OK) return st;
+    return create_account_from_cookies(runtime, provider, &cookies, out_account, err);
+}
+
+wp_status_t wp_browser_account_from_login(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t browser_selector,
+    wp_str_view_t profile_id,
+    uint32_t timeout_ms,
+    int headless,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    struct wp_account **out_account,
+    wp_error_t *err
+) {
+    if (!runtime || !out_account) {
+        return set_error(err, WP_ERR_INVALID_ARG, "runtime and out_account must not be null");
+    }
+    *out_account = nullptr;
+    wp_browser_cookie_list_t cookies{};
+    wp_status_t st = wp_browser_login_interactive(
+        runtime,
+        provider,
+        browser_selector,
+        profile_id,
+        timeout_ms,
+        headless,
+        cancel_token,
+        allocator,
+        &cookies,
+        err
+    );
+    if (st != WP_OK) return st;
+    return create_account_from_cookies(runtime, provider, &cookies, out_account, err);
+}
+
 void wp_browser_profile_list_free(wp_browser_profile_list_t *list) {
     if (!list || !list->items) return;
     for (size_t i = 0; i < list->count; ++i) {

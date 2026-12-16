@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 
 use webaiprovider::sys::{
-    wp_allocator_t, wp_cancel_token_t, wp_error_t, wp_owned_str_t, wp_provider_type_t,
-    wp_runtime_t, wp_status_t, wp_str_view_t,
+    wp_account_t, wp_allocator_t, wp_cancel_token_t, wp_error_t, wp_owned_str_t,
+    wp_provider_type_t, wp_runtime_t, wp_status_t, wp_str_view_t,
 };
 
 #[repr(C)]
@@ -93,6 +93,40 @@ extern "C" {
         cancel_token: *mut wp_cancel_token_t,
         allocator: *const wp_allocator_t,
         out_cookies: *mut wp_browser_cookie_list_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+
+    pub fn wp_browser_account_from_browser(
+        runtime: *mut wp_runtime_t,
+        provider: wp_provider_type_t,
+        browser_selector: wp_str_view_t,
+        profile_id: wp_str_view_t,
+        allocator: *const wp_allocator_t,
+        out_account: *mut *mut wp_account_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+
+    pub fn wp_browser_account_from_cdp(
+        runtime: *mut wp_runtime_t,
+        provider: wp_provider_type_t,
+        cdp_http_url: wp_str_view_t,
+        timeout_ms: u32,
+        cancel_token: *mut wp_cancel_token_t,
+        allocator: *const wp_allocator_t,
+        out_account: *mut *mut wp_account_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+
+    pub fn wp_browser_account_from_login(
+        runtime: *mut wp_runtime_t,
+        provider: wp_provider_type_t,
+        browser_selector: wp_str_view_t,
+        profile_id: wp_str_view_t,
+        timeout_ms: u32,
+        headless: std::ffi::c_int,
+        cancel_token: *mut wp_cancel_token_t,
+        allocator: *const wp_allocator_t,
+        out_account: *mut *mut wp_account_t,
         err: *mut wp_error_t,
     ) -> wp_status_t;
 

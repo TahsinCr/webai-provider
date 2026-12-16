@@ -101,6 +101,40 @@ WP_API wp_status_t wp_browser_login_interactive(
     wp_error_t *err
 );
 
+WP_API wp_status_t wp_browser_account_from_browser(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t browser_selector,
+    wp_str_view_t profile_id,
+    const wp_allocator_t *allocator,
+    struct wp_account **out_account,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_browser_account_from_cdp(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t cdp_http_url,
+    uint32_t timeout_ms,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    struct wp_account **out_account,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_browser_account_from_login(
+    struct wp_runtime *runtime,
+    wp_provider_type_t provider,
+    wp_str_view_t browser_selector,
+    wp_str_view_t profile_id,
+    uint32_t timeout_ms,
+    int headless,
+    struct wp_cancel_token *cancel_token,
+    const wp_allocator_t *allocator,
+    struct wp_account **out_account,
+    wp_error_t *err
+);
+
 WP_API void wp_browser_profile_list_free(wp_browser_profile_list_t *list);
 WP_API void wp_browser_cookie_list_free(wp_browser_cookie_list_t *list);
 

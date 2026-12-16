@@ -120,6 +120,19 @@ def login_browser_session(
     return {c.name: c.value for c in extracted if c.value}
 
 
+def cdp_extract_cookies(
+    provider: str,
+    cdp_http_url: str,
+    *,
+    timeout: float = 10.0,
+) -> dict[str, str]:
+    ba = _require_browser_auth()
+    prov = CookieReader.provider_for_origin(provider)
+    timeout_ms = max(1000, int(timeout * 1000))
+    extracted = ba.cdp_extract_cookies(prov, cdp_http_url, timeout_ms=timeout_ms)
+    return {c.name: c.value for c in extracted if c.value}
+
+
 class CookieReader:
     @staticmethod
     def default_profile(browser: str | None = None) -> BrowserProfile | None:
@@ -171,6 +184,7 @@ __all__ = [
     "BrowserProfile",
     "CookieReader",
     "ProfileError",
+    "cdp_extract_cookies",
     "default_browser",
     "default_profile",
     "import_browser_session",

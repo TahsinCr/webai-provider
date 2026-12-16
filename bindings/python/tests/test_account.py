@@ -409,3 +409,17 @@ class AuthTests(unittest.TestCase):
         self.assertTrue(acc_a.same_session(acc_b))
         self.assertTrue(acc_a.same_session(payload_b))
         self.assertFalse(acc_a.same_session(acc_other))
+
+    def test_from_cdp_and_from_store_factories(self):
+        with patch(
+            "webaiprovider.accounts.importer.cdp_extract_cookies",
+            return_value={"__Secure-1PSID": "gem-cdp-tok"},
+        ):
+            cdp_acc = WebAIAccount.from_cdp("gemini", "http://127.0.0.1:9222", id="cdp-1")
+            self.assertEqual(cdp_acc.provider, "gemini")
+            self.assertEqual(cdp_acc.store().load()["__Secure-1PSID"], "gem-cdp-tok")
+
+        mem = MemoryCredentialStore({"sessionKey": "sk-mem-store"})
+        store_acc = WebAIAccount.from_store("claude", mem, id="store-1", name="Claude Store")
+        self.assertEqual(store_acc.provider, "claude")
+        self.assertEqual(store_acc.store().load()["sessionKey"], "sk-mem-store")

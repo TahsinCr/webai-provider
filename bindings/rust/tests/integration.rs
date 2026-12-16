@@ -916,4 +916,57 @@ fn sentinel_runtime_audio_types_and_browser_login_validation() {
         None
     )
     .is_err());
+
+    // Ergonomic `from_*` factories on Account / Client / AsyncClient & BrowserAuth extension traits.
+    use std::collections::BTreeMap;
+    use webaiprovider::{CredentialStore, MemoryCredentialStore, StoredAccount};
+    use webaiprovider_browser_auth::prelude::*;
+
+    let shared_acc = Account::from_shared_cookies(
+        ProviderType::ChatGPT,
+        [("__Secure-next-auth.session-token", "tok-shared")],
+    )
+    .unwrap();
+    assert_eq!(shared_acc.provider(), Some(ProviderType::ChatGPT));
+
+    let store = MemoryCredentialStore::new();
+    let mut cookies_map = BTreeMap::new();
+    cookies_map.insert("sessionKey".to_string(), "sk-ant-store".to_string());
+    store
+        .save(&StoredAccount {
+            provider: ProviderType::Claude,
+            id: "claude-work".to_string(),
+            name: "Claude Work".to_string(),
+            cookies: cookies_map,
+        })
+        .unwrap();
+    let store_acc = Account::from_store(&store, ProviderType::Claude, "claude-work").unwrap();
+    assert_eq!(store_acc.id(), "claude-work");
+    let store_client = Client::from_store(&store, ProviderType::Claude, "claude-work").unwrap();
+    assert_eq!(store_client.provider(), Some(ProviderType::Claude));
+    let async_store_client =
+        AsyncClient::from_store(&store, ProviderType::Claude, "claude-work").unwrap();
+    assert_eq!(async_store_client.provider(), Some(ProviderType::Claude));
+    assert!(Account::from_store(&store, ProviderType::Claude, "missing-id").is_err());
+
+    assert!(Account::from_browser(
+        ProviderType::ChatGPT,
+        Some("__nonexistent_wp_browser__"),
+        None
+    )
+    .is_err());
+    assert!(Client::from_browser(
+        ProviderType::ChatGPT,
+        Some("__nonexistent_wp_browser__"),
+        None
+    )
+    .is_err());
+    assert!(test_block_on(AsyncClient::from_login_async(
+        ProviderType::ChatGPT,
+        Some("__nonexistent_wp_browser__"),
+        None,
+        500,
+        true
+    ))
+    .is_err());
 }

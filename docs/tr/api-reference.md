@@ -100,22 +100,24 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_browser_list_profiles(browser, &out_profiles, &err)` · `wp_browser_profile_list_free(&list)`
 - `wp_browser_extract_cookies(provider, browser, &out_cookies, &err)` · `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &out_cookies, &err)`
 - `wp_browser_cdp_extract_cookies(rt, provider, cdp_http_url, timeout_ms, cancel_token, alloc, &out_cookies, &err)`
-- `wp_browser_login_interactive(rt, provider, browser_selector, profile_id, timeout_ms, headless, cancel_token, alloc, &out_cookies, &err)`
+- `wp_browser_login_interactive(...)` ve tek adımlı hesap yardımcıları `wp_browser_account_from_{browser,cdp,login}(...)`
 - `wp_browser_cookie_list_free(&list)`
 
 ### 2. Python (`webaiprovider` ve `webaiprovider-browser-auth`)
 
-- `WebAIAccount.from_browser(...)`, `WebAIAccount.from_login(...)`, `WebAIAccount.default_browser()`
+- `WebAIAccount.from_cookies(...)`, `from_browser(...)`, `from_cdp(...)`, `from_login(...)`, `from_store(...)`, `WebAIAccount.default_browser()`
 - İsteğe bağlı eklenti (`webaiprovider_browser_auth`): `has_native_addon()`, `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles()`, `extract_cookies()`, `extract_cookies_from_profile()`, `cdp_extract_cookies()`
 
 ### 3. Rust (`webaiprovider-browser-auth`)
 
 - **Senkron:** `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles(...)`, `extract_cookies(...)`, `extract_cookies_from_profile(...)`, `cdp_extract_cookies(...)`, `login_interactive(...)`
 - **Asenkron (motordan bağımsız):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(...)`, `login_interactive_async(...)`
+- **Tek Satır Uzantı Trait'leri (`use webaiprovider_browser_auth::prelude::*;`):** `Account` / `Client` / `AsyncClient` üzerinde `from_browser`, `from_cdp`, `from_login` (`_async` dahil), `default_browser` ile çekirdekte `from_shared_cookies` / `from_store` / `from_file`
 
 ### 4. Node.js (`@webaiprovider/browser-auth`)
 
 - `abiVersion()`, `BrowserProfile`, `BrowserCookie`, `listProfiles(browserSelector?): Promise`, `extractCookies(provider, browserSelector?, profileId?): Promise`, `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?): Promise`, `cdpExtractCookies(provider, cdpHttpUrl, timeoutMs?): Promise`, `loginInteractive(provider, options?): Promise`
+- **Tek Satır `webaiprovider` Yardımcıları:** `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
 
 [Yukarı dön](#konu-dizini)
 

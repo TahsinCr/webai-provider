@@ -1,6 +1,7 @@
 use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::mem::MaybeUninit;
+use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, OnceLock};
 
@@ -10,9 +11,10 @@ use crate::models::{
     DownloadedResource, MessageAction, ModelCatalog, ProjectInfo, ProjectOptions, ProjectPage,
     ResearchSession, Response, TranscriptionEvent, TranscriptionEventKind, TranscriptionResult,
 };
+use crate::store::{CredentialStore, FileCredentialStore};
 use crate::sys;
 
-use crate::error::{owned_str_to_string, str_view, view_to_string, ErrorGuard, Result};
+use crate::error::{owned_str_to_string, str_view, view_to_string, ErrorGuard, ErrorKind, Result, WebAIError};
 use crate::stream::{
     OperationState, ResearchStatus, StreamEvent, StreamEventKind, TimingSnapshot, ToolKind,
 };
@@ -188,6 +190,88 @@ impl Account {
                 is_active: true,
             },
         )
+    }
+
+    /// Create an account using the shared process-wide [`Runtime`] from any cookie iterator.
+    pub fn from_shared_cookies<I, K, V>(provider: ProviderType, cookies: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let rt = Runtime::shared()?;
+        Self::from_kv_iter(&rt, provider, cookies, &AccountOptions { is_active: true, ..Default::default() })
+    }
+
+    /// Create an account from an arbitrary cookie key/value iterator with explicit runtime & options.
+    pub fn from_kv_iter<I, K, V>(
+        runtime: &Runtime,
+        provider: ProviderType,
+        cookies: I,
+        options: &AccountOptions<'_>,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let owned: Vec<(String, String)> = cookies
+            .into_iter()
+            .map(|(k, v)| (k.as_ref().to_owned(), v.as_ref().to_owned()))
+            .collect();
+        let pairs: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        Self::with_options(runtime, provider, &pairs, options)
+    }
+
+    /// Load credentials from a [`CredentialStore`] and build an [`Account`] on the shared [`Runtime`].
+    pub fn from_store<S: CredentialStore + ?Sized>(
+        store: &S,
+        provider: ProviderType,
+        id: &str,
+    ) -> Result<Self> {
+        let rt = Runtime::shared()?;
+        Self::from_store_with_runtime(&rt, store, provider, id)
+    }
+
+    /// Load credentials from a [`CredentialStore`] onto an explicit [`Runtime`].
+    pub fn from_store_with_runtime<S: CredentialStore + ?Sized>(
+        runtime: &Runtime,
+        store: &S,
+        provider: ProviderType,
+        id: &str,
+    ) -> Result<Self> {
+        let stored = store.load(provider, id)?.ok_or_else(|| WebAIError {
+            status: sys::WP_ERR_PROFILE_SESSION_NOT_FOUND,
+            kind: ErrorKind::ProfileSessionNotFound,
+            code: "profile_session_not_found".to_string(),
+            provider: provider.as_str().to_string(),
+            http_status: 0,
+            retry_after_ms: None,
+            message_submitted: None,
+            capability: 0,
+            fatal: true,
+            message: format!("No stored session found for {}:{}", provider.as_str(), id),
+        })?;
+        let opts = AccountOptions {
+            id: Some(&stored.id),
+            name: (!stored.name.is_empty()).then_some(stored.name.as_str()),
+            is_active: true,
+        };
+        Self::from_kv_iter(
+            runtime,
+            provider,
+            stored.cookies.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            &opts,
+        )
+    }
+
+    /// Load credentials from a JSON credential file on disk (`FileCredentialStore`).
+    pub fn from_file(path: impl AsRef<Path>, provider: ProviderType, id: &str) -> Result<Self> {
+        let store = FileCredentialStore::new(path.as_ref().to_path_buf());
+        Self::from_store(&store, provider, id)
     }
 
     pub fn with_options(
@@ -1441,16 +1525,43 @@ impl Client {
         V: AsRef<str>,
     {
         let rt = Runtime::shared()?;
-        let owned: Vec<(String, String)> = cookies
-            .into_iter()
-            .map(|(k, v)| (k.as_ref().to_owned(), v.as_ref().to_owned()))
-            .collect();
-        let pairs: Vec<(&str, &str)> = owned
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let acc = Account::from_cookies(&rt, provider, &pairs)?;
+        let acc = Account::from_kv_iter(
+            &rt,
+            provider,
+            cookies,
+            &AccountOptions {
+                is_active: true,
+                ..Default::default()
+            },
+        )?;
         Self::create_with_options(&rt, &acc, options)
+    }
+
+    /// Create a [`Client`] directly from a [`CredentialStore`] entry using the shared [`Runtime`].
+    pub fn from_store<S: CredentialStore + ?Sized>(
+        store: &S,
+        provider: ProviderType,
+        id: &str,
+    ) -> Result<Self> {
+        Self::from_store_with_options(store, provider, id, &ClientOptions::default())
+    }
+
+    /// Create a [`Client`] from a [`CredentialStore`] entry with custom [`ClientOptions`].
+    pub fn from_store_with_options<S: CredentialStore + ?Sized>(
+        store: &S,
+        provider: ProviderType,
+        id: &str,
+        options: &ClientOptions,
+    ) -> Result<Self> {
+        let rt = Runtime::shared()?;
+        let acc = Account::from_store_with_runtime(&rt, store, provider, id)?;
+        Self::create_with_options(&rt, &acc, options)
+    }
+
+    /// Create a [`Client`] directly from a JSON credential file (`FileCredentialStore`).
+    pub fn from_file(path: impl AsRef<Path>, provider: ProviderType, id: &str) -> Result<Self> {
+        let store = FileCredentialStore::new(path.as_ref().to_path_buf());
+        Self::from_store(&store, provider, id)
     }
 
     pub fn create(runtime: &Runtime, account: &Account) -> Result<Self> {

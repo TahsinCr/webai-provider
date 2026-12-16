@@ -205,6 +205,46 @@ class WebAIAccount:
         )
         return cls.from_cookies(provider_type, cookies, id=id, name=name)
 
+    @classmethod
+    def from_cdp(
+        cls,
+        provider: WebAIProviderType | str,
+        cdp_url: str,
+        *,
+        timeout: float = 10.0,
+        id: str | None = None,
+        name: str | None = None,
+    ) -> WebAIAccount:
+        """Create an account by extracting cookies from a local Chromium CDP endpoint."""
+        from .importer import cdp_extract_cookies
+
+        provider_type = WebAIProviderType.parse(provider)
+        cookies = cdp_extract_cookies(provider_type.value, cdp_url, timeout=timeout)
+        return cls.from_cookies(provider_type, cookies, id=id, name=name)
+
+    @classmethod
+    def from_store(
+        cls,
+        provider: WebAIProviderType | str,
+        store: CredentialStore | Path | str,
+        *,
+        id: str | None = None,
+        name: str | None = None,
+    ) -> WebAIAccount:
+        """Create an account backed by an existing credential store or session file path."""
+        import uuid
+
+        provider_type = WebAIProviderType.parse(provider)
+        resolved: CredentialStore = (
+            store if isinstance(store, CredentialStore) else FileCredentialStore(store)
+        )
+        return cls(
+            id=id or str(uuid.uuid4()),
+            provider=provider_type.value,
+            credentials=resolved,
+            name=name or f"{provider_type.value.capitalize()} Account",
+        )
+
     @staticmethod
     def default_browser() -> str | None:
         """Return the canonical name of the OS default browser, or None if unknown."""

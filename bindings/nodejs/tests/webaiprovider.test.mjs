@@ -231,6 +231,14 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
   });
   const loadedMem = await mem.load("chatgpt", "acc-1");
   assert.equal(loadedMem.cookies["__Secure-next-auth.session-token"], "tok-mem");
+  const accFromMem = await wp.Account.fromStore(mem, "chatgpt", "acc-1");
+  assert.equal(accFromMem.id, "acc-1");
+  assert.equal(accFromMem.provider, "chatgpt");
+  const provFromMem = await wp.WebAIProvider.fromStore(mem, "chatgpt", "acc-1", { open: false });
+  assert.equal(provFromMem.account.id, "acc-1");
+  await assert.rejects(wp.Account.fromStore(mem, "chatgpt", "missing"), wp.ProfileSessionNotFoundError);
+  const directCookieAcc = wp.Account.fromCookies("claude", [{ name: "sessionKey", value: "sk-1" }]);
+  assert.equal(directCookieAcc.provider, "claude");
   assert.equal((await mem.list("chatgpt")).length, 1);
   assert.equal(await mem.delete("chatgpt", "acc-1"), true);
 

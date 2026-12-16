@@ -108,13 +108,16 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `wp_browser_extract_cookies(provider, browser, &out_cookies, &err)` · `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &out_cookies, &err)`
 - `wp_browser_cdp_extract_cookies(rt, provider, cdp_http_url, timeout_ms, cancel_token, alloc, &out_cookies, &err)`
 - `wp_browser_login_interactive(rt, provider, browser_selector, profile_id, timeout_ms, headless, cancel_token, alloc, &out_cookies, &err)`
+- One-shot `wp_account_t*` builders: `wp_browser_account_from_browser(...)`, `wp_browser_account_from_cdp(...)`, `wp_browser_account_from_login(...)`
 - `wp_browser_cookie_list_free(&list)`
 
 ### 2. Python (`webaiprovider` & `webaiprovider-browser-auth`)
 
 - High-level `WebAIAccount` helpers:
   - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None)`
+  - `WebAIAccount.from_cdp(provider, cdp_url, *, timeout=10.0, id=None, name=None)`
   - `WebAIAccount.from_login(provider, *, browser=None, timeout=300.0, id=None, name=None)`
+  - `WebAIAccount.from_store(provider, store, *, id=None, name=None)`
   - `WebAIAccount.default_browser() -> str | None`
 - Optional add-on package `webaiprovider_browser_auth`:
   - `has_native_addon() -> bool`, `abi_version() -> int`
@@ -126,7 +129,9 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `abi_version() -> u32`
 - Structs: `BrowserProfile { family, browser, id, name, cookies_path, key_file_path }`, `BrowserCookie { name, value, domain, path, expires_unix, secure }`
 - **Sync:** `list_profiles(Option<&str>)`, `extract_cookies(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`, `login_interactive(&Runtime, ProviderType, Option<&str>, Option<&str>, u32, bool, Option<&CancelToken>)`
-- **Async (runtime-agnostic):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`, `login_interactive_async(...)`
+- Extension traits (`use webaiprovider_browser_auth::prelude::*;`):
+  - `BrowserAccountExt` on `Account`: `default_browser()`, `from_browser`, `from_browser_with_runtime`, `from_cdp`, `from_login` (plus `_async` variants)
+  - `BrowserClientExt` on `Client` & `AsyncClient` + `BrowserAsyncClientExt`: `from_browser`, `from_cdp`, `from_login`, `from_*_async` (alongside core `Account::{from_shared_cookies,from_store,from_file}`)
 
 ### 4. Node.js (`@webaiprovider/browser-auth`)
 
@@ -137,6 +142,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - `extractCookiesFromProfile(provider: number | string, family: string, cookiesPath: string, keyFilePath?: string): Promise<BrowserCookie[]>`
 - `cdpExtractCookies(provider: number | string, cdpHttpUrl: string, timeoutMs?: number): Promise<BrowserCookie[]>`
 - `loginInteractive(provider: number | string, options?: LoginInteractiveOptions): Promise<BrowserCookie[]>`
+- One-line factories directly on core `Account` and `WebAIProvider` (lazily requiring `@webaiprovider/browser-auth`): `Account.from{Cookies,Store,Browser,Cdp,Login}`, `Account.defaultBrowser()`, `WebAIProvider.from{Store,Browser,Cdp,Login}`
 
 [Back to top](#contents)
 

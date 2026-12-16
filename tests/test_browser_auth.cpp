@@ -252,48 +252,50 @@ void test_cdp_extraction() {
     uint16_t port = ntohs(addr.sin_port);
 
     std::thread srv([lfd, port]() {
-        // 1. HTTP /json/version
-        {
-            int fd = ::accept(lfd, nullptr, nullptr);
-            char buf[2048]{};
-            ::recv(fd, buf, sizeof(buf), 0);
-            std::string body = R"({"webSocketDebuggerUrl":"ws://127.0.0.1:)" + std::to_string(port) +
-                               R"(/devtools/browser/1"})";
-            std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-                               std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
-            ::send(fd, resp.data(), resp.size(), MSG_NOSIGNAL);
-            ::close(fd);
-        }
-        // 2. WebSocket handshake + single CDP response frame
-        {
-            int fd = ::accept(lfd, nullptr, nullptr);
-            std::string hdrs;
-            char tmp[1024];
-            while (hdrs.find("\r\n\r\n") == std::string::npos) {
-                ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
-                if (n <= 0) break;
-                hdrs.append(tmp, static_cast<size_t>(n));
+        for (int round = 0; round < 2; ++round) {
+            // 1. HTTP /json/version
+            {
+                int fd = ::accept(lfd, nullptr, nullptr);
+                char buf[2048]{};
+                ::recv(fd, buf, sizeof(buf), 0);
+                std::string body = R"({"webSocketDebuggerUrl":"ws://127.0.0.1:)" + std::to_string(port) +
+                                   R"(/devtools/browser/1"})";
+                std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                   std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                ::send(fd, resp.data(), resp.size(), MSG_NOSIGNAL);
+                ::close(fd);
             }
-            size_t kpos = hdrs.find("Sec-WebSocket-Key: ");
-            assert(kpos != std::string::npos);
-            kpos += 19;
-            size_t kend = hdrs.find("\r\n", kpos);
-            std::string key = hdrs.substr(kpos, kend - kpos);
-            std::string upg = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
-                              compute_ws_accept(key) + "\r\n\r\n";
-            ::send(fd, upg.data(), upg.size(), MSG_NOSIGNAL);
+            // 2. WebSocket handshake + single CDP response frame
+            {
+                int fd = ::accept(lfd, nullptr, nullptr);
+                std::string hdrs;
+                char tmp[1024];
+                while (hdrs.find("\r\n\r\n") == std::string::npos) {
+                    ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+                    if (n <= 0) break;
+                    hdrs.append(tmp, static_cast<size_t>(n));
+                }
+                size_t kpos = hdrs.find("Sec-WebSocket-Key: ");
+                assert(kpos != std::string::npos);
+                kpos += 19;
+                size_t kend = hdrs.find("\r\n", kpos);
+                std::string key = hdrs.substr(kpos, kend - kpos);
+                std::string upg = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+                                  compute_ws_accept(key) + "\r\n\r\n";
+                ::send(fd, upg.data(), upg.size(), MSG_NOSIGNAL);
 
-            // Read masked client request frame header + mask + payload
-            uint8_t rbuf[512]{};
-            ::recv(fd, rbuf, sizeof(rbuf), 0);
+                // Read masked client request frame header + mask + payload
+                uint8_t rbuf[512]{};
+                ::recv(fd, rbuf, sizeof(rbuf), 0);
 
-            send_ws_text_frame(
-                fd,
-                R"({"id":1,"result":{"cookies":[{"name":"sessionKey","value":"sk-cdp-1","domain":".claude.ai","path":"/","expires":1893456000,"secure":true},{"name":"x","value":"y","domain":".other.org"}]}})"
-            );
-            // Wait briefly for close or recv cleanly
-            ::recv(fd, rbuf, sizeof(rbuf), 0);
-            ::close(fd);
+                send_ws_text_frame(
+                    fd,
+                    R"({"id":1,"result":{"cookies":[{"name":"sessionKey","value":"sk-cdp-1","domain":".claude.ai","path":"/","expires":1893456000,"secure":true},{"name":"x","value":"y","domain":".other.org"}]}})"
+                );
+                // Wait briefly for close or recv cleanly
+                ::recv(fd, rbuf, sizeof(rbuf), 0);
+                ::close(fd);
+            }
         }
     });
 
@@ -337,6 +339,26 @@ void test_cdp_extraction() {
     assert(std::string_view(cdp_cookies.items[0].value.data, cdp_cookies.items[0].value.len) ==
            "sk-cdp-1");
     wp_browser_cookie_list_free(&cdp_cookies);
+
+    wp_account_t *cdp_acc = nullptr;
+    assert(
+        wp_browser_account_from_cdp(
+            rt, WP_PROVIDER_CLAUDE, wp_str_view_t{cdp_url.data(), cdp_url.size()}, 5000, nullptr,
+            nullptr, &cdp_acc, &err
+        ) == WP_OK
+    );
+    assert(cdp_acc != nullptr);
+    assert(wp_account_provider(cdp_acc) == WP_PROVIDER_CLAUDE);
+    wp_account_destroy(cdp_acc);
+
+    wp_account_t *bad_acc = nullptr;
+    assert(
+        wp_browser_account_from_browser(
+            rt, WP_PROVIDER_CHATGPT, wp_str_view_t{"__nonexistent_browser__", 23}, {nullptr, 0},
+            nullptr, &bad_acc, &err
+        ) != WP_OK
+    );
+    assert(bad_acc == nullptr);
 
     wp_runtime_destroy(rt);
     wp_error_reset(&err);

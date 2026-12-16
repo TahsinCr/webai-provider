@@ -1,3 +1,4 @@
+import type { CredentialStore } from "./store";
 import type { EventEmitter } from "node:events";
 import type {
   AttachmentInfo,
@@ -173,13 +174,65 @@ export class CancelToken {
   isCancelled(): boolean;
 }
 
+export interface AccountFromCookiesOptions {
+  runtime?: Runtime;
+  id?: string;
+  name?: string;
+  isActive?: boolean;
+}
+
+export interface AccountFromBrowserOptions extends AccountFromCookiesOptions {
+  browser?: string;
+  profile?: string;
+}
+
+export interface AccountFromCdpOptions extends AccountFromCookiesOptions {
+  timeoutMs?: number;
+}
+
+export interface AccountFromLoginOptions extends AccountFromBrowserOptions {
+  timeoutMs?: number;
+  headless?: boolean;
+}
+
 export class Account {
   constructor(
     runtime: Runtime,
     provider: string | number,
-    cookies: Record<string, string>,
+    cookies:
+      | Record<string, string>
+      | Array<{ name: string; value: string }>
+      | Map<string, string>,
     options?: { id?: string; name?: string; isActive?: boolean }
   );
+  static fromCookies(
+    provider: string | number,
+    cookies:
+      | Record<string, string>
+      | Array<{ name: string; value: string }>
+      | Map<string, string>,
+    options?: AccountFromCookiesOptions
+  ): Account;
+  static fromStore(
+    storeOrPath: CredentialStore | string,
+    provider: string | number,
+    id: string,
+    options?: AccountFromCookiesOptions
+  ): Promise<Account>;
+  static defaultBrowser(): Promise<string | null>;
+  static fromBrowser(
+    provider: string | number,
+    options?: AccountFromBrowserOptions
+  ): Promise<Account>;
+  static fromCdp(
+    provider: string | number,
+    cdpHttpUrl: string,
+    options?: AccountFromCdpOptions
+  ): Promise<Account>;
+  static fromLogin(
+    provider: string | number,
+    options?: AccountFromLoginOptions
+  ): Promise<Account>;
   readonly id: string;
   readonly provider: string;
   sessionFingerprint(): string;
@@ -357,6 +410,25 @@ export class WebAIProvider extends EventEmitter {
     provider: string | number,
     cookies: Record<string, string> | Account,
     options?: ProviderOptions
+  ): Promise<WebAIProvider>;
+  static fromBrowser(
+    provider: string | number,
+    options?: ProviderOptions & AccountFromBrowserOptions & { open?: boolean }
+  ): Promise<WebAIProvider>;
+  static fromCdp(
+    provider: string | number,
+    cdpHttpUrl: string,
+    options?: ProviderOptions & AccountFromCdpOptions & { open?: boolean }
+  ): Promise<WebAIProvider>;
+  static fromLogin(
+    provider: string | number,
+    options?: ProviderOptions & AccountFromLoginOptions & { open?: boolean }
+  ): Promise<WebAIProvider>;
+  static fromStore(
+    storeOrPath: CredentialStore | string,
+    provider: string | number,
+    id: string,
+    options?: ProviderOptions & AccountFromCookiesOptions & { open?: boolean }
   ): Promise<WebAIProvider>;
   open(): Promise<void>;
   close(): Promise<void>;

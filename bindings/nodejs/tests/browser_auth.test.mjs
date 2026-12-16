@@ -7,6 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import * as browserAuth from "../browser-auth/index.js";
+import * as wp from "../webaiprovider/index.js";
 
 function makeWsFrame(text) {
   const payload = Buffer.from(text, "utf8");
@@ -102,16 +103,31 @@ test("Node-API browser-auth extracts cookies via loopback CDP WebSocket", async 
     assert.equal(cookies.length, 1);
     assert.equal(cookies[0].name, "sso");
     assert.equal(cookies[0].value, "grok-cdp-node");
+
+    const cdpAcc = await wp.Account.fromCdp("grok", `http://127.0.0.1:${port}`, { timeoutMs: 5000 });
+    assert.equal(cdpAcc.provider, "grok");
+    const cdpProvider = await wp.WebAIProvider.fromCdp("grok", `http://127.0.0.1:${port}`, {
+      timeoutMs: 5000,
+      open: false,
+    });
+    assert.equal(cdpProvider.provider(), "grok");
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("Node-API browser-auth loginInteractive rejects cleanly on missing browser", async () => {
+test("Node-API browser-auth loginInteractive & Account.fromLogin reject cleanly on missing browser", async () => {
   await assert.rejects(
     browserAuth.loginInteractive("chatgpt", {
       browserSelector: "nonexistent-browser-xyz",
+      timeoutMs: 500,
+      headless: true,
+    })
+  );
+  await assert.rejects(
+    wp.Account.fromLogin("chatgpt", {
+      browser: "nonexistent-browser-xyz",
       timeoutMs: 500,
       headless: true,
     })

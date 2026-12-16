@@ -394,41 +394,31 @@ except ProfileKeyringError:
 #### 3. Rust (`webaiprovider-browser-auth`)
 
 ```rust
-use webaiprovider::{Account, ProviderType, Runtime};
-use webaiprovider_browser_auth::{extract_cookies, extract_cookies_async, list_profiles};
+use webaiprovider::{Account, ProviderType};
+use webaiprovider_browser_auth::prelude::*;
 
-// Senkron:
-let profiles = list_profiles(Some("firefox"))?;
-let extracted = extract_cookies(ProviderType::ChatGPT, Some("firefox"), None)?;
-let pairs: Vec<(&str, &str)> = extracted
-    .iter()
-    .map(|c| (c.name.as_str(), c.value.as_str()))
-    .collect();
-
-let rt = Runtime::new()?;
-let account = Account::from_cookies(&rt, ProviderType::ChatGPT, &pairs)?;
+// Tek satırda Account / Client / AsyncClient (BrowserAuth trait'leri üzerinden):
+let account = Account::from_browser(ProviderType::ChatGPT, Some("firefox"), None)?;
+let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), None)?;
 
 // Asenkron (motordan bağımsız):
-// let extracted = extract_cookies_async(ProviderType::ChatGPT, Some("firefox"), None).await?;
+// let account = Account::from_browser_async(ProviderType::ChatGPT, Some("firefox"), None).await?;
+// let async_client = AsyncClient::from_browser_async(ProviderType::ChatGPT, Some("firefox"), None).await?;
 ```
 
-Ayrıca `extract_cookies_from_profile`, `list_profiles_async` ve `extract_cookies_from_profile_async` de sunulur.
+Ayrıca `extract_cookies_from_profile`, `default_browser`, `from_cdp`, `from_login` ile çekirdek içinde `Account::from_store` / `Client::from_store` / `AsyncClient::from_store` da sunulur.
 
-#### 4. Node.js (`@webaiprovider/browser-auth`)
+#### 4. Node.js (`webaiprovider` ve `@webaiprovider/browser-auth`)
 
 ```js
-import { Account, ProviderType, Runtime } from "webaiprovider";
-import { extractCookies, listProfiles } from "@webaiprovider/browser-auth";
+import { Account, ProviderType, WebAIProvider } from "webaiprovider";
 
-const profiles = await listProfiles("firefox");
-const extracted = await extractCookies(ProviderType.ChatGPT, "firefox");
-const cookieMap = Object.fromEntries(extracted.map((c) => [c.name, c.value]));
-
-const runtime = new Runtime(0);
-const account = new Account(runtime, ProviderType.ChatGPT, cookieMap);
+// Tek satırda Account veya açık WebAIProvider (@webaiprovider/browser-auth paketini dinamik yükler):
+const account = await Account.fromBrowser(ProviderType.ChatGPT, { browser: "firefox" });
+await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, { browser: "firefox" });
 ```
 
-Ayrıca `abiVersion()` ve `extractCookiesFromProfile(provider, family, cookiesPath, keyFilePath?)` dışa aktarılır.
+Ayrıca `Account.fromCookies`, `Account.fromStore`, `Account.fromCdp`, `Account.fromLogin`, `Account.defaultBrowser` ve eşlenik `WebAIProvider.fromStore` / `fromCdp` / `fromLogin` metotları da dışa aktarılır.
 
 ### Canlı CDP Çerez Okuma ve Etkileşimli Giriş
 
@@ -436,20 +426,20 @@ Disk üzerindeki çerez şifresi çözülemediğinde (ör. Windows v20 App-Bound
 
 - **C (`browser_auth.h`):**
   ```c
-  wp_browser_cdp_extract_cookies(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("http://127.0.0.1:9222"),
-                                 10000, cancel_tok, NULL, &cdp_cookies, &err);
-
-  /* Veya C üzerinden doğrudan etkileşimli tarayıcı oturum penceresi aç: */
-  wp_browser_login_interactive(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("chrome"), WP_STR_LIT(""),
-                               120000, 0, cancel_tok, NULL, &login_cookies, &err);
+  /* Çerezleri doğrudan hazır wp_account_t* nesnesine dönüştür: */
+  wp_account_t *acc = NULL;
+  wp_browser_account_from_cdp(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("http://127.0.0.1:9222"),
+                              10000, cancel_tok, NULL, &acc, &err);
+  wp_browser_account_from_login(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("chrome"), WP_STR_LIT(""),
+                                120000, 0, cancel_tok, NULL, &acc, &err);
   ```
 - **Python (`webaiprovider` ve `webaiprovider_browser_auth`):**
-  - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` altta `webaiprovider_browser_auth.login_interactive(...)` ile geçici bir tarayıcı profili açıp etkileşimli oturum sonrasında çerezleri alır.
-  - Veya doğrudan `webaiprovider_browser_auth.cdp_extract_cookies(provider, "http://127.0.0.1:9222", timeout_ms=10000)`.
+  - `WebAIAccount.from_login(...)` etkileşimli giriş penceresi açıp doğrudan `WebAIAccount` döner.
+  - `WebAIAccount.from_cdp(provider, "http://127.0.0.1:9222")` yerel CDP ucundan çerez alıp `WebAIAccount` oluşturur.
 - **Rust (`webaiprovider-browser-auth`):**
-  `cdp_extract_cookies(&rt, ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None)?` ve `login_interactive(&rt, ProviderType::ChatGPT, Some("chrome"), None, 120_000, false, None)?` *(ayrıca `cdp_extract_cookies_async` / `login_interactive_async`)*.
-- **Node.js (`@webaiprovider/browser-auth`):**
-  `await cdpExtractCookies(ProviderType.ChatGPT, "http://127.0.0.1:9222", 10_000)` ve `await loginInteractive(ProviderType.ChatGPT, { browserSelector: "chrome", timeoutMs: 120_000, headless: false })`.
+  `use webaiprovider_browser_auth::prelude::*;` ile `Account::from_cdp(...)`, `Client::from_login(...)` ve `AsyncClient::from_login_async(...).await`.
+- **Node.js (`webaiprovider` ve `@webaiprovider/browser-auth`):**
+  `await Account.fromCdp(...)` ve `await WebAIProvider.fromLogin(...)`.
 
 [Yukarı dön](#konu-dizini)
 

@@ -560,6 +560,34 @@ impl AsyncClient {
         Ok(Client::from_cookies_with_options(provider, cookies, options)?.into_async())
     }
 
+    /// Create an [`AsyncClient`] directly from a [`crate::CredentialStore`] entry.
+    pub fn from_store<S: crate::CredentialStore + ?Sized>(
+        store: &S,
+        provider: ProviderType,
+        id: &str,
+    ) -> Result<Self> {
+        Ok(Client::from_store(store, provider, id)?.into_async())
+    }
+
+    /// Create an [`AsyncClient`] from a [`crate::CredentialStore`] entry with custom options.
+    pub fn from_store_with_options<S: crate::CredentialStore + ?Sized>(
+        store: &S,
+        provider: ProviderType,
+        id: &str,
+        options: &ClientOptions,
+    ) -> Result<Self> {
+        Ok(Client::from_store_with_options(store, provider, id, options)?.into_async())
+    }
+
+    /// Create an [`AsyncClient`] directly from a JSON credential file (`FileCredentialStore`).
+    pub fn from_file(
+        path: impl AsRef<std::path::Path>,
+        provider: ProviderType,
+        id: &str,
+    ) -> Result<Self> {
+        Ok(Client::from_file(path, provider, id)?.into_async())
+    }
+
     pub fn from_shared(client: Arc<Client>) -> Self {
         Self { inner: client }
     }

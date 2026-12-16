@@ -3,7 +3,11 @@
 const path = require("node:path");
 const { existsSync } = require("node:fs");
 const { EventEmitter } = require("node:events");
-const { translateNativeError } = require("./errors");
+const {
+  ProfileDependencyError,
+  ProfileSessionNotFoundError,
+  translateNativeError,
+} = require("./errors");
 const {
   safeParseJson,
   Response,
@@ -331,18 +335,106 @@ class CancelToken {
   }
 }
 
+function loadBrowserAuthAddon() {
+  try {
+    return require("@webaiprovider/browser-auth");
+  } catch {
+    const sibling = path.resolve(__dirname, "..", "browser-auth", "index.js");
+    if (existsSync(sibling)) return require(sibling);
+    throw new ProfileDependencyError(
+      "Install '@webaiprovider/browser-auth' for browser profile, CDP, and interactive login support.",
+      { status: 403, code: "profile_dependency" }
+    );
+  }
+}
+
+function cookiesToRecord(input) {
+  if (Array.isArray(input)) {
+    const out = {};
+    for (const c of input) {
+      if (c && c.name && c.value !== undefined && c.value !== "") {
+        out[String(c.name)] = String(c.value);
+      }
+    }
+    return out;
+  }
+  if (input instanceof Map) {
+    const out = {};
+    for (const [k, v] of input.entries()) {
+      if (k && v !== undefined && v !== "") out[String(k)] = String(v);
+    }
+    return out;
+  }
+  return input && typeof input === "object" ? input : {};
+}
+
 class Account {
   constructor(runtime, provider, cookies, options = {}) {
     this._handle = wrapSync(() =>
       native.accountCreate(
         runtime._handle,
         provider,
-        cookies,
+        cookiesToRecord(cookies),
         options.id ?? "",
         options.name ?? "",
         options.isActive ?? true
       )
     )();
+  }
+  static fromCookies(provider, cookies, options = {}) {
+    const rt = options.runtime || Runtime.shared();
+    return new Account(rt, provider, cookies, options);
+  }
+  static async fromStore(storeOrPath, provider, id, options = {}) {
+    const store =
+      typeof storeOrPath === "string" ? new FileCredentialStore(storeOrPath) : storeOrPath;
+    const providerKey =
+      typeof provider === "number" ? native.providerName(provider) : String(provider).toLowerCase();
+    const found = await store.load(providerKey, id);
+    if (!found) {
+      throw new ProfileSessionNotFoundError(
+        `No stored session found for ${providerKey}:${id}`,
+        { status: 402, code: "profile_session_not_found", provider: providerKey }
+      );
+    }
+    return Account.fromCookies(provider, found.cookies, {
+      ...options,
+      id: options.id ?? found.id,
+      name: options.name ?? (found.name || undefined),
+    });
+  }
+  static async defaultBrowser() {
+    const ba = loadBrowserAuthAddon();
+    const profiles = await ba.listProfiles();
+    return profiles[0]?.browser ?? null;
+  }
+  static async fromBrowser(provider, options = {}) {
+    const ba = loadBrowserAuthAddon();
+    const extracted = await ba.extractCookies(
+      provider,
+      options.browser ?? "",
+      options.profile ?? ""
+    );
+    return Account.fromCookies(provider, extracted, options);
+  }
+  static async fromCdp(provider, cdpHttpUrl, options = {}) {
+    const ba = loadBrowserAuthAddon();
+    const extracted = await ba.cdpExtractCookies(
+      provider,
+      cdpHttpUrl,
+      options.timeoutMs ?? 10000
+    );
+    return Account.fromCookies(provider, extracted, options);
+  }
+  static async fromLogin(provider, options = {}) {
+    const ba = loadBrowserAuthAddon();
+    const extracted = await ba.loginInteractive(provider, {
+      browserSelector: options.browser ?? "",
+      profileId: options.profile ?? "",
+      timeoutMs: options.timeoutMs ?? 120000,
+      headless: Boolean(options.headless),
+    });
+    return Account.fromCookies(provider, extracted, options);
   }
   get id() {
     return native.accountInfo(this._handle).id;
@@ -1074,6 +1166,32 @@ class WebAIProvider extends EventEmitter {
     const instance = WebAIProvider.create(provider, cookies, options);
     await instance.open();
     return instance;
+  }
+
+  static async _finishFactory(provider, account, options = {}) {
+    return options.open === false
+      ? WebAIProvider.create(provider, account, options)
+      : WebAIProvider.open(provider, account, options);
+  }
+
+  static async fromBrowser(provider, options = {}) {
+    const account = await Account.fromBrowser(provider, options);
+    return WebAIProvider._finishFactory(provider, account, options);
+  }
+
+  static async fromCdp(provider, cdpHttpUrl, options = {}) {
+    const account = await Account.fromCdp(provider, cdpHttpUrl, options);
+    return WebAIProvider._finishFactory(provider, account, options);
+  }
+
+  static async fromLogin(provider, options = {}) {
+    const account = await Account.fromLogin(provider, options);
+    return WebAIProvider._finishFactory(provider, account, options);
+  }
+
+  static async fromStore(storeOrPath, provider, id, options = {}) {
+    const account = await Account.fromStore(storeOrPath, provider, id, options);
+    return WebAIProvider._finishFactory(provider, account, options);
   }
 
   async open() {
