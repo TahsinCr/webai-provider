@@ -10,12 +10,13 @@ from enum import Enum
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 
-from .accounts.status import SessionState, SessionStatus
 from .core.state import LifecycleState
 from .core.types import OperationContext
 from .errors import WebAIProviderError
 
 if TYPE_CHECKING:
+    from flowevent import EventEnvelope
+
     from .accounts.account import WebAIAccount
     from .resources.model.model import ModelCatalog
 
@@ -190,12 +191,6 @@ class BaseWebAIProvider(ABC, Generic[_ChatsT, _ProjectsT, _ModelsT]):
             marker.active = False
             _ACTIVE_OPERATIONS.reset(token)
 
-    def _active_transport(self) -> Any | None:
-        return None
-
-    def _session_status(self) -> SessionStatus:
-        return SessionStatus(SessionState.UNKNOWN, reason="not_implemented")
-
     def _invalidate_project_cache(self, project_id: str) -> None:
         del project_id
 
@@ -228,6 +223,104 @@ class BaseWebAIProvider(ABC, Generic[_ChatsT, _ProjectsT, _ModelsT]):
         from .resources.model.types import _model_refs_from_catalog
 
         self.models._prime(_model_refs_from_catalog(self.id, catalog))
+
+    def _next_event_envelope(
+        self,
+        seq: int,
+        name: str,
+        *,
+        operation_id: str | None = None,
+        resource_id: str | None = None,
+        payload: object | None = None,
+    ) -> EventEnvelope[str]:
+        from flowevent import EventEnvelope
+
+        return EventEnvelope(
+            event=name,
+            correlation_id=operation_id,
+            source=self.id,
+            metadata={
+                "account_id": self.account_id,
+                "resource_id": resource_id,
+                "sequence": seq,
+                "payload": payload,
+            },
+        )
+
+    def _begin_open_transition(self, *, reuse_open: bool = False) -> bool:
+        if reuse_open and self._opened:
+            return False
+        if self.lifecycle_state == LifecycleState.CLOSE_FAILED:
+            raise WebAIProviderError("Provider cleanup failed; call close() again before reopening")
+        if self.closed or self.closing:
+            raise WebAIProviderError("A closed provider cannot be reopened")
+        if self._opened:
+            return False
+        self.lifecycle.transition(LifecycleState.OPENING)
+        return True
+
+    def _transition_opened(self) -> None:
+        self._opened = True
+        self.lifecycle.transition(LifecycleState.OPEN)
+
+    def _transition_open_failed(self) -> None:
+        self.lifecycle.transition(LifecycleState.OPEN_FAILED)
+
+    def _transition_close_failed(self) -> None:
+        if self.lifecycle.can_transition(LifecycleState.CLOSE_FAILED):
+            self.lifecycle.transition(LifecycleState.CLOSE_FAILED)
+
+    def _transition_closed(self) -> None:
+        if self.lifecycle.can_transition(LifecycleState.CLOSED):
+            self.lifecycle.transition(LifecycleState.CLOSED)
+
+    def _build_send_prep_context(self, operation: Any) -> OperationContext:
+        return self._new_context(
+            "chat.send.prepare",
+            operation_id=getattr(operation, "operation_id", None),
+            resource_id=operation.chat.remote_id or operation.chat.id,
+            operation=operation,
+            prompt=operation.message.content,
+            model=operation.message.model,
+            attachments=tuple(operation.message.attachments),
+            parameters={"chat": operation.chat, "message": operation.message},
+        )
+
+    def _apply_conversation_bound(
+        self, operation: Any, event: Any, send_lock: Any
+    ) -> tuple[bool, bool]:
+        had_remote_id = bool(operation.chat.remote_id)
+        operation.chat.remote_id = event.conversation_id
+        self._bind_send_lock(event.conversation_id, send_lock)
+        chat_metadata = getattr(operation.chat, "metadata", None)
+        was_pending_branch = (
+            isinstance(chat_metadata, dict)
+            and chat_metadata.pop("pending_branch", None) is not None
+        )
+        cid = event.conversation_id
+        return (
+            bool(
+                cid and not operation.chat.temporary and (not had_remote_id or was_pending_branch)
+            ),
+            bool(not had_remote_id and cid),
+        )
+
+    def _cached_verified_catalog(self, fingerprint: str | None) -> ModelCatalog | None:
+        from .resources.model.model import ModelCatalog
+
+        cached = self.account._get_verified_session(fingerprint, ttl=300.0)
+        return cached if isinstance(cached, ModelCatalog) else None
+
+    def _store_verified_catalog(self, fingerprint: str | None, catalog: ModelCatalog) -> None:
+        self._prime_models(catalog)
+        if fingerprint:
+            self.account._set_verified_session(fingerprint, catalog)
+
+    def _apply_native_audio_limits(self, provider_name: str, raw_limits: str) -> None:
+        if hasattr(self, "audio") and hasattr(self.audio, "_limits"):
+            from ._native import parse_audio_limits
+
+            self.audio._limits = parse_audio_limits(provider_name, raw_limits)
 
     def _validate_tool(self, tool: Any, *, tool_timeout: float | None = None) -> None:
         import math
@@ -270,8 +363,10 @@ def _provider_class(provider_type: WebAIProviderType, *, asynchronous: bool):
         WebAIProviderType.GEMINI: "Gemini",
         WebAIProviderType.GROK: "Grok",
     }
-    module_name = "async_provider" if asynchronous else "provider"
-    module = import_module(f".providers.{provider_type.value}.{module_name}", __package__)
+    module_name = (
+        ".providers.async_providers" if asynchronous else f".providers.{provider_type.value}"
+    )
+    module = import_module(module_name, __package__)
     return getattr(
         module, ("Async" if asynchronous else "") + names[provider_type] + "WebAIProvider"
     )

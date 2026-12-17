@@ -11,6 +11,19 @@ from weakref import WeakValueDictionary
 
 from flowevent import ErrorPolicy, EventBus, EventEnvelope
 
+from ._native import (
+    _NativeClient,
+    call_native,
+    parse_chats_page,
+    parse_conversation,
+    parse_models_catalog,
+    parse_project,
+    parse_project_options,
+    parse_projects_page,
+    resolve_research_ids,
+    response_from_research_json,
+    sync_wait_research,
+)
 from .accounts.status import SessionStatus
 from .base import (
     _OPENING_PROVIDERS,
@@ -38,23 +51,22 @@ from .resources.message.message import Message
 from .resources.message.protocol import ConversationBound
 from .resources.message.request import build_message_request_pipeline, run_pipeline
 from .resources.model.collections import ModelsCollection
-from .resources.model.model import EffortRef, ModelRef, ModelSelection
+from .resources.model.model import EffortRef, ModelCatalog, ModelRef, ModelSelection
 from .resources.model.types import Models, _model_refs_from_catalog
 from .resources.project.collections import ProjectsCollection
 from .resources.project.project import Project
 from .resources.project.types import ProjectData, ProjectOptions
 from .resources.response.artifact import Artifact
 from .resources.response.operation import StreamEvent, _close_iterator, _StreamEventTranslator
+from .resources.response.research import ResearchStatus, with_research_status
 from .resources.response.response import Response
 from .resources.response.source import Source
-from .transport import StreamResponse, Transport, TransportConfig, TransportResponse
 
 if TYPE_CHECKING:
     from typing_extensions import TypeVar as DefaultTypeVar
 
     from .accounts.account import WebAIAccount
     from .resources.message.protocol import ProviderRequest, ProviderStreamEvent
-    from .resources.model.model import ModelCatalog
     from .resources.response.operation import MessageOperation
 
 
@@ -82,41 +94,6 @@ _CLOSING_PROVIDER: contextvars.ContextVar[int | None] = contextvars.ContextVar(
 _log = logging.getLogger(__name__)
 
 
-class _TrackedTransport(Transport):
-    """Lifecycle-tracked view of a sync Provider's active transport."""
-
-    def __init__(self, provider: WebAIProvider[Any, Any], transport: Transport) -> None:
-        self._provider = provider
-        self._transport = transport
-
-    @property
-    def origin(self) -> str:
-        return self._transport.origin
-
-    @property
-    def config(self) -> TransportConfig:
-        return self._transport.config
-
-    def send(self, method: str, path: str, **options: Any) -> TransportResponse:
-        with self._provider._activity():
-            return self._transport.send(method, path, **options)
-
-    def request(self, method: str, path: str, **options: Any) -> Any:
-        with self._provider._activity():
-            return self._transport.request(method, path, **options)
-
-    @contextlib.contextmanager
-    def stream(self, method: str, path: str, **options: Any) -> Iterator[StreamResponse]:
-        with self._provider._activity(), self._transport.stream(method, path, **options) as resp:
-            yield resp
-
-    def record_rate_limit(self, delay: float) -> None:
-        self._transport.record_rate_limit(delay)
-
-    def close(self) -> None:
-        self._provider.close()
-
-
 class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     """Native blocking provider session running all operations on the caller thread."""
 
@@ -137,10 +114,9 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         account: WebAIAccount,
         *,
         type: WebAIProviderType | str | None = None,
-        transport: Transport | None = None,
     ) -> None:
         super().__init__(account, type=type)
-        self._transport = transport
+        self._native = _NativeClient(account, self.type)
         self.events: EventBus[EventEnvelope[str]] = EventBus(error_policy=ErrorPolicy.ISOLATE)
         self._event_sequence = 0
         self._event_lock = threading.Lock()
@@ -181,15 +157,8 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     def audio(self) -> AudioCollection:
         return cast("AudioCollection", self._audio)
 
-    @property
-    def transport(self) -> Transport:
-        self._require_provider()
-        active = self._active_transport()
-        if active is None:
-            active = self._transport
-        if active is None:
-            raise WebAIProviderError("This provider has no configured transport")
-        return _TrackedTransport(self, active)
+    def _ensure_native_client(self, *, opened: bool = False) -> Any:
+        return self._native.ensure_client(opened=opened)
 
     def _lock(self, kind: str, remote_id: str) -> threading.Lock:
         key = (kind, remote_id)
@@ -267,18 +236,15 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
             seq = self._event_sequence
         if not self.events.subscriber_count:
             return
-        event = EventEnvelope(
-            event=name,
-            correlation_id=operation_id,
-            source=self.id,
-            metadata={
-                "account_id": self.account_id,
-                "resource_id": resource_id,
-                "sequence": seq,
-                "payload": payload,
-            },
+        self.events.publish(
+            self._next_event_envelope(
+                seq,
+                name,
+                operation_id=operation_id,
+                resource_id=resource_id,
+                payload=payload,
+            )
         )
-        self.events.publish(event)
 
     def _emit_safe(
         self,
@@ -311,17 +277,8 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     def _open_session(self, *, reuse_open: bool = False) -> bool:
         with self._lifecycle_condition:
             self._wait_for_opening()
-            if reuse_open and self._opened:
+            if not self._begin_open_transition(reuse_open=reuse_open):
                 return False
-            if self.lifecycle_state == LifecycleState.CLOSE_FAILED:
-                raise WebAIProviderError(
-                    "Provider cleanup failed; call close() again before reopening"
-                )
-            if self.closed or self.closing:
-                raise WebAIProviderError("A closed provider cannot be reopened")
-            if self._opened:
-                return False
-            self.lifecycle.transition(LifecycleState.OPENING)
 
         token = _OPENING_PROVIDERS.set((*_OPENING_PROVIDERS.get(), id(self)))
         try:
@@ -333,14 +290,13 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
                     self._close_session_resources()
             finally:
                 with self._lifecycle_condition:
-                    self.lifecycle.transition(LifecycleState.OPEN_FAILED)
+                    self._transition_open_failed()
                     self._lifecycle_condition.notify_all()
             self._emit_safe("provider.open_failed", payload={"error_type": type(error).__name__})
             raise
         else:
             with self._lifecycle_condition:
-                self._opened = True
-                self.lifecycle.transition(LifecycleState.OPEN)
+                self._transition_opened()
                 self._lifecycle_condition.notify_all()
             self._emit_safe("provider.opened")
             return True
@@ -353,14 +309,7 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
 
     def _close_session_resources(self) -> None:
         self.models._clear()
-        try:
-            self._close_session()
-        finally:
-            if (
-                type(self)._close_session is WebAIProvider._close_session
-                and self._transport is not None
-            ):
-                self._transport.close()
+        self._close_session()
 
     def close(self) -> None:
         if _CLOSING_PROVIDER.get() == id(self):
@@ -395,15 +344,13 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
             try:
                 self._close_session_resources()
             except BaseException as error:
-                if self.lifecycle.can_transition(LifecycleState.CLOSE_FAILED):
-                    self.lifecycle.transition(LifecycleState.CLOSE_FAILED)
+                self._transition_close_failed()
                 self._close_error = error
                 self._emit_safe(
                     "provider.close_failed", payload={"error_type": type(error).__name__}
                 )
                 raise
-            if self.lifecycle.can_transition(LifecycleState.CLOSED):
-                self.lifecycle.transition(LifecycleState.CLOSED)
+            self._transition_closed()
             self._emit_safe("provider.closed")
             self.events.close()
         finally:
@@ -431,7 +378,11 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
             self._warm_chat(chat)
 
     def _warm_chat(self, chat: Any) -> None:
-        """Prepare provider-specific continuation data while the chat is locked."""
+        cid = getattr(chat, "remote_id", None) or getattr(chat, "id", "")
+        if cid:
+            client = self._ensure_native_client(opened=True)
+            with contextlib.suppress(Exception):
+                call_native(client.chats_prepare, cid)
 
     def _execute_stream(
         self, operation: MessageOperation
@@ -461,17 +412,7 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     def _execute_stream_events(
         self, operation: Any, send_lock: threading.Lock
     ) -> Generator[StreamEvent | _StreamPause, None, None]:
-        prep_context = self._new_context(
-            "chat.send.prepare",
-            operation_id=getattr(operation, "operation_id", None),
-            resource_id=operation.chat.remote_id or operation.chat.id,
-            operation=operation,
-            prompt=operation.message.content,
-            model=operation.message.model,
-            attachments=tuple(operation.message.attachments),
-            parameters={"chat": operation.chat, "message": operation.message},
-        )
-        prepared = run_pipeline(self._send_pipeline, prep_context)
+        prepared = run_pipeline(self._send_pipeline, self._build_send_prep_context(operation))
         translator = _StreamEventTranslator(self, operation)
         stream = self._stream_provider_events(prepared.request)
         try:
@@ -479,19 +420,10 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
                 if event is _STREAM_PAUSED:
                     yield event
                 elif isinstance(event, ConversationBound):
-                    had_remote_id = bool(operation.chat.remote_id)
-                    operation.chat.remote_id = event.conversation_id
-                    self._bind_send_lock(event.conversation_id, send_lock)
-                    chat_metadata = getattr(operation.chat, "metadata", None)
-                    was_pending_branch = (
-                        isinstance(chat_metadata, dict)
-                        and chat_metadata.pop("pending_branch", None) is not None
+                    publish_change, emit_created = self._apply_conversation_bound(
+                        operation, event, send_lock
                     )
-                    if (
-                        event.conversation_id
-                        and not operation.chat.temporary
-                        and (not had_remote_id or was_pending_branch)
-                    ):
+                    if publish_change:
                         _publish_collection_change(
                             self,
                             "chats",
@@ -499,7 +431,7 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
                             operation.chat,
                             operation_id=getattr(operation, "operation_id", None),
                         )
-                    if not had_remote_id and event.conversation_id:
+                    if emit_created:
                         self._emit_safe(
                             "chat.created",
                             operation_id=getattr(operation, "operation_id", None),
@@ -517,28 +449,49 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
             _close_iterator(stream)
 
     def _prepare_session(self) -> None:
-        return None
+        fingerprint = self._account_fingerprint()
+        cached = self._cached_verified_catalog(fingerprint)
+        if cached is not None:
+            self._prime_models(cached)
+            return
+        client = self._ensure_native_client(opened=True)
+        catalog = self._load_catalog()
+        self._store_verified_catalog(fingerprint, catalog)
+        with contextlib.suppress(Exception):
+            self._apply_native_audio_limits(self._native.provider_name, client.audio_limits())
 
     def _close_session(self) -> None:
-        return None
+        self._native.close()
 
     def _authenticate(self) -> SessionStatus:
-        raise FeatureUnavailable(Capability.AUTH, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        call_native(client.account_verify)
+        return self._native.session_status()
+
+    def _session_status(self) -> SessionStatus:
+        return self._native.session_status()
 
     def _forget_session(self) -> SessionStatus:
-        raise FeatureUnavailable(Capability.AUTH, "forget_session_not_implemented")
+        self._close_session()
+        self._native.delete_saved_session()
+        return self._native.session_status()
 
     def _load_catalog(self, *, force: bool = False) -> ModelCatalog:
-        raise FeatureUnavailable(Capability.MODELS, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_models_catalog(
+            self._native.provider_name, call_native(client.models_list, force_refresh=force)
+        )
 
     def _stream_provider_events(self, request: ProviderRequest) -> Iterator[ProviderStreamEvent]:
-        raise NotImplementedError
+        client = self._ensure_native_client(opened=True)
+        yield from self._native.stream_events(client, request)
 
     def _conversation_attachment_count(self, conversation_id: str) -> int | None:
-        raise FeatureUnavailable(Capability.ATTACHMENTS, "not_implemented")
+        conv = self._get_chat_data(conversation_id)
+        return sum(len(msg.attachments) for msg in conv.messages)
 
     def _upload_file(self, path: Any) -> dict[str, Any]:
-        raise FeatureUnavailable(Capability.ATTACHMENTS, "not_implemented")
+        return self._native.upload_file_descriptor(path)
 
     def _resolve_download(
         self,
@@ -546,10 +499,15 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         conversation_id: str | None = None,
         message_id: str | None = None,
     ) -> Any | None:
-        return None
+        del message_id
+        client = self._ensure_native_client(opened=True)
+        data, _mime = call_native(client.chats_download_resource, conversation_id or "", url)
+        return bytes(data)
 
     def _project_options(self, project_id: str | None = None) -> ProjectOptions:
-        return ProjectOptions()
+        del project_id
+        client = self._ensure_native_client(opened=True)
+        return parse_project_options(call_native(client.projects_options))
 
     def _patch_project(
         self,
@@ -559,7 +517,15 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         instructions: str | None = None,
         current: ProjectData | None = None,
     ) -> ProjectData:
-        raise FeatureUnavailable(Capability.PROJECT_UPDATE, "not_implemented")
+        del current
+        client = self._ensure_native_client(opened=True)
+        raw = call_native(
+            client.projects_update,
+            project_id,
+            name=name or "",
+            instructions=instructions or "",
+        )
+        return parse_project(raw)
 
     def _add_project_resource(
         self,
@@ -569,7 +535,9 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         current: ProjectData | None = None,
         **values: Any,
     ) -> ProjectData:
-        raise FeatureUnavailable(Capability.RESOURCES, "not_implemented")
+        del current
+        client = self._ensure_native_client(opened=True)
+        return self._native.upload_project_resource(client, project_id, kind, **values)
 
     def _remove_project_resource(
         self,
@@ -578,7 +546,10 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         *,
         current: ProjectData | None = None,
     ) -> ProjectData:
-        raise FeatureUnavailable(Capability.RESOURCES, "not_implemented")
+        del current
+        client = self._ensure_native_client(opened=True)
+        call_native(client.projects_attachments_delete, project_id, resource_id)
+        return self._get_project_data(project_id)
 
     def authenticate(self) -> SessionStatus:
         return self._authenticate_session()
@@ -635,43 +606,63 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
         return updated
 
     def _list_chats_data(self, *, cursor: str | None = None, limit: int = 50) -> Any:
-        raise FeatureUnavailable(Capability.CHAT, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_chats_page(
+            call_native(client.chats_list_page, cursor=cursor or "", limit=limit)
+        )
 
     def _get_chat_data(self, conversation_id: str) -> Conversation:
-        raise FeatureUnavailable(Capability.CHAT, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_conversation(call_native(client.chats_get, conversation_id), conversation_id)
 
     def _get_chat_metadata(self, conversation_id: str) -> Conversation:
         return self._get_chat_data(conversation_id)
 
     def _rename_chat_data(self, conversation_id: str, title: str) -> None:
-        raise FeatureUnavailable(Capability.RENAME, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        call_native(client.chats_rename, conversation_id, title)
 
     def _delete_chat_data(self, conversation_id: str) -> None:
-        raise FeatureUnavailable(Capability.DELETE, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        call_native(client.chats_delete, conversation_id)
 
     def _branch_chat_data(self, conversation_id: str, message_id: str) -> Conversation:
-        raise FeatureUnavailable(Capability.CHAT_BRANCH, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_conversation(
+            call_native(client.chats_branch, conversation_id, message_id), conversation_id
+        )
 
     def _move_chat_data(
         self, conversation_id: str, project_id: str | None, *, source_project_id: str | None
     ) -> None:
-        raise FeatureUnavailable(Capability.PROJECT_MEMBERSHIP, "not_implemented")
+        del source_project_id
+        client = self._ensure_native_client(opened=True)
+        call_native(client.chats_move_to_project, conversation_id, project_id or "")
 
     def _list_projects_data(self, *, cursor: str | None = None) -> Any:
-        raise FeatureUnavailable(Capability.PROJECTS, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_projects_page(call_native(client.projects_list_page, cursor=cursor or ""))
 
     def _get_project_data(self, project_id: str) -> ProjectData:
-        raise FeatureUnavailable(Capability.PROJECTS, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_project(call_native(client.projects_get, project_id))
 
     def _list_project_chats_data(
         self, project_id: str, *, cursor: str | None = None, limit: int | None = None
     ) -> Any:
-        raise FeatureUnavailable(Capability.PROJECTS, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return parse_chats_page(
+            call_native(
+                client.projects_list_chats, project_id, limit=limit or 50, cursor=cursor or ""
+            )
+        )
 
     def _create_project_data(
         self, name: str, instructions: str = "", **options: Any
     ) -> ProjectData:
-        raise FeatureUnavailable(Capability.PROJECT_CREATE, "not_implemented")
+        del options
+        client = self._ensure_native_client(opened=True)
+        return parse_project(call_native(client.projects_create, name, instructions=instructions))
 
     def _patch_project_data(
         self,
@@ -687,7 +678,8 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
             )
 
     def _delete_project_data(self, project_id: str) -> None:
-        raise FeatureUnavailable(Capability.PROJECT_DELETE, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        call_native(client.projects_delete, project_id)
 
     def _resolve_download_data(
         self,
@@ -703,22 +695,27 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     def _start_research(
         self, chat: Any, response: Response, state: Any, *, timeout: float | None = None
     ) -> Response:
-        del chat, response, state, timeout
-        raise FeatureUnavailable(Capability.DEEP_RESEARCH, "not_implemented")
+        del timeout
+        client = self._ensure_native_client(opened=True)
+        sid, cid = resolve_research_ids(chat, state)
+        raw = call_native(client.research_approve, sid, chat_id=cid)
+        return response_from_research_json(self, chat, response, state, raw)
 
     def _pause_research(self, chat: Any, response: Response, state: Any) -> Response:
         del chat, response, state
         raise FeatureUnavailable(Capability.DEEP_RESEARCH, "not_implemented")
 
     def _cancel_research(self, chat: Any, response: Response, state: Any) -> Response:
-        del chat, response, state
-        raise FeatureUnavailable(Capability.DEEP_RESEARCH, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        sid, _ = resolve_research_ids(chat, state)
+        call_native(client.research_cancel, sid)
+        return with_research_status(chat, response, state, ResearchStatus.CANCELLED)
 
     def _wait_research(
         self, chat: Any, response: Response, state: Any, *, timeout: float | None = None
     ) -> Response:
-        del chat, response, state, timeout
-        raise FeatureUnavailable(Capability.DEEP_RESEARCH, "not_implemented")
+        client = self._ensure_native_client(opened=True)
+        return sync_wait_research(self, client, chat, response, state, timeout)
 
     def ask(
         self,

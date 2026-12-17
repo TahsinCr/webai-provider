@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import io
 import math
 import os
 import stat
 import struct
+import threading
 import wave
-from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +25,8 @@ from .types import (
 )
 
 if TYPE_CHECKING:
+    import asyncio
+
     from ...async_provider import AsyncWebAIProvider
     from ...provider import WebAIProvider
 
@@ -311,50 +313,166 @@ def validate_stream_parameters(
     return parsed_format, rate, channels
 
 
-class AsyncTranscriptionSession(ABC):
-    """Stateful async live speech-to-text streaming session."""
+class _BaseTranscriptionSession:
+    """Shared lifecycle state and stream helpers for transcription sessions."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        provider: Any = None,
+        *,
+        provider_name: str = "unknown",
+        format: AudioFormat = AudioFormat.PCM16,
+        sample_rate: int = 16000,
+        channels: int = 1,
+        language: str | None = None,
+        timeout: float | None = None,
+    ) -> None:
+        self._provider = provider
+        self._provider_name = provider_name
+        self._format = format
+        self._sample_rate = sample_rate
+        self._channels = channels
+        self._language = language
+        self._timeout = timeout
         self._closed = False
         self._finished = False
+        self._stream: Any = None
+        self._cancel_token: Any = None
+        self._lock = threading.Lock()
+        self._all_events: list[TranscriptionEvent] = []
+
+    def _begin_open(self, on_event: Any) -> dict[str, Any]:
+        if self._provider is None:
+            raise FeatureUnavailable(Capability.TRANSCRIBE)
+        from ..._native import require_core
+
+        self._cancel_token = require_core().CancelToken()
+        return {
+            "on_event": on_event,
+            "format": self._format.value,
+            "sample_rate": self._sample_rate,
+            "channels": self._channels,
+            "language": self._language or "",
+            "cancel_token": self._cancel_token,
+        }
+
+    def _require_open_stream(self) -> Any:
+        if self._stream is None:
+            raise AudioValidationError("Transcription session is not open")
+        return self._stream
+
+    def _close_stream(self) -> None:
+        stream = self._stream
+        self._stream = None
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                stream.close()
+
+    def _cancel_and_close_stream(self) -> None:
+        stream = self._stream
+        self._stream = None
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                stream.cancel()
+            with contextlib.suppress(Exception):
+                stream.close()
+
+    def _build_result(self, raw: str) -> TranscriptionResult:
+        from ..._native import parse_transcription_result
+
+        self._finished = True
+        with self._lock:
+            events = tuple(self._all_events)
+        return parse_transcription_result(self._provider_name, raw, events)
+
+
+class AsyncTranscriptionSession(_BaseTranscriptionSession):
+    """Stateful async live speech-to-text streaming session."""
+
+    def __init__(self, provider: Any = None, **options: Any) -> None:
+        super().__init__(provider, **options)
+        self._queue: asyncio.Queue[TranscriptionEvent | None] | None = None
+
+    def _ensure_queue(self) -> asyncio.Queue[TranscriptionEvent | None]:
+        if self._queue is None:
+            import asyncio
+
+            self._queue = asyncio.Queue()
+        return self._queue
 
     async def __aenter__(self) -> AsyncTranscriptionSession:
         await self._open()
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        await self._cleanup(cancelled=exc_type is not None)
+        if not self._closed and (exc_type is not None or not self._finished):
+            await self.cancel()
 
-    @abstractmethod
     async def _open(self) -> None:
-        raise NotImplementedError
+        import asyncio
 
-    @abstractmethod
+        from ..._native import call_native, parse_transcription_event
+
+        loop = asyncio.get_running_loop()
+        q = asyncio.Queue()
+        self._queue = q
+
+        def on_event(raw_ev: dict[str, Any]) -> None:
+            ev = parse_transcription_event(raw_ev)
+            with self._lock:
+                self._all_events.append(ev)
+            loop.call_soon_threadsafe(q.put_nowait, ev)
+
+        kwargs = self._begin_open(on_event)
+        client = await asyncio.to_thread(self._provider._ensure_native_client, opened=True)
+        self._stream = await asyncio.to_thread(call_native, client.audio_open_stream, **kwargs)
+
     async def send(self, chunk: bytes) -> None:
         """Push the next raw audio frame to the transcription stream."""
-        raise NotImplementedError
+        stream = self._require_open_stream()
+        if chunk:
+            import asyncio
 
-    @abstractmethod
+            from ..._native import call_native
+
+            await asyncio.to_thread(call_native, stream.push, bytes(chunk))
+
     async def finish(self) -> TranscriptionResult:
         """Signal end-of-audio, drain final events, and return the result."""
-        raise NotImplementedError
+        import asyncio
 
-    @abstractmethod
+        stream = self._require_open_stream()
+        from ..._native import call_native
+
+        q = self._ensure_queue()
+        try:
+            raw = await asyncio.to_thread(call_native, stream.finish)
+            return self._build_result(raw)
+        finally:
+            q.put_nowait(None)
+            await asyncio.to_thread(self._close_stream)
+
     async def cancel(self) -> None:
         """Abort the active session immediately and release transport resources."""
-        raise NotImplementedError
+        if self._closed:
+            return
+        import asyncio
 
-    @abstractmethod
-    def events(self) -> AsyncIterator[TranscriptionEvent]:
+        self._closed = True
+        if self._cancel_token is not None:
+            with contextlib.suppress(Exception):
+                self._cancel_token.cancel()
+        await asyncio.to_thread(self._cancel_and_close_stream)
+        self._ensure_queue().put_nowait(None)
+
+    async def events(self) -> AsyncIterator[TranscriptionEvent]:
         """Iterate asynchronously over incremental transcription events."""
-        raise NotImplementedError
+        q = self._ensure_queue()
+        while (item := await q.get()) is not None:
+            yield item
 
     def __aiter__(self) -> AsyncIterator[TranscriptionEvent]:
         return self.events()
-
-    async def _cleanup(self, *, cancelled: bool) -> None:
-        if not self._closed and (cancelled or not self._finished):
-            await self.cancel()
 
 
 async def run_async_transcribe(
@@ -377,6 +495,8 @@ async def stream_async_session(
     chunk_size: int = 4096,
 ) -> AsyncIterator[TranscriptionEvent]:
     """Stream chunks into an async session while yielding events as they arrive."""
+    import asyncio
+
     async with session:
 
         async def _pump() -> None:
@@ -442,60 +562,136 @@ def stream_sync_session(
         yield from session.events()
 
 
-class TranscriptionSession(ABC):
+class TranscriptionSession(_BaseTranscriptionSession):
     """Stateful blocking live speech-to-text streaming session."""
 
-    def __init__(self) -> None:
-        self._closed = False
-        self._finished = False
+    def __init__(self, provider: Any = None, **options: Any) -> None:
+        super().__init__(provider, **options)
+        self._pending: deque[TranscriptionEvent] = deque()
 
     def __enter__(self) -> TranscriptionSession:
         self._open()
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self._cleanup(cancelled=exc_type is not None)
+        if not self._closed and (exc_type is not None or not self._finished):
+            self.cancel()
 
-    @abstractmethod
     def _open(self) -> None:
-        raise NotImplementedError
+        from ..._native import call_native, parse_transcription_event
 
-    @abstractmethod
+        def on_event(raw_ev: dict[str, Any]) -> None:
+            ev = parse_transcription_event(raw_ev)
+            with self._lock:
+                self._pending.append(ev)
+                self._all_events.append(ev)
+
+        kwargs = self._begin_open(on_event)
+        client = self._provider._ensure_native_client(opened=True)
+        self._stream = call_native(client.audio_open_stream, **kwargs)
+
     def send(self, chunk: bytes) -> None:
         """Push the next raw audio frame to the transcription stream."""
-        raise NotImplementedError
+        stream = self._require_open_stream()
+        if chunk:
+            from ..._native import call_native
 
-    @abstractmethod
+            call_native(stream.push, bytes(chunk))
+
     def finish(self) -> TranscriptionResult:
         """Signal end-of-audio, drain final events, and return the result."""
-        raise NotImplementedError
+        stream = self._require_open_stream()
+        from ..._native import call_native
 
-    @abstractmethod
+        try:
+            raw = call_native(stream.finish)
+            return self._build_result(raw)
+        finally:
+            self._close_stream()
+
     def cancel(self) -> None:
         """Abort the active session immediately and release transport resources."""
-        raise NotImplementedError
+        if self._closed:
+            return
+        self._closed = True
+        if self._cancel_token is not None:
+            with contextlib.suppress(Exception):
+                self._cancel_token.cancel()
+        self._cancel_and_close_stream()
 
-    @abstractmethod
     def events(self) -> Iterator[TranscriptionEvent]:
         """Iterate over currently buffered or streaming transcription events."""
-        raise NotImplementedError
+        while True:
+            with self._lock:
+                if not self._pending:
+                    break
+                ev = self._pending.popleft()
+            yield ev
 
     def __iter__(self) -> Iterator[TranscriptionEvent]:
         return self.events()
 
-    def _cleanup(self, *, cancelled: bool) -> None:
-        if not self._closed and (cancelled or not self._finished):
-            self.cancel()
-
 
 class _BaseAudioMixin:
-    """Shared inspect/validate/limits behavior for sync and async audio collections."""
+    """Shared inspect/validate/limits/prepare behavior for sync and async audio collections."""
 
     _limits: AudioLimits = _UNSUPPORTED_LIMITS
     _provider: Any
 
-    def __init__(self, provider: Any) -> None:
+    def __init__(self, provider: Any, provider_name: str | None = None) -> None:
         self._provider = provider
+        self._provider_name = (
+            provider_name or getattr(getattr(provider, "type", None), "value", None) or "unknown"
+        )
+        if provider_name:
+            from ..._native import default_audio_limits
+
+            self._limits = default_audio_limits(provider_name)
+
+    def _require_supported(self) -> None:
+        self._provider._require_provider()
+        if not self._limits.supported_formats:
+            raise FeatureUnavailable(Capability.TRANSCRIBE)
+
+    def _prepare_transcribe(
+        self,
+        audio: AudioSource,
+        format: AudioFormat | str | None,
+        sample_rate: int | None,
+        channels: int | None,
+        language: str | None,
+    ) -> tuple[bytes, dict[str, Any]]:
+        self._require_supported()
+        data, info = validate_audio_source(
+            self._limits, audio, format=format, sample_rate=sample_rate, channels=channels
+        )
+        return data, {
+            "format": info.format.value,
+            "sample_rate": info.sample_rate or self._limits.default_sample_rate,
+            "channels": info.channels or self._limits.default_channels,
+            "language": language or "",
+        }
+
+    def _prepare_session_kwargs(
+        self,
+        format: AudioFormat | str,
+        sample_rate: int | None,
+        channels: int,
+        language: str | None,
+        timeout: float | None,
+    ) -> dict[str, Any]:
+        self._require_supported()
+        fmt, rate, ch = validate_stream_parameters(
+            self._limits, format=format, sample_rate=sample_rate, channels=channels, timeout=timeout
+        )
+        return {
+            "provider_name": self._provider_name,
+            "format": fmt,
+            "sample_rate": rate,
+            "channels": ch,
+            "language": language,
+            "timeout": timeout,
+        }
 
     @property
     def limits(self) -> AudioLimits:
@@ -511,13 +707,9 @@ class _BaseAudioMixin:
         channels: int | None = None,
     ) -> AudioInfo:
         """Inspect local audio metadata without calling a remote endpoint."""
-        _, info = inspect_audio_source(
-            audio,
-            format=format,
-            sample_rate=sample_rate,
-            channels=channels,
-        )
-        return info
+        return inspect_audio_source(
+            audio, format=format, sample_rate=sample_rate, channels=channels
+        )[1]
 
     def validate(
         self,
@@ -528,21 +720,18 @@ class _BaseAudioMixin:
         channels: int | None = None,
     ) -> AudioInfo:
         """Validate local audio against this provider's supported formats and limits."""
-        _, info = validate_audio_source(
-            self._limits,
-            audio,
-            format=format,
-            sample_rate=sample_rate,
-            channels=channels,
-        )
-        return info
+        return validate_audio_source(
+            self._limits, audio, format=format, sample_rate=sample_rate, channels=channels
+        )[1]
 
 
 class AsyncAudioCollection(_BaseAudioMixin):
     """Asynchronous audio transcription resource exposed as ``provider.audio``."""
 
-    def __init__(self, provider: AsyncWebAIProvider[Any, Any]) -> None:
-        super().__init__(provider)
+    def __init__(
+        self, provider: AsyncWebAIProvider[Any, Any], provider_name: str | None = None
+    ) -> None:
+        super().__init__(provider, provider_name)
 
     async def transcribe(
         self,
@@ -556,9 +745,16 @@ class AsyncAudioCollection(_BaseAudioMixin):
         **options: Any,
     ) -> TranscriptionResult:
         """Transcribe a complete audio buffer, file path, or binary stream."""
-        self._provider._require_provider()
-        del audio, language, format, sample_rate, channels, timeout, options
-        raise FeatureUnavailable(Capability.TRANSCRIBE)
+        del timeout, options
+        data, kwargs = self._prepare_transcribe(audio, format, sample_rate, channels, language)
+        import asyncio
+
+        from ..._native import call_native, parse_transcription_result
+
+        async with self._provider._activity():
+            client = await asyncio.to_thread(self._provider._ensure_native_client, opened=True)
+            raw = await asyncio.to_thread(call_native, client.audio_transcribe, data, **kwargs)
+        return parse_transcription_result(self._provider_name, raw, ())
 
     async def transcribe_stream(
         self,
@@ -572,10 +768,16 @@ class AsyncAudioCollection(_BaseAudioMixin):
         **options: Any,
     ) -> AsyncIterator[TranscriptionEvent]:
         """Stream audio chunks and yield incremental transcription events."""
-        self._provider._require_provider()
-        del chunks, language, format, sample_rate, channels, timeout, options
-        raise FeatureUnavailable(Capability.TRANSCRIBE)
-        yield  # pragma: no cover
+        sess = self.session(
+            language=language,
+            format=format,
+            sample_rate=sample_rate,
+            channels=channels,
+            timeout=timeout,
+            **options,
+        )
+        async for event in stream_async_session(sess, chunks):
+            yield event
 
     def session(
         self,
@@ -588,16 +790,16 @@ class AsyncAudioCollection(_BaseAudioMixin):
         **options: Any,
     ) -> AsyncTranscriptionSession:
         """Create a stateful async streaming transcription session."""
-        self._provider._require_provider()
-        del language, format, sample_rate, channels, timeout, options
-        raise FeatureUnavailable(Capability.TRANSCRIBE)
+        del options
+        kwargs = self._prepare_session_kwargs(format, sample_rate, channels, language, timeout)
+        return AsyncTranscriptionSession(self._provider, **kwargs)
 
 
 class AudioCollection(_BaseAudioMixin):
     """Blocking audio transcription resource exposed as ``provider.audio``."""
 
-    def __init__(self, provider: WebAIProvider[Any, Any]) -> None:
-        super().__init__(provider)
+    def __init__(self, provider: WebAIProvider[Any, Any], provider_name: str | None = None) -> None:
+        super().__init__(provider, provider_name)
 
     def transcribe(
         self,
@@ -611,9 +813,14 @@ class AudioCollection(_BaseAudioMixin):
         **options: Any,
     ) -> TranscriptionResult:
         """Transcribe a complete audio buffer, file path, or binary stream."""
-        self._provider._require_provider()
-        del audio, language, format, sample_rate, channels, timeout, options
-        raise FeatureUnavailable(Capability.TRANSCRIBE)
+        del timeout, options
+        data, kwargs = self._prepare_transcribe(audio, format, sample_rate, channels, language)
+        from ..._native import call_native, parse_transcription_result
+
+        with self._provider._activity():
+            client = self._provider._ensure_native_client(opened=True)
+            raw = call_native(client.audio_transcribe, data, **kwargs)
+        return parse_transcription_result(self._provider_name, raw, ())
 
     def transcribe_stream(
         self,
@@ -627,10 +834,15 @@ class AudioCollection(_BaseAudioMixin):
         **options: Any,
     ) -> Iterator[TranscriptionEvent]:
         """Stream audio chunks and yield incremental transcription events."""
-        self._provider._require_provider()
-        del chunks, language, format, sample_rate, channels, timeout, options
-        raise FeatureUnavailable(Capability.TRANSCRIBE)
-        yield  # pragma: no cover
+        sess = self.session(
+            language=language,
+            format=format,
+            sample_rate=sample_rate,
+            channels=channels,
+            timeout=timeout,
+            **options,
+        )
+        return stream_sync_session(sess, chunks)
 
     def session(
         self,
@@ -643,9 +855,9 @@ class AudioCollection(_BaseAudioMixin):
         **options: Any,
     ) -> TranscriptionSession:
         """Create a stateful blocking streaming transcription session."""
-        self._provider._require_provider()
-        del language, format, sample_rate, channels, timeout, options
-        raise FeatureUnavailable(Capability.TRANSCRIBE)
+        del options
+        kwargs = self._prepare_session_kwargs(format, sample_rate, channels, language, timeout)
+        return TranscriptionSession(self._provider, **kwargs)
 
 
 __all__ = [
