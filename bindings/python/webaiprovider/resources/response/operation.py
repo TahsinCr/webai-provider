@@ -604,6 +604,73 @@ class _BaseMessageOperation:
         if isinstance(event, GenerationEnd) and self._response is None:
             self._response = accumulator.build_response(self, session)
 
+    def _validate_wait_for(
+        self, event_kind: OperationEvent, timeout: float | None, after: StreamEvent | None
+    ) -> int:
+        if not isinstance(event_kind, OperationEvent):
+            raise TypeError("Expected an OperationEvent")
+        if timeout is not None and isnan(timeout):
+            raise ValueError("Stage timeout must not be NaN")
+        return self._event_offset(after)
+
+    def _scan_events(
+        self, index: int, event_kind: OperationEvent
+    ) -> tuple[StreamEvent | None, int]:
+        while index < len(self._events):
+            event = self._events[index]
+            index += 1
+            if event.event is event_kind:
+                return event, index
+        return None, index
+
+    def _started_emit_kwargs(self, context: OperationContext) -> dict[str, Any]:
+        return {
+            "operation_id": context.operation_id,
+            "resource_id": self.chat.remote_id or self.chat.id,
+        }
+
+    def _finalize_completed(
+        self, context: OperationContext, response: Response
+    ) -> tuple[tuple[str, str, Response] | None, dict[str, Any], dict[str, Any]]:
+        context.resource_id = self.chat.remote_id or self.chat.id
+        context.result = response
+        self._response = response
+        self._transition_to(OperationState.COMPLETED)
+        change = None
+        if self.chat.remote_id and response.remote_id and not self.chat.temporary:
+            action = self.message.metadata.get("action")
+            change = (
+                "chat.responses",
+                "update" if action in ("edit", "retry") else "create",
+                response,
+            )
+        change_kwargs = {"scope_id": self.chat.remote_id, "operation_id": context.operation_id}
+        emit_kwargs = {
+            "operation_id": context.operation_id,
+            "resource_id": self.chat.remote_id or self.chat.id,
+            "payload": {"message_id": response.id},
+        }
+        return change, change_kwargs, emit_kwargs
+
+    def _prepare_cancelled(
+        self, context: OperationContext, error: OperationCancelledError
+    ) -> tuple[TerminalStatus, dict[str, Any]]:
+        context.cancelled = True
+        context.error = error
+        self._cancelled = True
+        self._transition_to(OperationState.CANCELLED)
+        return TerminalStatus("cancelled", error), self._started_emit_kwargs(context)
+
+    def _prepare_failed(
+        self, context: OperationContext, exc: BaseException
+    ) -> tuple[TerminalStatus, dict[str, Any]]:
+        context.error = exc
+        self._transition_to(OperationState.FAILED)
+        return TerminalStatus("failed", exc), {
+            **self._started_emit_kwargs(context),
+            "payload": {"error_type": type(exc).__name__},
+        }
+
 
 def _consume_task_exception(task: asyncio.Task[Any]) -> None:
     if not task.cancelled():
@@ -691,17 +758,10 @@ class AsyncMessageOperation(_BaseMessageOperation):
         timeout: float | None = None,
         after: StreamEvent | None = None,
     ) -> StreamEvent | None:
-        if not isinstance(event_kind, OperationEvent):
-            raise TypeError("Expected an OperationEvent")
-        if timeout is not None and isnan(timeout):
-            raise ValueError("Stage timeout must not be NaN")
-        offset = self._event_offset(after)
+        offset = self._validate_wait_for(event_kind, timeout, after)
         if timeout is not None and timeout <= 0:
-            for index in range(offset, len(self._events)):
-                event = self._events[index]
-                if event.event is event_kind:
-                    return event
-            return None
+            found, _ = self._scan_events(offset, event_kind)
+            return found
         if not self._completed:
             self._ensure_started()
 
@@ -709,11 +769,9 @@ class AsyncMessageOperation(_BaseMessageOperation):
             index = offset
             async with self._condition:
                 while True:
-                    while index < len(self._events):
-                        event = self._events[index]
-                        index += 1
-                        if event.event is event_kind:
-                            return event
+                    found, index = self._scan_events(index, event_kind)
+                    if found is not None:
+                        return found
                     if self._completed:
                         return None
                     await self._condition.wait()
@@ -766,11 +824,7 @@ class AsyncMessageOperation(_BaseMessageOperation):
             self._apply_before_context(context)
             self._transition_to(OperationState.SENDING)
             if emitter is not None:
-                await emitter._emit(
-                    "chat.send.started",
-                    operation_id=context.operation_id,
-                    resource_id=self.chat.remote_id or self.chat.id,
-                )
+                await emitter._emit("chat.send.started", **self._started_emit_kwargs(context))
 
             stream = self._executor(self)
             try:
@@ -785,29 +839,12 @@ class AsyncMessageOperation(_BaseMessageOperation):
                 await _async_close_iterator(stream)
 
             response = accumulator.build_response(self, session)
-            context.resource_id = self.chat.remote_id or self.chat.id
-            context.result = response
-            self._response = response
-
-            self._transition_to(OperationState.COMPLETED)
+            change, change_kwargs, emit_kwargs = self._finalize_completed(context, response)
             await self._record_terminal(TerminalStatus("completed"))
             if emitter is not None:
-                if self.chat.remote_id and response.remote_id and not self.chat.temporary:
-                    action = self.message.metadata.get("action")
-                    await _async_publish_collection_change(
-                        emitter,
-                        "chat.responses",
-                        "update" if action in ("edit", "retry") else "create",
-                        response,
-                        scope_id=self.chat.remote_id,
-                        operation_id=context.operation_id,
-                    )
-                await emitter._emit_safe(
-                    "chat.send.completed",
-                    operation_id=context.operation_id,
-                    resource_id=self.chat.remote_id or self.chat.id,
-                    payload={"message_id": response.id},
-                )
+                if change is not None:
+                    await _async_publish_collection_change(emitter, *change, **change_kwargs)
+                await emitter._emit_safe("chat.send.completed", **emit_kwargs)
             self._hook_results["on_success"] = await AsyncOperationHooks.run_lifecycle(
                 hooks_chain, "on_success", "chat.send", context
             )
@@ -822,20 +859,11 @@ class AsyncMessageOperation(_BaseMessageOperation):
                 if isinstance(exc, OperationCancelledError)
                 else OperationCancelledError("Operation cancelled")
             )
-            context.cancelled = True
-            context.error = error
-            self._cancelled = True
-            self._transition_to(OperationState.CANCELLED)
-            await self._record_terminal(TerminalStatus("cancelled", error))
+            status, emit_kwargs = self._prepare_cancelled(context, error)
+            await self._record_terminal(status)
             if emitter is not None:
                 with contextlib.suppress(Exception):
-                    await asyncio.shield(
-                        emitter._emit(
-                            "chat.send.cancelled",
-                            operation_id=context.operation_id,
-                            resource_id=self.chat.remote_id or self.chat.id,
-                        )
-                    )
+                    await asyncio.shield(emitter._emit("chat.send.cancelled", **emit_kwargs))
             self._hook_results["on_cancelled"] = await asyncio.shield(
                 AsyncOperationHooks.run_lifecycle(hooks_chain, "on_cancelled", "chat.send", context)
             )
@@ -843,17 +871,11 @@ class AsyncMessageOperation(_BaseMessageOperation):
         except Exception as exc:
             if self._completed:
                 raise
-            context.error = exc
-            self._transition_to(OperationState.FAILED)
-            await self._record_terminal(TerminalStatus("failed", exc))
+            status, emit_kwargs = self._prepare_failed(context, exc)
+            await self._record_terminal(status)
             if emitter is not None:
                 with contextlib.suppress(Exception):
-                    await emitter._emit(
-                        "chat.send.failed",
-                        operation_id=context.operation_id,
-                        resource_id=self.chat.remote_id or self.chat.id,
-                        payload={"error_type": type(exc).__name__},
-                    )
+                    await emitter._emit("chat.send.failed", **emit_kwargs)
             self._hook_results["on_error"] = await AsyncOperationHooks.run_lifecycle(
                 hooks_chain, "on_error", "chat.send", context
             )
@@ -959,11 +981,7 @@ class MessageOperation(_BaseMessageOperation):
                 raise OperationCancelledError("Operation cancelled")
             self._transition_to(OperationState.SENDING)
             if emitter is not None:
-                emitter._emit(
-                    "chat.send.started",
-                    operation_id=context.operation_id,
-                    resource_id=self.chat.remote_id or self.chat.id,
-                )
+                emitter._emit("chat.send.started", **self._started_emit_kwargs(context))
 
             stream = self._executor(self)
             try:
@@ -987,28 +1005,12 @@ class MessageOperation(_BaseMessageOperation):
                 if self._cancelled:
                     raise OperationCancelledError("Operation cancelled")
                 response = accumulator.build_response(self, session)
-                self._response = response
-                self._transition_to(OperationState.COMPLETED)
-            context.resource_id = self.chat.remote_id or self.chat.id
-            context.result = response
+                change, change_kwargs, emit_kwargs = self._finalize_completed(context, response)
             self._record_terminal(TerminalStatus("completed"))
             if emitter is not None:
-                if self.chat.remote_id and response.remote_id and not self.chat.temporary:
-                    action = self.message.metadata.get("action")
-                    _publish_collection_change(
-                        emitter,
-                        "chat.responses",
-                        "update" if action in ("edit", "retry") else "create",
-                        response,
-                        scope_id=self.chat.remote_id,
-                        operation_id=context.operation_id,
-                    )
-                emitter._emit_safe(
-                    "chat.send.completed",
-                    operation_id=context.operation_id,
-                    resource_id=self.chat.remote_id or self.chat.id,
-                    payload={"message_id": response.id},
-                )
+                if change is not None:
+                    _publish_collection_change(emitter, *change, **change_kwargs)
+                emitter._emit_safe("chat.send.completed", **emit_kwargs)
             self._hook_results["on_success"] = OperationHooks.run_lifecycle(
                 hooks_chain, "on_success", "chat.send", context
             )
@@ -1020,19 +1022,12 @@ class MessageOperation(_BaseMessageOperation):
                 if isinstance(cause, OperationCancelledError)
                 else OperationCancelledError("Operation stream closed")
             )
-            context.cancelled = True
-            context.error = error
-            self._cancelled = True
             self._error = error
-            self._transition_to(OperationState.CANCELLED)
-            self._record_terminal(TerminalStatus("cancelled", error))
+            status, emit_kwargs = self._prepare_cancelled(context, error)
+            self._record_terminal(status)
             if emitter is not None:
                 with contextlib.suppress(Exception):
-                    emitter._emit(
-                        "chat.send.cancelled",
-                        operation_id=context.operation_id,
-                        resource_id=self.chat.remote_id or self.chat.id,
-                    )
+                    emitter._emit("chat.send.cancelled", **emit_kwargs)
             self._hook_results["on_cancelled"] = OperationHooks.run_lifecycle(
                 hooks_chain, "on_cancelled", "chat.send", context
             )
@@ -1040,18 +1035,12 @@ class MessageOperation(_BaseMessageOperation):
         except BaseException as exc:
             if self._completed:
                 raise
-            context.error = exc
             self._error = exc
-            self._transition_to(OperationState.FAILED)
-            self._record_terminal(TerminalStatus("failed", exc))
+            status, emit_kwargs = self._prepare_failed(context, exc)
+            self._record_terminal(status)
             if emitter is not None:
                 with contextlib.suppress(Exception):
-                    emitter._emit(
-                        "chat.send.failed",
-                        operation_id=context.operation_id,
-                        resource_id=self.chat.remote_id or self.chat.id,
-                        payload={"error_type": type(exc).__name__},
-                    )
+                    emitter._emit("chat.send.failed", **emit_kwargs)
             self._hook_results["on_error"] = OperationHooks.run_lifecycle(
                 hooks_chain, "on_error", "chat.send", context
             )
@@ -1190,20 +1179,14 @@ class MessageOperation(_BaseMessageOperation):
         after: StreamEvent | None = None,
     ) -> StreamEvent | None:
         """Wait for a stage until the deadline or message completion."""
-        if not isinstance(event_kind, OperationEvent):
-            raise TypeError("Expected an OperationEvent")
-        if timeout is not None and isnan(timeout):
-            raise ValueError("Stage timeout must not be NaN")
         deadline = None if timeout is None or timeout == inf else time.monotonic() + timeout
         with self._condition:
-            index = self._event_offset(after)
+            index = self._validate_wait_for(event_kind, timeout, after)
         while True:
             with self._condition:
-                while index < len(self._events):
-                    event = self._events[index]
-                    index += 1
-                    if event.event is event_kind:
-                        return event
+                found, index = self._scan_events(index, event_kind)
+                if found is not None:
+                    return found
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if self._completed or (remaining is not None and remaining <= 0):
                     return None

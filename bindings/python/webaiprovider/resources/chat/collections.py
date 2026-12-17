@@ -204,6 +204,50 @@ class _BaseChatsCollection:
             raise ValueError("Chat belongs to a different provider session")
         return chat
 
+    @staticmethod
+    def _filter_direct_get(item_id: str, direct: Any, *, include_projects: bool) -> Any:
+        if not include_projects and direct.project is not None:
+            raise RemoteNotFound(f"Record was not found: {item_id}")
+        return direct
+
+    def _prepare_update_context(self, target: Any, title: str | None) -> Any:
+        return self.provider._new_context(
+            "chat.update",
+            resource_id=target.remote_id or target.id,
+            parameters={"target": target, "title": title},
+        )
+
+    def _prepare_delete_context(self, target: Any) -> Any:
+        return self.provider._new_context(
+            "chat.delete",
+            resource_id=target.remote_id or target.id,
+            parameters={"target": target},
+        )
+
+    @staticmethod
+    def _created_event_args(ctx: Any) -> dict[str, Any]:
+        chat = ctx.result
+        return {
+            "operation_id": ctx.operation_id,
+            "resource_id": chat.id,
+            "payload": {"title": chat.title},
+        }
+
+    @staticmethod
+    def _updated_event_args(ctx: Any, target: Any) -> tuple[bool, dict[str, Any]]:
+        return bool(ctx.metadata.get("remote_rename")), {
+            "operation_id": ctx.operation_id,
+            "resource_id": target.remote_id or target.id,
+            "payload": {"title": target.title},
+        }
+
+    @staticmethod
+    def _deleted_event_args(ctx: Any, target: Any) -> tuple[bool, dict[str, Any]]:
+        return bool(target.remote_id), {
+            "operation_id": ctx.operation_id,
+            "resource_id": ctx.resource_id,
+        }
+
 
 class AsyncChatsCollection(_BaseChatsCollection, AsyncRemoteCollection[_AsyncChatT]):
     def __init__(
@@ -325,9 +369,7 @@ class AsyncChatsCollection(_BaseChatsCollection, AsyncRemoteCollection[_AsyncCha
         """Get a chat, preferring a metadata-only lookup when requested and supported."""
         direct = await self._fetch_by_id(item_id, metadata_only=metadata_only)
         if direct is not None:
-            if not include_projects and direct.project is not None:
-                raise RemoteNotFound(f"Record was not found: {item_id}")
-            return direct
+            return self._filter_direct_get(item_id, direct, include_projects=include_projects)
         return await self._find_id(item_id, include_projects=include_projects)
 
     @_async_report_read
@@ -355,13 +397,7 @@ class AsyncChatsCollection(_BaseChatsCollection, AsyncRemoteCollection[_AsyncCha
             return self._build_created_chat(ctx)
 
         async def on_success(ctx) -> None:
-            chat: AsyncChat = ctx.result
-            await provider._emit(
-                "chat.prepared",
-                operation_id=ctx.operation_id,
-                resource_id=chat.id,
-                payload={"title": chat.title},
-            )
+            await provider._emit("chat.prepared", **self._created_event_args(ctx))
 
         return await async_execute_with_hooks(
             operation_name="chat.create",
@@ -383,11 +419,7 @@ class AsyncChatsCollection(_BaseChatsCollection, AsyncRemoteCollection[_AsyncCha
             else await self.get(str(chat), include_projects=True)
         )
         provider = self.provider
-        context = provider._new_context(
-            "chat.update",
-            resource_id=target.remote_id or target.id,
-            parameters={"target": target, "title": title},
-        )
+        context = self._prepare_update_context(target, title)
 
         async def work(ctx) -> AsyncChat:
             new_title = ctx.parameters["title"]
@@ -403,16 +435,12 @@ class AsyncChatsCollection(_BaseChatsCollection, AsyncRemoteCollection[_AsyncCha
             return target
 
         async def on_success(ctx) -> None:
-            if ctx.metadata.get("remote_rename"):
+            remote_rename, kwargs = self._updated_event_args(ctx, target)
+            if remote_rename:
                 await _async_publish_collection_change(
                     provider, "chats", "update", target, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "chat.updated",
-                operation_id=ctx.operation_id,
-                resource_id=target.remote_id or target.id,
-                payload={"title": target.title},
-            )
+            await provider._emit("chat.updated", **kwargs)
 
         return await async_execute_with_hooks(
             operation_name="chat.update",
@@ -429,31 +457,23 @@ class AsyncChatsCollection(_BaseChatsCollection, AsyncRemoteCollection[_AsyncCha
             else await self.get(str(chat), include_projects=True)
         )
         provider = self.provider
-        rid = target.remote_id or target.id
-        context = provider._new_context(
-            "chat.delete",
-            resource_id=rid,
-            parameters={"target": target},
-        )
+        context = self._prepare_delete_context(target)
 
-        async def work(_ctx) -> None:
+        async def work(ctx) -> None:
             lock = provider._send_lock(target.remote_id or target.id)
             async with provider._activity(send_lock_id=id(lock)), lock:
                 if target.remote_id:
                     provider._require_provider()
                     await provider._delete_chat_data(target.remote_id)
-                    _ctx.resource_id = target.remote_id
+                    ctx.resource_id = target.remote_id
 
         async def on_success(ctx) -> None:
-            if target.remote_id:
+            had_remote, kwargs = self._deleted_event_args(ctx, target)
+            if had_remote:
                 await _async_publish_collection_change(
                     provider, "chats", "delete", target.remote_id, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "chat.deleted",
-                operation_id=ctx.operation_id,
-                resource_id=ctx.resource_id,
-            )
+            await provider._emit("chat.deleted", **kwargs)
 
         await async_execute_with_hooks(
             operation_name="chat.delete",
@@ -555,9 +575,7 @@ class ChatsCollection(_BaseChatsCollection, RemoteCollection[_ChatT]):
     ) -> _ChatT:
         direct = self._fetch_by_id(item_id, metadata_only=metadata_only)
         if direct is not None:
-            if not include_projects and direct.project is not None:
-                raise RemoteNotFound(f"Record was not found: {item_id}")
-            return direct
+            return self._filter_direct_get(item_id, direct, include_projects=include_projects)
         return self._find_id(item_id, include_projects=include_projects)
 
     @_report_read
@@ -584,13 +602,7 @@ class ChatsCollection(_BaseChatsCollection, RemoteCollection[_ChatT]):
             return self._build_created_chat(ctx)
 
         def on_success(ctx) -> None:
-            chat: Chat = ctx.result
-            provider._emit(
-                "chat.prepared",
-                operation_id=ctx.operation_id,
-                resource_id=chat.id,
-                payload={"title": chat.title},
-            )
+            provider._emit("chat.prepared", **self._created_event_args(ctx))
 
         return execute_with_hooks(
             operation_name="chat.create",
@@ -615,11 +627,7 @@ class ChatsCollection(_BaseChatsCollection, RemoteCollection[_ChatT]):
             else self.get(str(chat), include_projects=True)
         )
         provider = self.provider
-        context = provider._new_context(
-            "chat.update",
-            resource_id=target.remote_id or target.id,
-            parameters={"target": target, "title": title},
-        )
+        context = self._prepare_update_context(target, title)
 
         def work(ctx) -> Any:
             new_title = ctx.parameters["title"]
@@ -635,16 +643,12 @@ class ChatsCollection(_BaseChatsCollection, RemoteCollection[_ChatT]):
             return target
 
         def on_success(ctx) -> None:
-            if ctx.metadata.get("remote_rename"):
+            remote_rename, kwargs = self._updated_event_args(ctx, target)
+            if remote_rename:
                 _publish_collection_change(
                     provider, "chats", "update", target, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "chat.updated",
-                operation_id=ctx.operation_id,
-                resource_id=target.remote_id or target.id,
-                payload={"title": target.title},
-            )
+            provider._emit("chat.updated", **kwargs)
 
         return execute_with_hooks(
             operation_name="chat.update",
@@ -661,31 +665,23 @@ class ChatsCollection(_BaseChatsCollection, RemoteCollection[_ChatT]):
             else self.get(str(chat), include_projects=True)
         )
         provider = self.provider
-        rid = target.remote_id or target.id
-        context = provider._new_context(
-            "chat.delete",
-            resource_id=rid,
-            parameters={"target": target},
-        )
+        context = self._prepare_delete_context(target)
 
-        def work(_ctx) -> None:
+        def work(ctx) -> None:
             lock = provider._send_lock(target.remote_id or target.id)
             with provider._activity(send_lock_id=id(lock)), lock:
                 if target.remote_id:
                     provider._require_provider()
                     provider._delete_chat_data(target.remote_id)
-                    _ctx.resource_id = target.remote_id
+                    ctx.resource_id = target.remote_id
 
         def on_success(ctx) -> None:
-            if target.remote_id:
+            had_remote, kwargs = self._deleted_event_args(ctx, target)
+            if had_remote:
                 _publish_collection_change(
                     provider, "chats", "delete", target.remote_id, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "chat.deleted",
-                operation_id=ctx.operation_id,
-                resource_id=ctx.resource_id,
-            )
+            provider._emit("chat.deleted", **kwargs)
 
         execute_with_hooks(
             operation_name="chat.delete",

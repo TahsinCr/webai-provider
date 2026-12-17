@@ -191,6 +191,34 @@ class _BaseChat:
             destination.remote_id or destination.id if destination is not None else None
         )
 
+    @staticmethod
+    def _direct_download_bytes(target: Artifact | str) -> bytes | None:
+        if isinstance(target, Artifact) and target.content is not None and not target.download_url:
+            return target.read_bytes()
+        return None
+
+    def _branch_event_info(self, ctx: Any) -> tuple[Any, bool, dict[str, Any]]:
+        created_chat = ctx.result
+        should_publish = bool(
+            created_chat.remote_id and not created_chat.metadata.get("pending_branch")
+        )
+        return (
+            created_chat,
+            should_publish,
+            {
+                "operation_id": ctx.operation_id,
+                "resource_id": created_chat.remote_id,
+                "payload": {"source_chat_id": self.remote_id, "title": created_chat.title},
+            },
+        )
+
+    def _move_event_info(self, ctx: Any) -> tuple[bool, dict[str, Any]]:
+        return bool(self.remote_id and not self.temporary), {
+            "operation_id": ctx.operation_id,
+            "resource_id": self.remote_id or self.id,
+            "payload": {"project_id": ctx.parameters["project_id"]},
+        }
+
     def __repr__(self) -> str:
         return (
             f"<{type(self).__name__} id={self.id!r} title={self.title!r} "
@@ -274,13 +302,11 @@ class AsyncChat(_BaseChat):
             yield event
 
     async def download(self, target: Artifact | str) -> bytes:
-        if isinstance(target, Artifact) and target.content is not None and not target.download_url:
-            return target.read_bytes()
+        direct = self._direct_download_bytes(target)
+        if direct is not None:
+            return direct
         url = self._prepare_download_url(target)
-        source = await self.provider._resolve_download_data(
-            url,
-            conversation_id=self.remote_id,
-        )
+        source = await self.provider._resolve_download_data(url, conversation_id=self.remote_id)
         return await async_download_source(source)
 
     async def rename(self, title: str) -> AsyncChat:
@@ -310,17 +336,12 @@ class AsyncBranchableChat(AsyncChat):
             return self._build_branched_chat(provider, branched, ctx.parameters["title"])
 
         async def on_success(ctx) -> None:
-            created_chat: AsyncChat = ctx.result
-            if created_chat.remote_id and not created_chat.metadata.get("pending_branch"):
+            created_chat, should_publish, emit_kwargs = self._branch_event_info(ctx)
+            if should_publish:
                 await _async_publish_collection_change(
                     provider, "chats", "create", created_chat, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "chat.branched",
-                operation_id=ctx.operation_id,
-                resource_id=created_chat.remote_id,
-                payload={"source_chat_id": self.remote_id, "title": created_chat.title},
-            )
+            await provider._emit("chat.branched", **emit_kwargs)
 
         return await async_execute_with_hooks(
             operation_name="chat.branch",
@@ -368,16 +389,12 @@ class AsyncMovableChat(AsyncChat):
             return self
 
         async def on_success(ctx) -> None:
-            if self.remote_id and not self.temporary:
+            should_publish, emit_kwargs = self._move_event_info(ctx)
+            if should_publish:
                 await _async_publish_collection_change(
                     provider, "chats", "update", self, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "chat.moved",
-                operation_id=ctx.operation_id,
-                resource_id=self.remote_id or self.id,
-                payload={"project_id": ctx.parameters["project_id"]},
-            )
+            await provider._emit("chat.moved", **emit_kwargs)
 
         return await async_execute_with_hooks(
             operation_name="chat.move",
@@ -463,13 +480,11 @@ class Chat(_BaseChat):
         yield from operation.stream()
 
     def download(self, target: Artifact | str) -> bytes:
-        if isinstance(target, Artifact) and target.content is not None and not target.download_url:
-            return target.read_bytes()
+        direct = self._direct_download_bytes(target)
+        if direct is not None:
+            return direct
         url = self._prepare_download_url(target)
-        source = self.provider._resolve_download_data(
-            url,
-            conversation_id=self.remote_id,
-        )
+        source = self.provider._resolve_download_data(url, conversation_id=self.remote_id)
         return download_source(source)
 
     def rename(self, title: str) -> Chat:
@@ -497,17 +512,12 @@ class BranchableChat(Chat):
             return self._build_branched_chat(provider, branched, ctx.parameters["title"])
 
         def on_success(ctx) -> None:
-            created_chat: Chat = ctx.result
-            if created_chat.remote_id and not created_chat.metadata.get("pending_branch"):
+            created_chat, should_publish, emit_kwargs = self._branch_event_info(ctx)
+            if should_publish:
                 _publish_collection_change(
                     provider, "chats", "create", created_chat, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "chat.branched",
-                operation_id=ctx.operation_id,
-                resource_id=created_chat.remote_id,
-                payload={"source_chat_id": self.remote_id, "title": created_chat.title},
-            )
+            provider._emit("chat.branched", **emit_kwargs)
 
         return execute_with_hooks(
             operation_name="chat.branch",
@@ -555,16 +565,12 @@ class MovableChat(Chat):
             return self
 
         def on_success(ctx) -> None:
-            if self.remote_id and not self.temporary:
+            should_publish, emit_kwargs = self._move_event_info(ctx)
+            if should_publish:
                 _publish_collection_change(
                     provider, "chats", "update", self, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "chat.moved",
-                operation_id=ctx.operation_id,
-                resource_id=self.remote_id or self.id,
-                payload={"project_id": ctx.parameters["project_id"]},
-            )
+            provider._emit("chat.moved", **emit_kwargs)
 
         return execute_with_hooks(
             operation_name="chat.move",

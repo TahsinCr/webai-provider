@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any
-
-from flowpipeline import AsyncPipeline, Pipeline, PipelineExecutionError
+from typing import Any, Generic, TypeVar
 
 from ...core.types import OperationContext
 from ...errors import RemoteNotFound, UnsupportedOperationError
@@ -12,29 +10,53 @@ from ..model.model import EffortRef, ModelRef, ModelSelection
 from .protocol import ProviderRequest
 from .types import MessageAction
 
+_T = TypeVar("_T")
+
+
+class StepPipeline(Generic[_T]):
+    """Lightweight sequential request-preparation pipeline."""
+
+    def __init__(self) -> None:
+        self._steps: list[tuple[str, Callable[[_T], _T]]] = []
+
+    def add(self, name: str, fn: Callable[[_T], _T]) -> None:
+        self._steps.append((name, fn))
+
+    def run(self, context: _T) -> _T:
+        current = context
+        for _, fn in self._steps:
+            current = fn(current)
+        return current
+
+
+class AsyncStepPipeline(Generic[_T]):
+    """Lightweight sequential async request-preparation pipeline."""
+
+    def __init__(self) -> None:
+        self._steps: list[tuple[str, Callable[[_T], Awaitable[_T]]]] = []
+
+    def add(self, name: str, fn: Callable[[_T], Awaitable[_T]]) -> None:
+        self._steps.append((name, fn))
+
+    async def run(self, context: _T) -> _T:
+        current = context
+        for _, fn in self._steps:
+            current = await fn(current)
+        return current
+
 
 def run_pipeline(
-    pipeline: Pipeline[OperationContext], context: OperationContext
+    pipeline: StepPipeline[OperationContext], context: OperationContext
 ) -> OperationContext:
-    """Run a blocking Pipeline while preserving original cause exceptions at API boundaries."""
-    try:
-        return pipeline.run(context)
-    except PipelineExecutionError as exc:
-        if exc.__cause__ is not None:
-            raise exc.__cause__ from None
-        raise
+    """Run a blocking request preparation pipeline."""
+    return pipeline.run(context)
 
 
 async def async_run_pipeline(
-    pipeline: AsyncPipeline[OperationContext], context: OperationContext
+    pipeline: AsyncStepPipeline[OperationContext], context: OperationContext
 ) -> OperationContext:
-    """Run an AsyncPipeline while preserving original cause exceptions at API boundaries."""
-    try:
-        return await pipeline.run(context)
-    except PipelineExecutionError as exc:
-        if exc.__cause__ is not None:
-            raise exc.__cause__ from None
-        raise
+    """Run an async request preparation pipeline."""
+    return await pipeline.run(context)
 
 
 def _normalize_input(context: OperationContext) -> OperationContext:
@@ -162,9 +184,9 @@ def build_message_request_pipeline(
     provider_id: str,
     account_id: str,
     model_resolver: Callable[[Any], ModelSelection],
-) -> Pipeline[OperationContext]:
+) -> StepPipeline[OperationContext]:
     """Build the four-stage blocking request preparation pipeline for chat sends."""
-    pipeline: Pipeline[OperationContext] = Pipeline()
+    pipeline: StepPipeline[OperationContext] = StepPipeline()
 
     def validate_request(context: OperationContext) -> OperationContext:
         return _validate_request(context, provider_id=provider_id, account_id=account_id)
@@ -190,9 +212,9 @@ def async_build_message_request_pipeline(
     provider_id: str,
     account_id: str,
     model_resolver: Callable[[Any], Awaitable[ModelSelection]],
-) -> AsyncPipeline[OperationContext]:
+) -> AsyncStepPipeline[OperationContext]:
     """Build the four-stage async request preparation pipeline for chat sends."""
-    pipeline: AsyncPipeline[OperationContext] = AsyncPipeline()
+    pipeline: AsyncStepPipeline[OperationContext] = AsyncStepPipeline()
 
     async def normalize_input(context: OperationContext) -> OperationContext:
         return _normalize_input(context)

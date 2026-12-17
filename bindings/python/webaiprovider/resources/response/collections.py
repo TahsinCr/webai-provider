@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from copy import copy
 from dataclasses import dataclass
 from time import monotonic_ns
-from typing import TYPE_CHECKING, Any
-
-from flowcoord import AsyncSingleFlight
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from ...collections import (
     AsyncRemoteCollection,
@@ -37,6 +36,30 @@ from .source import Source
 
 if TYPE_CHECKING:
     from ..chat.chat import Chat
+
+_R = TypeVar("_R")
+
+
+class _AsyncSingleFlight:
+    """Deduplicate concurrent async calls per key while shielding the shared task."""
+
+    def __init__(self) -> None:
+        self._inflight: dict[Any, asyncio.Task[Any]] = {}
+
+    async def run(self, key: Any, fn: Callable[[], Awaitable[_R]]) -> _R:
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(fn())
+            self._inflight[key] = task
+
+            def _clear(done: asyncio.Task[Any]) -> None:
+                if self._inflight.get(key) is done:
+                    self._inflight.pop(key, None)
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(_clear)
+        return await asyncio.shield(task)
 
 
 def _build_sources(raw_sources: Iterable[Any], source_type: type[Source]) -> tuple[Source, ...]:
@@ -691,6 +714,32 @@ class _BaseResponsesCollection:
         if message is not None:
             self._known_messages.pop(message.id, None)
 
+    def _require_history_provider(self) -> tuple[str | None, Any]:
+        remote_id = self.chat.remote_id
+        if not remote_id:
+            return None, None
+        provider = self.chat.provider
+        if provider is None:
+            raise WebAIProviderError("Chat is not attached to an open provider")
+        provider._require_provider()
+        return remote_id, provider
+
+    def _apply_history_snapshot(
+        self, read_id: int, remote_id: str, conversation: Any, provider: Any
+    ) -> list[Response]:
+        if read_id < self._history_applied or self.chat.remote_id != remote_id:
+            return list(self._turns)
+        responses = self._apply_history(conversation, provider)
+        self._history_applied = read_id
+        return responses
+
+    @staticmethod
+    def _validate_list_limit(
+        predicate: Callable[[Response], bool] | None, limit: int | None
+    ) -> int | None:
+        validate_predicate(predicate)
+        return validate_limit(limit)
+
 
 class AsyncResponsesCollection(_BaseResponsesCollection, AsyncRemoteCollection[Response]):
     """Conversation turn collection pairing assistant Responses with their triggering user Messages."""
@@ -699,16 +748,12 @@ class AsyncResponsesCollection(_BaseResponsesCollection, AsyncRemoteCollection[R
 
     def __init__(self, chat: AsyncChat) -> None:
         self._init_responses_state(chat)
-        self._history_flight: AsyncSingleFlight[str] | None = None
+        self._history_flight: _AsyncSingleFlight | None = None
 
     async def _load_history(self, *, fresh: bool = False) -> list[Response]:
-        remote_id = self.chat.remote_id
-        if not remote_id:
+        remote_id, provider = self._require_history_provider()
+        if remote_id is None:
             return list(self._turns)
-        provider = self.chat.provider
-        if provider is None:
-            raise WebAIProviderError("Chat is not attached to an open provider")
-        provider._require_provider()
 
         async def read() -> _HistoryRead:
             # SingleFlight shields its worker from waiter cancellation. Track
@@ -719,11 +764,10 @@ class AsyncResponsesCollection(_BaseResponsesCollection, AsyncRemoteCollection[R
                 read_id = self._history_read
                 started_ns = monotonic_ns()
                 conversation = await provider._get_chat_data(remote_id)
-                if read_id < self._history_applied or self.chat.remote_id != remote_id:
-                    return _HistoryRead(list(self._turns), started_ns)
-                responses = self._apply_history(conversation, provider)
-                self._history_applied = read_id
-                return _HistoryRead(responses, started_ns)
+                return _HistoryRead(
+                    self._apply_history_snapshot(read_id, remote_id, conversation, provider),
+                    started_ns,
+                )
 
         if fresh:
             result = await read()
@@ -731,7 +775,7 @@ class AsyncResponsesCollection(_BaseResponsesCollection, AsyncRemoteCollection[R
             if provider.closing and not provider._has_active_operation():
                 raise WebAIProviderError("Provider is closing or is closed")
             if self._history_flight is None:
-                self._history_flight = AsyncSingleFlight()
+                self._history_flight = _AsyncSingleFlight()
             result = await self._history_flight.run(remote_id, read)
         if not result.reported:
             self._mark_remote_read(result.started_ns)
@@ -746,12 +790,12 @@ class AsyncResponsesCollection(_BaseResponsesCollection, AsyncRemoteCollection[R
         limit: int | None = 50,
         fresh: bool = False,
     ) -> list[Response]:
-        validate_predicate(predicate)
-        validated = validate_limit(limit)
+        validated = self._validate_list_limit(predicate, limit)
         if validated == 0:
             return []
-        responses = await self._load_history(fresh=fresh)
-        return self._filter_history_responses(responses, predicate, validated)
+        return self._filter_history_responses(
+            await self._load_history(fresh=fresh), predicate, validated
+        )
 
     async def _iter_batches(self, *, limit=None, fresh=False, **options):
         del options
@@ -837,14 +881,10 @@ class ResponsesCollection(_BaseResponsesCollection, RemoteCollection[Response]):
 
     def _load_history(self, *, fresh: bool = False) -> list[Response]:
         del fresh
-        remote_id = self.chat.remote_id
-        if not remote_id:
+        remote_id, provider = self._require_history_provider()
+        if remote_id is None:
             with self._history_lock:
                 return list(self._turns)
-        provider = self.chat.provider
-        if provider is None:
-            raise WebAIProviderError("Chat is not attached to an open provider")
-        provider._require_provider()
         with provider._activity():
             provider._require_provider()
             with self._history_lock:
@@ -853,11 +893,7 @@ class ResponsesCollection(_BaseResponsesCollection, RemoteCollection[Response]):
             started_ns = monotonic_ns()
             conversation = provider._get_chat_data(remote_id)
             with self._history_lock:
-                if read_id < self._history_applied or self.chat.remote_id != remote_id:
-                    items = list(self._turns)
-                else:
-                    items = self._apply_history(conversation, provider)
-                    self._history_applied = read_id
+                items = self._apply_history_snapshot(read_id, remote_id, conversation, provider)
         self._mark_remote_read(started_ns)
         return items
 
@@ -869,12 +905,10 @@ class ResponsesCollection(_BaseResponsesCollection, RemoteCollection[Response]):
         limit: int | None = 50,
         fresh: bool = False,
     ) -> list[Response]:
-        validate_predicate(predicate)
-        validated = validate_limit(limit)
+        validated = self._validate_list_limit(predicate, limit)
         if validated == 0:
             return []
-        responses = self._load_history(fresh=fresh)
-        return self._filter_history_responses(responses, predicate, validated)
+        return self._filter_history_responses(self._load_history(fresh=fresh), predicate, validated)
 
     def _iter_batches(self, *, limit=None, fresh=False, **options):
         del options

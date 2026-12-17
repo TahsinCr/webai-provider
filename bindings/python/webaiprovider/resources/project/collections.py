@@ -93,6 +93,65 @@ class _BaseProjectsCollection:
         if new_instruction is not None:
             target.instruction._text = new_instruction
 
+    def _prepare_create_context(
+        self, title: str, instruction: str | None, options: dict[str, Any]
+    ) -> Any:
+        return self.provider._new_context(
+            "project.create",
+            parameters={"title": title, "instruction": instruction, **options},
+        )
+
+    def _prepare_update_context(
+        self, target: Any, title: str | None, instruction: str | None
+    ) -> Any:
+        return self.provider._new_context(
+            "project.update",
+            resource_id=target.remote_id or target.id,
+            parameters={"target": target, "title": title, "instruction": instruction},
+        )
+
+    def _prepare_delete_context(self, target: Any) -> Any:
+        return self.provider._new_context(
+            "project.delete",
+            resource_id=target.remote_id or target.id,
+            parameters={"target": target},
+        )
+
+    @staticmethod
+    def _finish_remote_update(
+        ctx: Any, target: Any, previous: tuple[str, str], updated: Any
+    ) -> None:
+        target._apply_provider_project(updated, replace_resources=False)
+        ctx.metadata["remote_update"] = previous != (target.title, target.instruction._text)
+
+    @staticmethod
+    def _created_event_args(ctx: Any) -> tuple[bool, Any, dict[str, Any]]:
+        project = ctx.result
+        return (
+            bool(project.remote_id),
+            project,
+            {
+                "operation_id": ctx.operation_id,
+                "resource_id": project.remote_id or project.id,
+                "payload": {"title": project.title},
+            },
+        )
+
+    @staticmethod
+    def _updated_event_args(ctx: Any, target: Any) -> tuple[bool, dict[str, Any]]:
+        return bool(ctx.metadata.get("remote_update")), {
+            "operation_id": ctx.operation_id,
+            "resource_id": target.remote_id or target.id,
+            "payload": {"title": target.title},
+        }
+
+    @staticmethod
+    def _deleted_event_args(ctx: Any, target: Any) -> tuple[bool, dict[str, Any]]:
+        return bool(target.remote_id), {
+            "operation_id": ctx.operation_id,
+            "resource_id": target.remote_id or target.id,
+        }
+
 
 class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_AsyncProjectT]):
     def __init__(
@@ -138,10 +197,7 @@ class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_As
         self, title: str, instruction: str | None, **options: Any
     ) -> _AsyncProjectT:
         provider = self.provider
-        context = provider._new_context(
-            "project.create",
-            parameters={"title": title, "instruction": instruction, **options},
-        )
+        context = self._prepare_create_context(title, instruction, options)
 
         async def work(ctx) -> _AsyncProjectT:
             project = self._build_draft_project(ctx)
@@ -156,17 +212,12 @@ class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_As
             return project
 
         async def on_success(ctx) -> None:
-            project: AsyncProject = ctx.result
-            if project.remote_id:
+            has_remote, project, emit_kwargs = self._created_event_args(ctx)
+            if has_remote:
                 await _async_publish_collection_change(
                     provider, "projects", "create", project, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "project.created",
-                operation_id=ctx.operation_id,
-                resource_id=project.remote_id or project.id,
-                payload={"title": project.title},
-            )
+            await provider._emit("project.created", **emit_kwargs)
 
         return await async_execute_with_hooks(
             operation_name="project.create",
@@ -189,12 +240,7 @@ class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_As
             else await self.get(project)
         )
         provider = self.provider
-        rid = target.remote_id or target.id
-        context = provider._new_context(
-            "project.update",
-            resource_id=rid,
-            parameters={"target": target, "title": title, "instruction": instruction},
-        )
+        context = self._prepare_update_context(target, title, instruction)
 
         async def work(ctx) -> AsyncProject:
             new_title = ctx.parameters["title"]
@@ -209,26 +255,18 @@ class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_As
                         instructions=new_instruction,
                         current=target._provider_project,
                     )
-                    target._apply_provider_project(updated, replace_resources=False)
-                    ctx.metadata["remote_update"] = previous != (
-                        target.title,
-                        target.instruction._text,
-                    )
+                    self._finish_remote_update(ctx, target, previous, updated)
             else:
                 self._apply_local_project_update(target, new_title, new_instruction)
             return target
 
         async def on_success(ctx) -> None:
-            if ctx.metadata.get("remote_update"):
+            remote_update, emit_kwargs = self._updated_event_args(ctx, target)
+            if remote_update:
                 await _async_publish_collection_change(
                     provider, "projects", "update", target, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "project.updated",
-                operation_id=ctx.operation_id,
-                resource_id=target.remote_id or target.id,
-                payload={"title": target.title},
-            )
+            await provider._emit("project.updated", **emit_kwargs)
 
         return await async_execute_with_hooks(
             operation_name="project.update",
@@ -245,12 +283,7 @@ class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_As
             else await self.get(project)
         )
         provider = self.provider
-        rid = target.remote_id or target.id
-        context = provider._new_context(
-            "project.delete",
-            resource_id=rid,
-            parameters={"target": target},
-        )
+        context = self._prepare_delete_context(target)
 
         async def work(_ctx) -> None:
             if target.remote_id:
@@ -259,15 +292,12 @@ class AsyncProjectsCollection(_BaseProjectsCollection, AsyncRemoteCollection[_As
                     await provider._delete_project_data(target.remote_id)
 
         async def on_success(ctx) -> None:
-            if target.remote_id:
+            has_remote, emit_kwargs = self._deleted_event_args(ctx, target)
+            if has_remote:
                 await _async_publish_collection_change(
                     provider, "projects", "delete", target.remote_id, operation_id=ctx.operation_id
                 )
-            await provider._emit(
-                "project.deleted",
-                operation_id=ctx.operation_id,
-                resource_id=rid,
-            )
+            await provider._emit("project.deleted", **emit_kwargs)
 
         await async_execute_with_hooks(
             operation_name="project.delete",
@@ -318,10 +348,7 @@ class ProjectsCollection(_BaseProjectsCollection, RemoteCollection[_ProjectT]):
 
     def _create_project(self, title: str, instruction: str | None, **options: Any) -> _ProjectT:
         provider = self.provider
-        context = provider._new_context(
-            "project.create",
-            parameters={"title": title, "instruction": instruction, **options},
-        )
+        context = self._prepare_create_context(title, instruction, options)
 
         def work(ctx) -> _ProjectT:
             project = self._build_draft_project(ctx)
@@ -336,17 +363,12 @@ class ProjectsCollection(_BaseProjectsCollection, RemoteCollection[_ProjectT]):
             return project
 
         def on_success(ctx) -> None:
-            project: Project = ctx.result
-            if project.remote_id:
+            has_remote, project, emit_kwargs = self._created_event_args(ctx)
+            if has_remote:
                 _publish_collection_change(
                     provider, "projects", "create", project, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "project.created",
-                operation_id=ctx.operation_id,
-                resource_id=project.remote_id or project.id,
-                payload={"title": project.title},
-            )
+            provider._emit("project.created", **emit_kwargs)
 
         return execute_with_hooks(
             operation_name="project.create",
@@ -372,12 +394,7 @@ class ProjectsCollection(_BaseProjectsCollection, RemoteCollection[_ProjectT]):
             else self.get(project)
         )
         provider = self.provider
-        rid = target.remote_id or target.id
-        context = provider._new_context(
-            "project.update",
-            resource_id=rid,
-            parameters={"target": target, "title": title, "instruction": instruction},
-        )
+        context = self._prepare_update_context(target, title, instruction)
 
         def work(ctx) -> Any:
             new_title = ctx.parameters["title"]
@@ -392,26 +409,18 @@ class ProjectsCollection(_BaseProjectsCollection, RemoteCollection[_ProjectT]):
                         instructions=new_instruction,
                         current=target._provider_project,
                     )
-                    target._apply_provider_project(updated, replace_resources=False)
-                    ctx.metadata["remote_update"] = previous != (
-                        target.title,
-                        target.instruction._text,
-                    )
+                    self._finish_remote_update(ctx, target, previous, updated)
             else:
                 self._apply_local_project_update(target, new_title, new_instruction)
             return target
 
         def on_success(ctx) -> None:
-            if ctx.metadata.get("remote_update"):
+            remote_update, emit_kwargs = self._updated_event_args(ctx, target)
+            if remote_update:
                 _publish_collection_change(
                     provider, "projects", "update", target, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "project.updated",
-                operation_id=ctx.operation_id,
-                resource_id=target.remote_id or target.id,
-                payload={"title": target.title},
-            )
+            provider._emit("project.updated", **emit_kwargs)
 
         return execute_with_hooks(
             operation_name="project.update",
@@ -428,12 +437,7 @@ class ProjectsCollection(_BaseProjectsCollection, RemoteCollection[_ProjectT]):
             else self.get(project)
         )
         provider = self.provider
-        rid = target.remote_id or target.id
-        context = provider._new_context(
-            "project.delete",
-            resource_id=rid,
-            parameters={"target": target},
-        )
+        context = self._prepare_delete_context(target)
 
         def work(_ctx) -> None:
             if target.remote_id:
@@ -442,15 +446,12 @@ class ProjectsCollection(_BaseProjectsCollection, RemoteCollection[_ProjectT]):
                     provider._delete_project_data(target.remote_id)
 
         def on_success(ctx) -> None:
-            if target.remote_id:
+            has_remote, emit_kwargs = self._deleted_event_args(ctx, target)
+            if has_remote:
                 _publish_collection_change(
                     provider, "projects", "delete", target.remote_id, operation_id=ctx.operation_id
                 )
-            provider._emit(
-                "project.deleted",
-                operation_id=ctx.operation_id,
-                resource_id=rid,
-            )
+            provider._emit("project.deleted", **emit_kwargs)
 
         execute_with_hooks(
             operation_name="project.delete",
@@ -716,6 +717,79 @@ class _BaseProjectAttachments:
             return item.path.read_bytes()
         return b""
 
+    @staticmethod
+    def _attachment_id(attachment: Attachment | str) -> str:
+        return attachment.id if isinstance(attachment, Attachment) else str(attachment)
+
+    def _has_item(self, file_id: str) -> bool:
+        return any(item.id == file_id for item in self._items)
+
+    def _require_item(self, file_id: str) -> None:
+        if not self._has_item(file_id):
+            raise RemoteNotFound(f"Project attachment was not found: {file_id}")
+
+    def _remove_local(self, file_id: str) -> None:
+        self._require_item(file_id)
+        self._apply_removed_ids(None, {file_id})
+
+    def _prepare_add_context(self, provider: Any, kind: str, raw_options: dict[str, Any]) -> Any:
+        return provider._new_context(
+            "project.attachment.add",
+            resource_id=self.project.remote_id or self.project.id,
+            parameters={"kind": kind, "options": raw_options},
+        )
+
+    def _prepare_add_many(
+        self, provider: Any, items: tuple[Any, ...]
+    ) -> tuple[list[tuple[str, Attachment, dict[str, Any]]], list[dict[str, Any]], Any]:
+        coerced = [self._coerce_add_input(item, None, None, None, {}) for item in items]
+        specs = [{"kind": kind, **send_options} for kind, _local, send_options in coerced]
+        context = provider._new_context(
+            "project.attachment.add_many",
+            resource_id=self.project.remote_id or self.project.id,
+            parameters={"count": len(coerced)},
+        )
+        return coerced, specs, context
+
+    def _prepare_remove_context(self, provider: Any, file_id: str) -> Any:
+        return provider._new_context(
+            "project.attachment.remove",
+            resource_id=self.project.remote_id or self.project.id,
+            parameters={"attachment_id": file_id},
+        )
+
+    def _prepare_remove_many_context(self, provider: Any, file_ids: list[str]) -> Any:
+        return provider._new_context(
+            "project.attachment.remove_many",
+            resource_id=self.project.remote_id or self.project.id,
+            parameters={"attachment_ids": tuple(file_ids)},
+        )
+
+    def _build_batch_remove_payloads(self, file_ids: list[str]) -> list[dict[str, Any]]:
+        by_id = {item.id: item for item in self._items}
+        missing = [fid for fid in file_ids if fid not in by_id]
+        if missing:
+            raise RemoteNotFound(f"Project attachment was not found: {missing[0]}")
+        return [{"resource_id": fid, "resource": by_id[fid]} for fid in file_ids]
+
+    def _attachment_event_parts(
+        self, context: Any, attachment: Attachment | str, kind: str | None = None
+    ) -> tuple[str | None, str, dict[str, Any]]:
+        action, event, payload = self._attachment_change(attachment, kind)
+        scope = self.project.remote_id
+        return (
+            scope,
+            action,
+            {
+                "event": event,
+                "emit": {
+                    "operation_id": context.operation_id,
+                    "resource_id": scope or self.project.id,
+                    "payload": payload,
+                },
+            },
+        )
+
 
 class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Attachment]):
     """Unified file and text attachment collection for a project."""
@@ -723,8 +797,7 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
     async def _publish_attachment_change(
         self, provider, context, attachment: Attachment | str, kind: str | None = None
     ) -> None:
-        action, event, payload = self._attachment_change(attachment, kind)
-        scope = self.project.remote_id
+        scope, action, info = self._attachment_event_parts(context, attachment, kind)
         if scope:
             await _async_publish_collection_change(
                 provider,
@@ -734,12 +807,7 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
                 scope_id=scope,
                 operation_id=context.operation_id,
             )
-        await provider._emit(
-            event,
-            operation_id=context.operation_id,
-            resource_id=scope or self.project.id,
-            payload=payload,
-        )
+        await provider._emit(info["event"], **info["emit"])
 
     def __init__(self, project: AsyncProject) -> None:
         super().__init__()
@@ -799,11 +867,7 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
         if provider is None:
             return await perform_add()
 
-        context = provider._new_context(
-            "project.attachment.add",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"kind": kind, "options": raw_options},
-        )
+        context = self._prepare_add_context(provider, kind, raw_options)
 
         async def on_success(ctx) -> None:
             await self._publish_attachment_change(provider, ctx, ctx.result, kind)
@@ -829,15 +893,9 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
         if batch_add is None or provider is None:
             return [await self.create(item) for item in items]
 
-        coerced = [self._coerce_add_input(item, None, None, None, {}) for item in items]
-        context = provider._new_context(
-            "project.attachment.add_many",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"count": len(coerced)},
-        )
+        coerced, specs, context = self._prepare_add_many(provider, items)
 
         async def perform_batch(_ctx) -> list[Attachment]:
-            specs = [{"kind": kind, **send_options} for kind, _local, send_options in coerced]
             lock = provider._project_lock(self.project.remote_id)
             async with provider._activity(), lock:
                 provider._require_provider()
@@ -857,39 +915,32 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
         )
 
     async def delete(self, attachment: Attachment | str) -> None:
-        file_id = attachment.id if isinstance(attachment, Attachment) else str(attachment)
-        if not any(item.id == file_id for item in self._items):
+        file_id = self._attachment_id(attachment)
+        if not self._has_item(file_id):
             await self._load_attachments()
         provider = self.project.provider
 
         async def perform_remove() -> None:
-            if self.project.remote_id:
-                if provider is None:
-                    raise WebAIProviderError("Project is not attached to an open provider")
-                async with provider._activity(), provider._project_lock(self.project.remote_id):
-                    provider._require_provider()
-                    if not any(item.id == file_id for item in self._items):
-                        raise RemoteNotFound(f"Project attachment was not found: {file_id}")
-                    updated = await provider._remove_project_resource(
-                        self.project.remote_id,
-                        file_id,
-                        current=self.project._provider_project,
-                    )
-                    self._apply_removed_ids(updated, {file_id})
-            else:
-                if not any(item.id == file_id for item in self._items):
-                    raise RemoteNotFound(f"Project attachment was not found: {file_id}")
-                self._apply_removed_ids(None, {file_id})
+            if not self.project.remote_id:
+                self._remove_local(file_id)
+                return
+            if provider is None:
+                raise WebAIProviderError("Project is not attached to an open provider")
+            async with provider._activity(), provider._project_lock(self.project.remote_id):
+                provider._require_provider()
+                self._require_item(file_id)
+                updated = await provider._remove_project_resource(
+                    self.project.remote_id,
+                    file_id,
+                    current=self.project._provider_project,
+                )
+                self._apply_removed_ids(updated, {file_id})
 
         if provider is None:
             await perform_remove()
             return
 
-        context = provider._new_context(
-            "project.attachment.remove",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"attachment_id": file_id},
-        )
+        context = self._prepare_remove_context(provider, file_id)
 
         async def on_success(ctx) -> None:
             await self._publish_attachment_change(provider, ctx, file_id)
@@ -915,28 +966,16 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
                 await self.delete(attachment)
             return
 
-        file_ids = [
-            attachment.id if isinstance(attachment, Attachment) else str(attachment)
-            for attachment in attachments
-        ]
-        known = {item.id for item in self._items}
-        if any(fid not in known for fid in file_ids):
+        file_ids = [self._attachment_id(attachment) for attachment in attachments]
+        if any(not self._has_item(fid) for fid in file_ids):
             await self._load_attachments()
-        context = provider._new_context(
-            "project.attachment.remove_many",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"attachment_ids": tuple(file_ids)},
-        )
+        context = self._prepare_remove_many_context(provider, file_ids)
 
         async def perform_batch(_ctx) -> None:
             lock = provider._project_lock(self.project.remote_id)
             async with provider._activity(), lock:
                 provider._require_provider()
-                by_id = {item.id: item for item in self._items}
-                missing = [fid for fid in file_ids if fid not in by_id]
-                if missing:
-                    raise RemoteNotFound(f"Project attachment was not found: {missing[0]}")
-                payloads = [{"resource_id": fid, "resource": by_id[fid]} for fid in file_ids]
+                payloads = self._build_batch_remove_payloads(file_ids)
                 updated = await batch_remove(
                     self.project.remote_id,
                     payloads,
@@ -957,13 +996,11 @@ class AsyncProjectAttachments(_BaseProjectAttachments, AsyncRemoteCollection[Att
         )
 
     async def update(self, attachment: Attachment | str, **options: Any) -> Attachment:
-        att_id = attachment.id if isinstance(attachment, Attachment) else str(attachment)
-        target = await self.get(att_id)
+        target = await self.get(self._attachment_id(attachment))
         return self._apply_local_attachment_update(target, options)
 
     async def download(self, attachment: Attachment | str) -> Any:
-        file_id = attachment.id if isinstance(attachment, Attachment) else str(attachment)
-        item = await self.get(file_id)
+        item = await self.get(self._attachment_id(attachment))
         provider = self.project.provider
         if item.remote_url and self.project.remote_id:
             if provider is None:
@@ -981,8 +1018,7 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
     def _publish_attachment_change(
         self, provider, context, attachment: Attachment | str, kind: str | None = None
     ) -> None:
-        action, event, payload = self._attachment_change(attachment, kind)
-        scope = self.project.remote_id
+        scope, action, info = self._attachment_event_parts(context, attachment, kind)
         if scope:
             _publish_collection_change(
                 provider,
@@ -992,12 +1028,7 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
                 scope_id=scope,
                 operation_id=context.operation_id,
             )
-        provider._emit(
-            event,
-            operation_id=context.operation_id,
-            resource_id=scope or self.project.id,
-            payload=payload,
-        )
+        provider._emit(info["event"], **info["emit"])
 
     def __init__(self, project: Project) -> None:
         super().__init__()
@@ -1057,11 +1088,7 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
         if provider is None:
             return perform_add()
 
-        context = provider._new_context(
-            "project.attachment.add",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"kind": kind, "options": raw_options},
-        )
+        context = self._prepare_add_context(provider, kind, raw_options)
 
         def on_success(ctx) -> None:
             self._publish_attachment_change(provider, ctx, ctx.result, kind)
@@ -1087,15 +1114,9 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
         if batch_add is None or provider is None:
             return [self.create(item) for item in items]
 
-        coerced = [self._coerce_add_input(item, None, None, None, {}) for item in items]
-        context = provider._new_context(
-            "project.attachment.add_many",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"count": len(coerced)},
-        )
+        coerced, specs, context = self._prepare_add_many(provider, items)
 
         def perform_batch(_ctx) -> list[Attachment]:
-            specs = [{"kind": kind, **send_options} for kind, _local, send_options in coerced]
             lock = provider._project_lock(self.project.remote_id)
             with provider._activity(), lock:
                 provider._require_provider()
@@ -1115,39 +1136,32 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
         )
 
     def delete(self, attachment: Attachment | str) -> None:
-        file_id = attachment.id if isinstance(attachment, Attachment) else str(attachment)
-        if not any(item.id == file_id for item in self._items):
+        file_id = self._attachment_id(attachment)
+        if not self._has_item(file_id):
             self._load_attachments()
         provider = self.project.provider
 
         def perform_remove() -> None:
-            if self.project.remote_id:
-                if provider is None:
-                    raise WebAIProviderError("Project is not attached to an open provider")
-                with provider._activity(), provider._project_lock(self.project.remote_id):
-                    provider._require_provider()
-                    if not any(item.id == file_id for item in self._items):
-                        raise RemoteNotFound(f"Project attachment was not found: {file_id}")
-                    updated = provider._remove_project_resource(
-                        self.project.remote_id,
-                        file_id,
-                        current=self.project._provider_project,
-                    )
-                    self._apply_removed_ids(updated, {file_id})
-            else:
-                if not any(item.id == file_id for item in self._items):
-                    raise RemoteNotFound(f"Project attachment was not found: {file_id}")
-                self._apply_removed_ids(None, {file_id})
+            if not self.project.remote_id:
+                self._remove_local(file_id)
+                return
+            if provider is None:
+                raise WebAIProviderError("Project is not attached to an open provider")
+            with provider._activity(), provider._project_lock(self.project.remote_id):
+                provider._require_provider()
+                self._require_item(file_id)
+                updated = provider._remove_project_resource(
+                    self.project.remote_id,
+                    file_id,
+                    current=self.project._provider_project,
+                )
+                self._apply_removed_ids(updated, {file_id})
 
         if provider is None:
             perform_remove()
             return
 
-        context = provider._new_context(
-            "project.attachment.remove",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"attachment_id": file_id},
-        )
+        context = self._prepare_remove_context(provider, file_id)
 
         def on_success(ctx) -> None:
             self._publish_attachment_change(provider, ctx, file_id)
@@ -1173,28 +1187,16 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
                 self.delete(attachment)
             return
 
-        file_ids = [
-            attachment.id if isinstance(attachment, Attachment) else str(attachment)
-            for attachment in attachments
-        ]
-        known = {item.id for item in self._items}
-        if any(fid not in known for fid in file_ids):
+        file_ids = [self._attachment_id(attachment) for attachment in attachments]
+        if any(not self._has_item(fid) for fid in file_ids):
             self._load_attachments()
-        context = provider._new_context(
-            "project.attachment.remove_many",
-            resource_id=self.project.remote_id or self.project.id,
-            parameters={"attachment_ids": tuple(file_ids)},
-        )
+        context = self._prepare_remove_many_context(provider, file_ids)
 
         def perform_batch(_ctx) -> None:
             lock = provider._project_lock(self.project.remote_id)
             with provider._activity(), lock:
                 provider._require_provider()
-                by_id = {item.id: item for item in self._items}
-                missing = [fid for fid in file_ids if fid not in by_id]
-                if missing:
-                    raise RemoteNotFound(f"Project attachment was not found: {missing[0]}")
-                payloads = [{"resource_id": fid, "resource": by_id[fid]} for fid in file_ids]
+                payloads = self._build_batch_remove_payloads(file_ids)
                 updated = batch_remove(
                     self.project.remote_id,
                     payloads,
@@ -1215,13 +1217,11 @@ class ProjectAttachments(_BaseProjectAttachments, RemoteCollection[Attachment]):
         )
 
     def update(self, attachment: Attachment | str, **options: Any) -> Attachment:
-        att_id = attachment.id if isinstance(attachment, Attachment) else str(attachment)
-        target = self.get(att_id)
+        target = self.get(self._attachment_id(attachment))
         return self._apply_local_attachment_update(target, options)
 
     def download(self, attachment: Attachment | str) -> Any:
-        file_id = attachment.id if isinstance(attachment, Attachment) else str(attachment)
-        item = self.get(file_id)
+        item = self.get(self._attachment_id(attachment))
         provider = self.project.provider
         if item.remote_url and self.project.remote_id:
             if provider is None:
