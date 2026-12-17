@@ -277,7 +277,7 @@ For the offline pure-C99 performance & invariant suite, see [benchmarks/README.m
 
 - **Native Core (`libwebaiprovider`):** C99/C++20, `libcurl` (or `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(no SQLite dependency)*.
 - **Desktop `browser-auth` Add-ons (`webaiprovider_browser_auth`):** `sqlite3` — used **solely** by the optional desktop add-on to read local Chromium/Firefox browser cookie databases *(omitted when `WP_BUILD_ADDONS=OFF`)*.
-- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(optional `webai-provider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
+- **Python (`webai-provider`):** `webaiprovider._core` C extension (`libwebaiprovider`), [flowevent][flowevent-repo] *(optional `webai-provider[browser-auth]` extra for local cookie/CDP/interactive browser login)*.
 
 Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyright].
 
@@ -327,5 +327,3 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [license]: LICENSE
 [copyright]: COPYRIGHT
 [flowevent-repo]: https://github.com/TahsinCr/python-flowevent
-[flowpipeline-repo]: https://github.com/TahsinCr/python-flowpipeline
-[flowcoord-repo]: https://github.com/TahsinCr/python-flowcoord

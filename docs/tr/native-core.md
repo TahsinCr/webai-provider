@@ -36,7 +36,7 @@ webapi-provider/
 │   └── browser_auth.cpp          # İsteğe bağlı masaüstü SQLite/Anahtarlık/DPAPI, CDP ve etkileşimli giriş (`-DWP_BUILD_ADDONS=OFF` ile mobilde dışlanır)
 ├── bindings/
 │   ├── python/
-│   │   ├── webaiprovider/        # İnce Python senkron/asenkron OOP cephesi + EventBus + `_native_adapter.py` ve C99 `_core.c`
+│   │   ├── webaiprovider/        # İnce Python senkron/asenkron OOP cephesi + EventBus + `_native.py` ve C99 `_core.c`
 │   │   ├── browser-auth/         # İsteğe bağlı `webaiprovider-browser-auth` CPython C99 uzantısı (`login_interactive` dahil)
 │   │   └── tests/                # Python arayüz, sözleşme, tipleme ve isteğe bağlı canlı API test paketleri
 │   ├── rust/
@@ -64,7 +64,7 @@ webapi-provider/
 
 1. **C ABI tek bir dile göre bükülmez:** [include/webaiprovider/](../../include/webaiprovider/webaiprovider.h) opak tanıtıcılar (`handle`), ileriye uyumlu `uint32_t struct_size` alanları, çağıranın belirleyebildiği bellek ayırıcı kancaları (`wp_allocator_t`), geri çağırma tabanlı işbirlikli iptal (`wp_cancel_token_t`) ve standart `wp_<kaynak>_<eylem>` adlandırması kullanır.
 2. **Bir kez öğren, her dilde doğal kullan:** `client -> chats / models / projects / audio / research` hiyerarşisi ve alan hata sınıfları (`RateLimited`, `ChatRateLimit`, `PromptTooLong`, `AccountPaused`, vb.) C99’dan C++20, Python, Rust, Node.js ve mobil hedeflere (Swift / Kotlin) kadar aynı kalır.
-3. **Python tekrarsız, saf bir API cephesi olarak kalır:** [`bindings/python/webaiprovider/`](../../bindings/python/webaiprovider/__init__.py) genel nesne modelini, tipli istisnalarını ve `flowevent` tabanlı `EventBus` yapısını bozmadan korurken tüm ağ, protokol, Sentinel VM, ses/konuşma, derin araştırma ve ek dosya işlemlerini `_native_adapter.py` üzerinden doğrudan `_core` uzantısına devreder (saf Python protokol yedeği bulunmaz). `EventBus` yalnızca Python katmanında kalır; C++, Rust ve Node.js çekirdek dışı tutulur.
+3. **Python tekrarsız, saf bir API cephesi olarak kalır:** [`bindings/python/webaiprovider/`](../../bindings/python/webaiprovider/__init__.py) genel nesne modelini, tipli istisnalarını ve `flowevent` tabanlı `EventBus` yapısını bozmadan korurken tüm ağ, protokol, Sentinel VM, ses/konuşma, derin araştırma ve ek dosya işlemlerini `_native.py` üzerinden doğrudan `_core` uzantısına devreder (saf Python protokol yedeği bulunmaz). `EventBus` yalnızca Python katmanında kalır; C++, Rust ve Node.js çekirdek dışı tutulur.
 4. **Mobil ve sunucu derlemeleri için eklenti izolasyonu:** Yerel masaüstü tarayıcı SQLite, anahtarlık ve DPAPI kodları `libwebaiprovider` dışında [`src/browser_auth.cpp`](../../src/browser_auth.cpp) içinde ([`browser_auth.h`](../../include/webaiprovider/browser_auth.h) arkasında) tutulur. CMake `-DWP_BUILD_ADDONS=OFF` ile yapılandırıldığında SQLite ve masaüstü bağımlılıkları tamamen dışlanır; mobil uygulamalar (`WKWebView` / Android `WebView`) çerezleri doğrudan `wp_account_create()` içine aktarır.
 5. **Ortak ağ motoru paylaşımı:** Loopback Chrome DevTools Protocol (CDP) WebSocket çerez aktarımı, eklenti içine ikinci bir WebSocket/async yığını çekmek yerine çekirdekteki `wp_ws_*` (`libcurl`) katmanını paylaşır.
 
@@ -74,7 +74,7 @@ webapi-provider/
 
 ## Yerel Eşzamanlılık ve Akış Kontrol Denkliği
 
-Python tarafındaki (`flowcoord` / `flowpipeline`) eşzamanlılık ve akış garantileri `src/` içinde yerel C++20 bileşenleriyle birebir korunur:
+Eşzamanlılık ilkelleri (`BoundedCache`, `KeyedLimiter`, `SingleFlight`, `LatestCoordinator`, `Pipeline`) doğrudan yerel C++20 içinde (`src/concurrency/`) yaşar; Python tarafında yalnızca `flowevent` (`EventBus`/`AsyncEventBus`) ve hafif stdlib yardımcıları tutulur (`flowcoord`, `flowpipeline` ve `orjson` kaldırıldı):
 
 | Python Bileşeni | C++20 Modülü (`src/`) | Rol |
 | :--- | :--- | :--- |
@@ -101,7 +101,7 @@ Python tarafındaki (`flowcoord` / `flowpipeline`) eşzamanlılık ve akış gar
 ## Yerel Motor ve Dil Bağlamaları
 
 - **C99 ve C++20 Çekirdeği (`src/`):** `libcurl` HTTP/2+TLS (`CURLSH*` havuzu, origin/yol/Host/SSRF DNS sabitleme politikası, transport bazlı hız sınırı bekleme süresi, `wp_ws_*` WebSocket istemcisi), `yyjson`, sınırlı LZ4 sıkıştırma, düşük kopyalı SSE & UTF-16 JSPB çözücüler, C99 Sentinel çözücü ve C++20 Sentinel VM, ses normalleştirme ile S3/Realtime/Whisper/LiveKit konuşma motorları (`src/audio/`) ve yerel sağlayıcı motorlarını (`chatgpt`, `claude`, `gemini`, `grok` + fabrika) içerir. Çapraz derleme için `cmake/toolchains/android-ndk.cmake` ve `cmake/toolchains/ios.cmake` önayarları hazırdır.
-- **CPython Köprüsü ([`bindings/python/webaiprovider/_core.c`](../../bindings/python/webaiprovider/_core.c)):** `webaiprovider.h` üzerinde GIL serbest bırakmalı çağrılar, sayaç yönetimli `Runtime` / `Account` / `Client` / `CancelToken` / `AudioStream` / `SentinelRuntime` / `SseDecoder` / `JspbDecoder` nesneleri, `_native_adapter.py` eşleyicileri ve `_native_bridge.py` içinde `CoreError` -> alan hatası dönüşümü sağlar.
+- **CPython Köprüsü ([`bindings/python/webaiprovider/_core.c`](../../bindings/python/webaiprovider/_core.c)):** `webaiprovider.h` üzerinde GIL serbest bırakmalı çağrılar, sayaç yönetimli `Runtime` / `Account` / `Client` / `CancelToken` / `AudioStream` / `SentinelRuntime` / `SseDecoder` / `JspbDecoder` nesneleri, `_native.py` eşleyicileri ve `_native_bridge.py` içinde `CoreError` -> alan hatası dönüşümü sağlar.
 - **Rust SDK ([`bindings/rust/webaiprovider/`](../../bindings/rust/webaiprovider/lib.rs)):** `webaiprovider::sys` FFI katmanını `Clone + Send + Sync` güvenli sarmalayıcılarla tek crate içinde birleştirir; senkron `Client` + `AudioStream`, harici runtime bağımlılığı olmayan `AsyncClient` / `AsyncAudioStream` / `ChatStream` (`Drop` ile anında `CancelToken` iptali) ve `SentinelRuntime` sunar.
 - **Node.js SDK ([`bindings/nodejs/webaiprovider/`](../../bindings/nodejs/webaiprovider/wp_napi.c)):** `libuv` işçi havuzunda çalışan saf C99 Node-API v8 bağlamasıdır (`napi_async_work` + sohbet/ses akışları için `napi_threadsafe_function`); yüksek seviyeli `WebAIProvider` (`EventEmitter`, `AbortSignal`, `Symbol.asyncDispose`), `AudioStream`, `SentinelRuntime` ve tam TypeScript tanımlarıyla (`index.d.ts`) gelir.
 - **Masaüstü Eklentileri (`browser-auth`):** `libwebaiprovider_browser_auth` (`WP_BUILD_ADDONS=ON`) üzerine kuruludur; C, Python, Rust ve Node.js için Chromium `Local State` + Firefox `profiles.ini` keşfi, yalıtılmış SQLite çerez çıkarma (`v10`/`v11`/DPAPI çözme), CDP WebSocket aktarımı ve etkileşimli tarayıcı girişi (`login_interactive`) sağlar.

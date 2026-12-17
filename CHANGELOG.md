@@ -4,6 +4,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+
+- Simplified `bindings/python/webaiprovider/` by wiring `WebAIProvider`, `AsyncWebAIProvider`, and `AudioCollection`/`AsyncAudioCollection` directly to `webaiprovider._core` via `_native.py` (replacing `_native_adapter.py` and the Python `transport/` abstraction), adding a dedicated open lock in `_NativeClient` and lazy `asyncio`/`queue` imports so synchronous callers never pull `asyncio` modules through our code.
+- Collapsed per-provider subpackages (`providers/{chatgpt,claude,gemini,grok}/`) into four synchronous modules (`chatgpt.py`, `claude.py`, `gemini.py`, `grok.py`) plus a strictly separated `providers/async_providers.py` module, keeping `__all__` exports, static `ModelRef`/`EffortRef` catalogs, and the public Python OOP API intact.
+- Deduplicated shared sync/async boilerplate across `BaseWebAIProvider`, `_BaseAudioMixin`/`_BaseTranscriptionSession`, `_BaseChatsCollection`/`_BaseChat`, `_BaseProjectsCollection`/`_BaseProjectAttachments`, and `_BaseMessageOperation`/`_BaseResponsesCollection` without changing public signatures or typing contracts.
+- Removed `flowcoord`, `flowpipeline`, and `orjson` runtime dependencies from `pyproject.toml`, keeping `flowevent>=2.0.0,<3` for `EventBus`/`AsyncEventBus` alongside stdlib `json`, `StepPipeline`/`AsyncStepPipeline`, and `_AsyncSingleFlight`, and removed obsolete legacy helpers (`core/cache.py`, `core/json.py`, `core/file_stat.py`, `resources/project/mutations.py`).
+
 ## [3.1.0] - 2026-12-17
 
 ### Added

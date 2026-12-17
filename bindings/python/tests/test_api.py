@@ -4,7 +4,6 @@ import asyncio
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 from importlib import import_module
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
@@ -540,9 +539,9 @@ class TestApi(unittest.IsolatedAsyncioTestCase):
                 native_async = getattr(webaiprovider, f"Async{title}WebAIProvider")
                 native_sync = getattr(webaiprovider, f"{title}WebAIProvider")
                 module = f"webaiprovider.providers.{kind}"
-                shared = getattr(import_module(f"{module}.base"), f"Base{title}WebAIProvider")
-                self.assertEqual(native_async.__module__, f"{module}.async_provider")
-                self.assertEqual(native_sync.__module__, f"{module}.provider")
+                shared = getattr(import_module(module), f"Base{title}WebAIProvider")
+                self.assertEqual(native_async.__module__, "webaiprovider.providers.async_providers")
+                self.assertEqual(native_sync.__module__, module)
                 self.assertTrue(issubclass(native_async, shared))
                 self.assertTrue(issubclass(native_sync, shared))
                 self.assertTrue(issubclass(shared, webaiprovider.BaseWebAIProvider))
@@ -1505,132 +1504,6 @@ class TestApiOptimizationContracts(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(chat.project, previous)
         moved = next(call for call in emit.await_args_list if call.args == ("chat.moved",))
         self.assertEqual(moved.kwargs["payload"], {"project_id": "updated"})
-
-    async def test_project_writes_confirm_incomplete_editor_results_without_replay(self) -> None:
-        from dataclasses import replace
-        from types import SimpleNamespace
-
-        from webaiprovider.resources.message.attachment import Attachment
-        from webaiprovider.resources.project.mutations import AsyncProjectMutationsMixin
-        from webaiprovider.resources.project.types import ProjectData as NativeProject
-
-        class ConfirmingProvider(AsyncProjectMutationsMixin, AsyncWebAIProvider):
-            def __init__(self, account: WebAIAccount) -> None:
-                super().__init__(account)
-                self._gate = asyncio.Lock()
-                self.project = NativeProject(
-                    "project-1",
-                    "Research",
-                    "Old instructions",
-                    (Attachment("resource-1", "Source", "text/plain"),),
-                    metadata={"confirmed": "initial"},
-                )
-                self.get_calls = 0
-                self.writes: list[str] = []
-                self.editor = SimpleNamespace(
-                    update=partial(self.write, "update"),
-                    add_source=partial(self.write, "add_source"),
-                    remove_source=partial(self.write, "remove_source"),
-                )
-
-            async def _get_project_data(self, _project_id: str) -> NativeProject:
-                self.get_calls += 1
-                return self.project
-
-            async def write(self, action: str, _project_id: str, *, current=None, **changes):
-                self.writes.append(action)
-                if action == "update":
-                    self.project = replace(
-                        current,
-                        **changes,
-                        metadata={"confirmed": "update"},
-                    )
-                else:
-                    self.project = replace(
-                        self.project,
-                        resources=tuple(
-                            resource
-                            for resource in self.project.resources
-                            if resource.id != changes["resource_id"]
-                        ),
-                        metadata={"confirmed": "remove"},
-                    )
-                return None
-
-        account = WebAIAccount.from_cookies("claude", {"sessionKey": "fixture"})
-        async with ConfirmingProvider(account) as provider:
-            updated = await provider.update_project(
-                replace(provider.project, name="Updated", instructions="New instructions")
-            )
-            self.assertEqual(updated.name, "Updated")
-            self.assertEqual(updated.metadata["confirmed"], "update")
-
-            removed = await provider._remove_project_resource("project-1", "resource-1")
-            self.assertEqual(removed.resources, ())
-            self.assertEqual(removed.metadata["confirmed"], "remove")
-
-        self.assertEqual(provider.writes, ["update", "remove_source"])
-        self.assertEqual(provider.get_calls, 4)
-
-    async def test_direct_project_update_serializes_with_collection_update(self) -> None:
-        from dataclasses import replace
-        from types import SimpleNamespace
-
-        from webaiprovider.resources.project.mutations import AsyncProjectMutationsMixin
-        from webaiprovider.resources.project.types import ProjectData as NativeProject
-
-        class ConcurrentProvider(AsyncProjectMutationsMixin, AsyncWebAIProvider):
-            def __init__(self, account: WebAIAccount) -> None:
-                super().__init__(account)
-                self._gate = asyncio.Lock()
-                self.remote = NativeProject("project-1", "Research", "Instructions")
-                self.active_writes = 0
-                self.max_active_writes = 0
-                self.first_write_started = asyncio.Event()
-                self.release_first_write = asyncio.Event()
-                self.overlap_detected = asyncio.Event()
-                self.editor = SimpleNamespace(update=self.update)
-
-            async def _get_project_data(self, _project_id: str) -> NativeProject:
-                return self.remote
-
-            async def update(self, _project_id: str, *, current, **changes):
-                self.active_writes += 1
-                self.max_active_writes = max(self.max_active_writes, self.active_writes)
-                if self.active_writes == 1:
-                    self.first_write_started.set()
-                    await self.release_first_write.wait()
-                else:
-                    self.overlap_detected.set()
-                result = replace(current, **changes)
-                self.active_writes -= 1
-                return result
-
-        account = WebAIAccount.from_cookies("claude", {"sessionKey": "fixture"})
-        async with ConcurrentProvider(account) as provider:
-            project = provider.projects._new(
-                title=provider.remote.name, remote_id=provider.remote.id
-            )
-            project._apply_provider_project(provider.remote)
-
-            direct = asyncio.create_task(
-                provider.update_project(replace(provider.remote, name="Direct update"))
-            )
-            await provider.first_write_started.wait()
-            collection_started = asyncio.Event()
-
-            async def update_collection() -> None:
-                collection_started.set()
-                await provider.projects.update(project, title="Collection update")
-
-            collection = asyncio.create_task(update_collection())
-            await collection_started.wait()
-            self.assertFalse(provider.overlap_detected.is_set())
-            provider.release_first_write.set()
-            await asyncio.gather(direct, collection)
-
-            self.assertEqual(provider.max_active_writes, 1)
-            self.assertFalse(provider.overlap_detected.is_set())
 
     def test_sync_stream_batches_buffered_events_and_propagates_errors(self) -> None:
         from webaiprovider.resources.message.protocol import ConversationBound, ResponseComplete

@@ -277,7 +277,7 @@ python -m build --sdist --wheel && twine check dist/*
 
 - **Yerel Çekirdek (`libwebaiprovider`):** C99/C++20, `libcurl` (veya `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(SQLite bağımlılığı yoktur)*.
 - **Masaüstü `browser-auth` Eklentileri (`webaiprovider_browser_auth`):** `sqlite3` — **yalnızca** isteğe bağlı masaüstü eklentisinde yerel Chromium/Firefox tarayıcı çerez veritabanlarını okumak için kullanılır *(mobil/sunucu derlemelerinde `WP_BUILD_ADDONS=OFF` ile tamamen dışarıda bırakılır)*.
-- **Python (`webai-provider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webai-provider[browser-auth]`)*.
+- **Python (`webai-provider`):** `webaiprovider._core` C eklentisi (`libwebaiprovider`), [flowevent][flowevent-repo] *(yerel çerez/CDP/etkileşimli tarayıcı girişi için isteğe bağlı `webai-provider[browser-auth]`)*.
 
 **GPL-3.0-only** ile lisanslanmıştır. Ayrıntılar için [LICENSE][license] ve [COPYRIGHT][copyright] dosyalarına bakın.
 
@@ -327,5 +327,3 @@ python -m build --sdist --wheel && twine check dist/*
 [license]: LICENSE
 [copyright]: COPYRIGHT
 [flowevent-repo]: https://github.com/TahsinCr/python-flowevent
-[flowpipeline-repo]: https://github.com/TahsinCr/python-flowpipeline
-[flowcoord-repo]: https://github.com/TahsinCr/python-flowcoord

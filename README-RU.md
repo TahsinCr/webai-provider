@@ -277,7 +277,7 @@ python -m build --sdist --wheel && twine check dist/*
 
 - **Нативное ядро (`libwebaiprovider`):** C99/C++20, `libcurl` (или `curl-impersonate`), OpenSSL/BoringSSL, `liblz4`, `yyjson` *(без зависимости от SQLite)*.
 - **Десктопные модули `browser-auth` (`webaiprovider_browser_auth`):** `sqlite3` — используется **исключительно** опциональным десктопным аддоном для чтения локальных баз cookies Chromium/Firefox *(исключается при `WP_BUILD_ADDONS=OFF`)*.
-- **Python (`webai-provider`):** C-расширение `webaiprovider._core` (`libwebaiprovider`), `orjson`, [flowevent][flowevent-repo], [flowpipeline][flowpipeline-repo], [flowcoord][flowcoord-repo] *(плюс опциональный `webaiprovider-browser-auth` -> `webai-provider[browser-auth]` для чтения cookies/CDP/входа в браузере)*.
+- **Python (`webai-provider`):** C-расширение `webaiprovider._core` (`libwebaiprovider`), [flowevent][flowevent-repo] *(плюс опциональный `webaiprovider-browser-auth` -> `webai-provider[browser-auth]` для чтения cookies/CDP/входа в браузере)*.
 
 Лицензия **GPL-3.0-only**. Подробности см. в [LICENSE][license] и [COPYRIGHT][copyright].
 
@@ -327,5 +327,3 @@ python -m build --sdist --wheel && twine check dist/*
 [license]: LICENSE
 [copyright]: COPYRIGHT
 [flowevent-repo]: https://github.com/TahsinCr/python-flowevent
-[flowpipeline-repo]: https://github.com/TahsinCr/python-flowpipeline
-[flowcoord-repo]: https://github.com/TahsinCr/python-flowcoord

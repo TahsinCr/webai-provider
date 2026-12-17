@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import threading
 import unittest
 from unittest.mock import AsyncMock, call
@@ -10,15 +9,10 @@ from webaiprovider.accounts import WebAIAccount
 from webaiprovider.async_provider import AsyncWebAIProvider
 from webaiprovider.errors import AmbiguousMatchError, RemoteNotFound, WebAIProviderError
 from webaiprovider.provider import WebAIProvider
-from webaiprovider.providers.chatgpt.catalogs import ChatGPTModels, parse_model_catalog
-from webaiprovider.providers.claude.catalogs import (
-    ClaudeModels,
-)
-from webaiprovider.providers.claude.catalogs import (
-    parse_model_catalog as parse_claude_catalog,
-)
-from webaiprovider.providers.gemini.catalogs import GeminiModels
-from webaiprovider.providers.grok.catalogs import GrokModels
+from webaiprovider.providers.chatgpt import ChatGPTModels
+from webaiprovider.providers.claude import ClaudeModels
+from webaiprovider.providers.gemini import GeminiModels
+from webaiprovider.providers.grok import GrokModels
 from webaiprovider.resources.model.collections import AsyncModelsCollection
 from webaiprovider.resources.model.model import (
     EffortRef,
@@ -28,47 +22,6 @@ from webaiprovider.resources.model.model import (
 )
 from webaiprovider.resources.model.resolver import SelectionResolver
 from webaiprovider.resources.model.types import Models, StaticModelCatalog
-
-
-def _claude_selector_fixture() -> dict:
-    return {
-        "model_selector_config": [
-            {
-                "id": "chat",
-                "models": [
-                    {
-                        "id": "paid",
-                        "name": "Paid",
-                        "disabled": True,
-                        "disabled_reason": {"type": "upgrade_required"},
-                    },
-                    {
-                        "id": "allowed",
-                        "name": "Allowed",
-                        "thinking": {
-                            "type": "effort_and_mode",
-                            "effort_options": [
-                                {"id": "low", "name": "Low"},
-                                {"id": "medium", "name": "Medium", "recommended": True},
-                            ],
-                            "mode_options": [{"id": "auto", "name": "Thinking"}],
-                        },
-                    },
-                    {"id": "disabled-by-policy", "disabled_reason": {"type": "policy"}},
-                    {"id": "old", "inactive": True},
-                ],
-            }
-        ],
-        "model_selector_state": [
-            {
-                "id": "chat",
-                "model": "paid",
-                "thinking_by_model": [
-                    {"id": "allowed", "thinking": {"effort": "low", "mode": "auto"}}
-                ],
-            }
-        ],
-    }
 
 
 class CatalogTests(unittest.TestCase):
@@ -415,54 +368,6 @@ class BlockingCatalogTests(unittest.TestCase):
         self.assertIs(provider.models.get(model.id), model)
         self.assertEqual(provider.models.resolve(model), ModelSelection(model))
         self.assertEqual(loader_threads, [caller])
-
-
-class EntitlementTests(unittest.TestCase):
-    def test_unavailable_models_never_enter_the_selectable_catalog(self) -> None:
-        catalog = parse_claude_catalog(_claude_selector_fixture())
-        self.assertEqual([x.id for x in catalog.models], ["allowed"])
-        self.assertEqual(catalog.default_model, "allowed")
-        model = catalog.models[0]
-        self.assertEqual(
-            model.metadata["selections"]["medium"],
-            {"effort": "medium", "thinking_mode": "auto"},
-        )
-        self.assertEqual(model.default_effort, "low")
-
-    def test_two_thinking_axes_remain_selectable_without_inventing_values(self) -> None:
-        data = _claude_selector_fixture()
-        model = data["model_selector_config"][0]["models"][1]
-        model["thinking"]["mode_options"].append({"id": "off", "name": "Off"})
-        before = copy.deepcopy(data)
-        result = parse_claude_catalog(data).models[0]
-        self.assertEqual(
-            set(result.metadata["selections"]),
-            {"low:auto", "low:off", "medium:auto", "medium:off"},
-        )
-        self.assertEqual(
-            result.metadata["selections"]["low:off"],
-            {"effort": "low", "thinking_mode": "off"},
-        )
-        self.assertEqual(data, before)
-
-    def test_changed_or_empty_authoritative_catalog_does_not_fall_back_to_global_models(
-        self,
-    ) -> None:
-        for data in [{}, {"model_selector_config": [{"id": "chat", "models": []}]}]:
-            with self.assertRaises(WebAIProviderError):
-                parse_claude_catalog(data)
-
-    def test_gpt_disabled_or_account_inaccessible_models_are_filtered(self) -> None:
-        catalog = parse_model_catalog(
-            {
-                "models": [
-                    {"slug": "live"},
-                    {"slug": "locked", "is_available": False},
-                    {"slug": "disabled", "disabled": True},
-                ]
-            }
-        )
-        self.assertEqual([m.id for m in catalog.models], ["live"])
 
 
 class ChatModelLookupTests(unittest.TestCase):

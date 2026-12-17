@@ -2,12 +2,16 @@
 
 import gc
 import os
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from webaiprovider import WebAIProvider
 from webaiprovider.accounts import (
@@ -199,7 +203,6 @@ class AccountsTests(unittest.TestCase):
             self.assertEqual(len(_SESSION_WRITE_LOCKS), 0)
 
     def test_verified_session_reuses_snapshot_until_credentials_change_or_forget(self):
-        from unittest.mock import Mock
 
         from webaiprovider.resources.model import Model, ModelCatalog, ModelCatalogState
 
@@ -238,7 +241,6 @@ class AccountsTests(unittest.TestCase):
         self.assertIsNone(account._verified_session)
 
     def test_gemini_verified_session_is_reused_and_cleared_on_account_paused(self):
-        from unittest.mock import Mock
 
         from webaiprovider.resources.model import Model, ModelCatalog, ModelCatalogState
 
@@ -265,6 +267,68 @@ class AccountsTests(unittest.TestCase):
 
         self.assertEqual(first._load_catalog.call_count, 1)
         self.assertIsNone(account._verified_session)
+
+    def test_sync_import_and_usage_does_not_load_async_providers(self):
+        pkg_root = str(Path(__file__).resolve().parents[1])
+        env = {**os.environ, "PYTHONPATH": pkg_root}
+        code = (
+            "import sys; "
+            "from webaiprovider import WebAIAccount, WebAIProvider, ChatGPTWebAIProvider; "
+            "p = WebAIProvider(WebAIAccount.from_cookies('chatgpt', {'a': 'b'})); "
+            "assert 'webaiprovider.async_provider' not in sys.modules; "
+            "assert 'webaiprovider.providers.async_providers' not in sys.modules; "
+            "p.close()"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+    def test_native_client_ensure_client_open_is_thread_safe(self):
+        from webaiprovider._native import _NativeClient
+
+        acc = WebAIAccount.from_cookies("chatgpt", {"a": "b"})
+        native = _NativeClient(acc, "chatgpt")
+        state = {"opened": False, "open_calls": 0}
+        barrier = threading.Barrier(8)
+
+        class FakeClient:
+            def lifecycle_state(self):
+                return 2 if state["opened"] else 0
+
+            def open(self):
+                time.sleep(0.02)
+                state["open_calls"] += 1
+                state["opened"] = True
+
+            def close(self):
+                state["opened"] = False
+
+        fake_core = SimpleNamespace(
+            WP_LIFECYCLE_OPEN=2,
+            CoreError=RuntimeError,
+            Account=lambda *a, **kw: object(),
+            Client=lambda *a, **kw: FakeClient(),
+        )
+        with (
+            patch("webaiprovider._native.require_core", return_value=fake_core),
+            patch("webaiprovider._native.default_runtime", return_value=object()),
+        ):
+
+            def worker():
+                barrier.wait()
+                return native.ensure_client(opened=True)
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                clients = [fut.result() for fut in [pool.submit(worker) for _ in range(8)]]
+
+        self.assertEqual(state["open_calls"], 1)
+        self.assertEqual(len(set(map(id, clients))), 1)
+        native.close()
 
 
 class AuthTests(unittest.TestCase):
