@@ -1,18 +1,43 @@
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
-from ...resources.model.model import (
-    EffortOption,
-    EffortRef,
-    EffortSet,
-    Model,
-    ModelCatalog,
-    ModelCatalogState,
-    ModelRef,
-)
-from ...resources.model.types import StaticModelCatalog, effort_ref
-from .errors import ClaudeCompatibilityError
+from ..base import BaseWebAIProvider, Capability, WebAIProviderType
+from ..errors import CompatibilityError, RequestNotSentError, StreamError, WebAIProviderError
+from ..provider import WebAIProvider
+from ..resources.audio.collections import AsyncAudioCollection, AudioCollection
+from ..resources.chat.chat import AsyncMovableChat, MovableChat
+from ..resources.chat.collections import ChatsCollection
+from ..resources.message.attachment import Attachment
+from ..resources.message.message import AsyncMessage, Message
+from ..resources.model.model import EffortRef, EffortSet, ModelRef
+from ..resources.model.types import StaticModelCatalog, effort_ref
+from ..resources.project.collections import ProjectsCollection
+from ..resources.project.project import AsyncProject, Project
+from ..resources.response.artifact import Artifact
+from ..resources.response.response import Response
+from ..resources.response.source import Source
+from . import resolve_lazy_export
+
+if TYPE_CHECKING:
+    from ..accounts.account import WebAIAccount
+    from .async_providers import AsyncClaudeWebAIProvider
+
+
+class ClaudeError(WebAIProviderError):
+    code = "claude_error"
+
+
+class ClaudeCompatibilityError(CompatibilityError, ClaudeError):
+    code = "claude_compatibility"
+
+
+class ClaudeRequestNotSent(RequestNotSentError, ClaudeError):
+    code = "claude_request_not_sent"
+
+
+class ClaudeStreamError(StreamError, ClaudeError):
+    code = "claude_stream_error"
 
 
 def _effort(model_id: str, effort_id: str, name: str | None = None) -> EffortRef:
@@ -133,37 +158,22 @@ class ClaudeModels(StaticModelCatalog):
     provider = "claude"
 
     FABLE_5_2: ClassVar[ModelRef[ClaudeFable52Efforts]] = ModelRef(
-        "claude",
-        "claude-fable-5-2",
-        "Claude Fable 5.2",
-        efforts=ClaudeFable52Efforts,
+        "claude", "claude-fable-5-2", "Claude Fable 5.2", efforts=ClaudeFable52Efforts
     )
     OPUS_5_5: ClassVar[ModelRef[ClaudeOpus55Efforts]] = ModelRef(
         "claude", "claude-opus-5-5", "Claude Opus 5.5", efforts=ClaudeOpus55Efforts
     )
     SONNET_5_5: ClassVar[ModelRef[ClaudeSonnet55Efforts]] = ModelRef(
-        "claude",
-        "claude-sonnet-5-5",
-        "Claude Sonnet 5.5",
-        efforts=ClaudeSonnet55Efforts,
+        "claude", "claude-sonnet-5-5", "Claude Sonnet 5.5", efforts=ClaudeSonnet55Efforts
     )
     HAIKU_5_5: ClassVar[ModelRef[ClaudeHaiku55Efforts]] = ModelRef(
-        "claude",
-        "claude-haiku-5-5",
-        "Claude Haiku 5.5",
-        efforts=ClaudeHaiku55Efforts,
+        "claude", "claude-haiku-5-5", "Claude Haiku 5.5", efforts=ClaudeHaiku55Efforts
     )
     FABLE_5_1: ClassVar[ModelRef[ClaudeFable51Efforts]] = ModelRef(
-        "claude",
-        "claude-fable-5-1",
-        "Claude Fable 5.1",
-        efforts=ClaudeFable51Efforts,
+        "claude", "claude-fable-5-1", "Claude Fable 5.1", efforts=ClaudeFable51Efforts
     )
     FABLE_5: ClassVar[ModelRef[ClaudeFable5Efforts]] = ModelRef(
-        "claude",
-        "claude-fable-5",
-        "Claude Fable 5",
-        efforts=ClaudeFable5Efforts,
+        "claude", "claude-fable-5", "Claude Fable 5", efforts=ClaudeFable5Efforts
     )
     OPUS_5: ClassVar[ModelRef[ClaudeOpus5Efforts]] = ModelRef(
         "claude", "claude-opus-5", "Claude Opus 5", efforts=ClaudeOpus5Efforts
@@ -181,88 +191,167 @@ class ClaudeModels(StaticModelCatalog):
         "claude", "claude-3-opus-20240229", "Claude Opus 3", efforts=EffortSet
     )
     SONNET_5: ClassVar[ModelRef[ClaudeSonnet5Efforts]] = ModelRef(
-        "claude",
-        "claude-sonnet-5",
-        "Claude Sonnet 5",
-        efforts=ClaudeSonnet5Efforts,
+        "claude", "claude-sonnet-5", "Claude Sonnet 5", efforts=ClaudeSonnet5Efforts
     )
     SONNET_4_6: ClassVar[ModelRef[ClaudeSonnet46Efforts]] = ModelRef(
-        "claude",
-        "claude-sonnet-4-6",
-        "Claude Sonnet 4.6",
-        efforts=ClaudeSonnet46Efforts,
+        "claude", "claude-sonnet-4-6", "Claude Sonnet 4.6", efforts=ClaudeSonnet46Efforts
     )
 
 
-def parse_model_catalog(data) -> ModelCatalog:
-    config = next((x for x in data.get("model_selector_config", []) if x.get("id") == "chat"), None)
-    state = next((x for x in data.get("model_selector_state", []) if x.get("id") == "chat"), {})
-    if not config or not isinstance(config.get("models"), list):
-        raise ClaudeCompatibilityError("Claude account model-selection contract changed")
-    states = {x["id"]: x.get("thinking", {}) for x in state.get("thinking_by_model", [])}
-    if state.get("model"):
-        states[state["model"]] = state.get("thinking", {})
-    models = []
-    for entry in config["models"]:
-        if (
-            not isinstance(entry.get("id"), str)
-            or entry.get("disabled")
-            or entry.get("disabled_reason")
-            or entry.get("inactive")
-            or entry.get("is_available") is False
-        ):
-            continue
-        thinking = entry.get("thinking") or {}
-        efforts = [x for x in thinking.get("effort_options", []) if not x.get("disabled")]
-        modes = [x for x in thinking.get("mode_options", []) if not x.get("disabled")]
-        selections: dict[str, dict[str, str]] = {}
-        choices: list[EffortOption] = []
-        default_choice: str | None = None
-        selected = states.get(entry["id"], {})
-        effort_ids = {x["id"] for x in efforts}
-        mode_ids = {x["id"] for x in modes}
-        default_effort = selected.get("effort")
-        if default_effort not in effort_ids:
-            default_effort = next(
-                (x["id"] for x in efforts if x.get("recommended")),
-                efforts[0]["id"] if efforts else None,
-            )
-        default_mode = selected.get("mode")
-        if default_mode not in mode_ids:
-            default_mode = modes[0]["id"] if modes else None
-        for effort in efforts or [None]:
-            for mode in modes or [None]:
-                if effort is None and mode is None:
-                    continue
-                eid, mid = effort["id"] if effort else None, mode["id"] if mode else None
-                identity = eid if eid and len(modes) <= 1 else f"{eid}:{mid}" if eid else mid
-                title = effort.get("name", eid) if effort else mode.get("name", mid)
-                if effort and len(modes) > 1:
-                    title += " · " + mode.get("name", mid)
-                payload = {}
-                if eid:
-                    payload["effort"] = eid
-                if mid:
-                    payload["thinking_mode"] = mid
-                selections[identity] = payload
-                choices.append(EffortOption(identity, title))
-                if (
-                    default_choice is None
-                    and (eid == default_effort or not effort)
-                    and (mid == default_mode or not mode)
-                ):
-                    default_choice = identity
-        models.append(
-            Model(
-                entry["id"],
-                entry.get("name") or entry["id"],
-                tuple(choices),
-                default_effort=default_choice,
-                metadata={"native": entry, "selections": selections},
-            )
-        )
-    if not models:
-        raise ClaudeCompatibilityError("Claude returned no selectable chat model for this account")
-    preferred = state.get("model")
-    default = preferred if any(x.id == preferred for x in models) else models[0].id
-    return ModelCatalog(ModelCatalogState.AVAILABLE, tuple(models), default)
+class AsyncClaudeChat(AsyncMovableChat):
+    pass
+
+
+class ClaudeChat(MovableChat):
+    __slots__ = ()
+
+
+class AsyncClaudeProject(AsyncProject):
+    __slots__ = ()
+
+
+class ClaudeProject(Project):
+    __slots__ = ()
+
+
+class ClaudeAttachment(Attachment):
+    __slots__ = ()
+
+
+class AsyncClaudeMessage(AsyncMessage):
+    __slots__ = ()
+    _attachment_type = ClaudeAttachment
+
+
+class ClaudeMessage(Message):
+    __slots__ = ()
+    _attachment_type = ClaudeAttachment
+
+
+class ClaudeResponse(Response):
+    __slots__ = ()
+
+
+class ClaudeArtifact(Artifact):
+    __slots__ = ()
+
+
+class ClaudeSource(Source):
+    __slots__ = ()
+
+
+class ClaudeAudio(AudioCollection):
+    """Claude blocking dictation audio resource backed by ``libwebaiprovider``."""
+
+    def __init__(self, provider: Any) -> None:
+        super().__init__(provider, "claude")
+
+
+class AsyncClaudeAudio(AsyncAudioCollection):
+    """Claude async dictation audio resource backed by ``libwebaiprovider``."""
+
+    def __init__(self, provider: Any) -> None:
+        super().__init__(provider, "claude")
+
+
+class BaseClaudeWebAIProvider(BaseWebAIProvider):
+    """Shared Claude API metadata and capability declaration."""
+
+    provider_type = WebAIProviderType.CLAUDE
+    _capabilities = frozenset(
+        {
+            Capability.CHAT,
+            Capability.TEMPORARY,
+            Capability.AUTH,
+            Capability.HISTORY,
+            Capability.MODELS,
+            Capability.EFFORT,
+            Capability.PROJECTS,
+            Capability.PROJECT_CREATE,
+            Capability.PROJECT_UPDATE,
+            Capability.RESOURCES,
+            Capability.PROJECT_DELETE,
+            Capability.PROJECT_MEMBERSHIP,
+            Capability.DELETE,
+            Capability.RENAME,
+            Capability.ATTACHMENTS,
+            Capability.MESSAGE_EDIT,
+            Capability.MESSAGE_RETRY,
+            Capability.WEB_SEARCH,
+            Capability.TRANSCRIBE,
+        }
+    )
+
+
+class ClaudeWebAIProvider(
+    WebAIProvider[ChatsCollection[ClaudeChat], ProjectsCollection[ClaudeProject]],
+    BaseClaudeWebAIProvider,
+):
+    _message_type = ClaudeMessage
+    _response_type = ClaudeResponse
+    _source_type = ClaudeSource
+    _artifact_type = ClaudeArtifact
+    _attachment_type = ClaudeAttachment
+
+    def _make_chats(self) -> ChatsCollection[ClaudeChat]:
+        return ChatsCollection(self, ClaudeChat)
+
+    def _make_projects(self) -> ProjectsCollection[ClaudeProject]:
+        return ProjectsCollection(self, ClaudeProject)
+
+    def _make_audio(self) -> ClaudeAudio:
+        return ClaudeAudio(self)
+
+    @property
+    def audio(self) -> ClaudeAudio:
+        return cast("ClaudeAudio", self._audio)
+
+    def __init__(
+        self,
+        account: WebAIAccount,
+        *,
+        type: WebAIProviderType | str | None = None,
+    ) -> None:
+        super().__init__(account, type=type or WebAIProviderType.CLAUDE)
+
+
+def __getattr__(name: str) -> Any:
+    return resolve_lazy_export(
+        __package__ or __name__, {"AsyncClaudeWebAIProvider": "async_providers"}, name, globals()
+    )
+
+
+__all__ = [
+    "AsyncClaudeAudio",
+    "AsyncClaudeChat",
+    "AsyncClaudeMessage",
+    "AsyncClaudeProject",
+    "AsyncClaudeWebAIProvider",
+    "BaseClaudeWebAIProvider",
+    "ClaudeArtifact",
+    "ClaudeAttachment",
+    "ClaudeAudio",
+    "ClaudeChat",
+    "ClaudeCompatibilityError",
+    "ClaudeError",
+    "ClaudeFable51Efforts",
+    "ClaudeFable52Efforts",
+    "ClaudeFable5Efforts",
+    "ClaudeHaiku55Efforts",
+    "ClaudeMessage",
+    "ClaudeModels",
+    "ClaudeOpus46Efforts",
+    "ClaudeOpus47Efforts",
+    "ClaudeOpus48Efforts",
+    "ClaudeOpus55Efforts",
+    "ClaudeOpus5Efforts",
+    "ClaudeProject",
+    "ClaudeRequestNotSent",
+    "ClaudeResponse",
+    "ClaudeSonnet46Efforts",
+    "ClaudeSonnet55Efforts",
+    "ClaudeSonnet5Efforts",
+    "ClaudeSource",
+    "ClaudeStreamError",
+    "ClaudeWebAIProvider",
+]

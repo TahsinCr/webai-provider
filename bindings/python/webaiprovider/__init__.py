@@ -37,23 +37,19 @@ from .errors import (
 )
 from .provider import WebAIProvider, WebAIProviderType
 from .providers import resolve_lazy_export as _resolve_lazy_export
-from .providers.chatgpt.catalogs import ChatGPTModels
-from .providers.chatgpt.collections import AsyncChatGPTProjectsCollection, ChatGPTProjectsCollection
-from .providers.chatgpt.errors import ChatGPTError, SentinelCompatibilityError
-from .providers.chatgpt.provider import (
+from .providers.chatgpt import (
+    AsyncChatGPTChat,
+    AsyncChatGPTProjectsCollection,
     ChatGPTChat,
+    ChatGPTError,
+    ChatGPTModels,
+    ChatGPTProjectsCollection,
     ChatGPTWebAIProvider,
+    SentinelCompatibilityError,
 )
-from .providers.chatgpt.resources import AsyncChatGPTChat
-from .providers.claude.catalogs import ClaudeModels
-from .providers.claude.provider import ClaudeWebAIProvider
-from .providers.claude.resources import AsyncClaudeChat, ClaudeChat
-from .providers.gemini.catalogs import GeminiModels
-from .providers.gemini.provider import GeminiWebAIProvider
-from .providers.gemini.resources import AsyncGeminiChat, GeminiChat
-from .providers.grok.catalogs import GrokModels
-from .providers.grok.provider import GrokWebAIProvider
-from .providers.grok.resources import AsyncGrokChat, GrokChat
+from .providers.claude import AsyncClaudeChat, ClaudeChat, ClaudeModels, ClaudeWebAIProvider
+from .providers.gemini import AsyncGeminiChat, GeminiChat, GeminiModels, GeminiWebAIProvider
+from .providers.grok import AsyncGrokChat, GrokChat, GrokModels, GrokWebAIProvider
 from .resources.audio import (
     AsyncAudioCollection,
     AsyncTranscriptionSession,
@@ -134,17 +130,17 @@ from .resources.tools import DeepResearchTool, ImageGenerationTool, Tool, WebSea
 
 if TYPE_CHECKING:
     from .async_provider import AsyncWebAIProvider
-    from .providers.chatgpt.async_provider import AsyncChatGPTWebAIProvider
-    from .providers.claude.async_provider import AsyncClaudeWebAIProvider
-    from .providers.gemini.async_provider import AsyncGeminiWebAIProvider
-    from .providers.grok.async_provider import AsyncGrokWebAIProvider
+    from .providers.chatgpt import AsyncChatGPTWebAIProvider
+    from .providers.claude import AsyncClaudeWebAIProvider
+    from .providers.gemini import AsyncGeminiWebAIProvider
+    from .providers.grok import AsyncGrokWebAIProvider
 
 _ASYNC_EXPORTS = {
     "AsyncWebAIProvider": "async_provider",
-    "AsyncChatGPTWebAIProvider": "providers.chatgpt.async_provider",
-    "AsyncClaudeWebAIProvider": "providers.claude.async_provider",
-    "AsyncGeminiWebAIProvider": "providers.gemini.async_provider",
-    "AsyncGrokWebAIProvider": "providers.grok.async_provider",
+    "AsyncChatGPTWebAIProvider": "providers.async_providers",
+    "AsyncClaudeWebAIProvider": "providers.async_providers",
+    "AsyncGeminiWebAIProvider": "providers.async_providers",
+    "AsyncGrokWebAIProvider": "providers.async_providers",
 }
 
 
