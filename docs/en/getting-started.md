@@ -10,7 +10,7 @@ This guide shows you how to build and install **WebAI Provider (`v3.1.0`)** in *
 
 - [Build & Installation](#build--installation)
   - [C (`C99 ABI` / `C++20` via CMake)](#c-c99-abi--c20-via-cmake)
-  - [Python (`webai-provider` & `webai-provider-browser-auth`)](#python-webai-provider--webai-provider-browser-auth)
+  - [Python (`webai-provider` & `webaiprovider-browser-auth`)](#python-webai-provider--webaiprovider-browser-auth)
   - [Rust (`webai-provider` & `webai-provider-browser-auth`)](#rust-webai-provider--webai-provider-browser-auth)
   - [Node.js (`webai-provider` & `@webai-provider/browser-auth`)](#nodejs-webai-provider--webai-providerbrowser-auth)
 - [Quick Start: First Prompt Across All 4 Languages](#quick-start-first-prompt-across-all-4-languages)
@@ -46,7 +46,7 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 
 Link against `libwebaiprovider` (`include/webaiprovider/webaiprovider.h` or header-only C++20 `webaiprovider.hpp`), and optionally `libwebaiprovider_browser_auth` (`include/webaiprovider/browser_auth.h`). See `cmake/toolchains/android-ndk.cmake` and `cmake/toolchains/ios.cmake` for cross-compilation toolchains.
 
-### Python (`webai-provider` & `webai-provider-browser-auth`)
+### Python (`webai-provider` & `webaiprovider-browser-auth`)
 
 Requires **Python 3.10+**. Installing from PyPI or source compiles the optional `webaiprovider._core` C99 accelerator and Sentinel extension automatically when a C compiler and CMake/headers are available, falling back cleanly to pure Python where appropriate:
 
@@ -366,7 +366,7 @@ wp_error_reset(&err);
 
 To target a specific profile directory directly, pass it to `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &cookies, &err)`.
 
-#### 2. Python (`webai-provider` + `webai-provider-browser-auth`)
+#### 2. Python (`webai-provider` + `webaiprovider-browser-auth`)
 
 `WebAIAccount.from_browser()` uses the native `webaiprovider_browser_auth` C extension, reads only allowlisted provider domains into an in-memory `MemoryCredentialStore`, and never writes cookie files automatically:
 
@@ -440,7 +440,7 @@ When Chromium encrypts cookies on disk (such as Windows v20 App-Bound Encryption
   wp_browser_account_from_login(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("chrome"), WP_STR_LIT(""),
                                 120000, 0, cancel_tok, NULL, &acc, &err);
   ```
-- **Python (`webai-provider` & `webai-provider-browser-auth`):**
+- **Python (`webai-provider` & `webaiprovider-browser-auth`):**
   - `WebAIAccount.from_login(WebAIProviderType.CHATGPT, timeout=300.0)` opens interactive browser login and returns an account directly.
   - `WebAIAccount.from_cdp(WebAIProviderType.CHATGPT, "http://127.0.0.1:9222")` extracts live CDP cookies into a `WebAIAccount`.
 - **Rust (`webai-provider-browser-auth`):**

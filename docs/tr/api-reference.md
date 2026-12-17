@@ -103,7 +103,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - `wp_browser_login_interactive(...)` ve tek adımlı hesap yardımcıları `wp_browser_account_from_{browser,cdp,login}(...)`
 - `wp_browser_cookie_list_free(&list)`
 
-### 2. Python (`webai-provider` ve `webai-provider-browser-auth`)
+### 2. Python (`webai-provider` ve `webaiprovider-browser-auth`)
 
 - `WebAIAccount.from_cookies(...)`, `from_browser(...)`, `from_cdp(...)`, `from_login(...)`, `from_store(...)`, `WebAIAccount.default_browser()`
 - İsteğe bağlı eklenti (`webaiprovider_browser_auth`): `has_native_addon()`, `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles()`, `extract_cookies()`, `extract_cookies_from_profile()`, `cdp_extract_cookies()`

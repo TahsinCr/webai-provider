@@ -10,7 +10,7 @@ Bu rehber **WebAI Provider (`v3.1.0`)** altyapısını **C**, **Python**, **Rust
 
 - [Derleme ve Kurulum](#derleme-ve-kurulum)
   - [C (`C99 ABI` / `C++20` — CMake)](#c-c99-abi--c20--cmake)
-  - [Python (`webai-provider` ve `webai-provider-browser-auth`)](#python-webai-provider-ve-webai-provider-browser-auth)
+  - [Python (`webai-provider` ve `webaiprovider-browser-auth`)](#python-webai-provider-ve-webaiprovider-browser-auth)
   - [Rust (`webai-provider` ve `webai-provider-browser-auth`)](#rust-webai-provider-ve-webai-provider-browser-auth)
   - [Node.js (`webai-provider` ve `@webai-provider/browser-auth`)](#nodejs-webai-provider-ve-webai-providerbrowser-auth)
 - [Hızlı Başlangıç: 4 Dilde İlk İstem](#hızlı-başlangıç-4-dilde-ilk-istem)
@@ -46,7 +46,7 @@ cmake -B build/mobile -DWP_BUILD_ADDONS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD
 
 Uygulamanı `libwebaiprovider` (`include/webaiprovider/webaiprovider.h` veya header-only C++20 `webaiprovider.hpp`) ve isteğe bağlı `libwebaiprovider_browser_auth` (`include/webaiprovider/browser_auth.h`) ile bağla. Çapraz derleme için `cmake/toolchains/android-ndk.cmake` ve `cmake/toolchains/ios.cmake` hazır tanımlıdır.
 
-### Python (`webai-provider` ve `webai-provider-browser-auth`)
+### Python (`webai-provider` ve `webaiprovider-browser-auth`)
 
 **Python 3.10+** gerekir. PyPI veya kaynak dizinden kurulum, C derleyici mevcutsa isteğe bağlı `webaiprovider._core` ve Sentinel C99 hızlandırma eklentilerini otomatik derler; yoksa saf Python yoluna sorunsuz düşer:
 
@@ -360,7 +360,7 @@ wp_error_reset(&err);
 
 Belirli bir profil dizinini hedeflemek için `wp_browser_extract_cookies_from_profile(provider, browser, profile_dir, &cookies, &err)` çağrılır.
 
-#### 2. Python (`webai-provider` ve `webai-provider-browser-auth`)
+#### 2. Python (`webai-provider` ve `webaiprovider-browser-auth`)
 
 `WebAIAccount.from_browser()` doğrudan yerel `webaiprovider_browser_auth` C eklentisini kullanır, yalnızca hedef sağlayıcıya ait izinli çerezleri bellek içi `MemoryCredentialStore`’a aktarır ve diske kendiliğinden dosya yazmaz:
 
@@ -433,7 +433,7 @@ Disk üzerindeki çerez şifresi çözülemediğinde (ör. Windows v20 App-Bound
   wp_browser_account_from_login(rt, WP_PROVIDER_CHATGPT, WP_STR_LIT("chrome"), WP_STR_LIT(""),
                                 120000, 0, cancel_tok, NULL, &acc, &err);
   ```
-- **Python (`webai-provider` ve `webai-provider-browser-auth`):**
+- **Python (`webai-provider` ve `webaiprovider-browser-auth`):**
   - `WebAIAccount.from_login(...)` etkileşimli giriş penceresi açıp doğrudan `WebAIAccount` döner.
   - `WebAIAccount.from_cdp(provider, "http://127.0.0.1:9222")` yerel CDP ucundan çerez alıp `WebAIAccount` oluşturur.
 - **Rust (`webai-provider-browser-auth`):**

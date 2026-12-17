@@ -33,7 +33,7 @@ Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini payl
 | Dil | Çekirdek Paket | Masaüstü `browser-auth` Eklentisi | Çalışma Zamanı / Standart |
 | --- | --- | --- | --- |
 | **C / C++20** | `libwebaiprovider` *(CMake statik/paylaşımlı)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
-| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webai-provider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (senkron ve `asyncio`) |
+| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (senkron ve `asyncio`) |
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (senkron ve runtime-bağımsız async) |
 | **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`@webai-provider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
@@ -300,7 +300,7 @@ python -m build --sdist --wheel && twine check dist/*
 [cargo-url]: https://crates.io/crates/webai-provider
 [cargo-auth-url]: https://crates.io/crates/webai-provider-browser-auth
 [pypi-url]: https://pypi.org/project/webai-provider/
-[pypi-auth-url]: https://pypi.org/project/webai-provider-browser-auth/
+[pypi-auth-url]: https://pypi.org/project/webaiprovider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webai-provider
 [npm-auth-url]: https://www.npmjs.com/package/@webai-provider/browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr

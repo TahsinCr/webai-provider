@@ -1,6 +1,6 @@
 # WebAI Provider Multi-Language Documentation
 
-**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webai-provider`), **Rust** (`webai-provider`), and **Node.js** (`webai-provider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webai-provider-browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
+**WebAI Provider** is a multi-language client suite for interacting with **ChatGPT**, **Claude**, **Gemini**, and **Grok** web sessions. At its foundation sits a shared **C++20 native core exposing a pure C99 ABI (`libwebaiprovider`)**, accompanied by thin, idiomatic SDKs with full feature parity in **Python** (`webai-provider`), **Rust** (`webai-provider`), and **Node.js** (`webai-provider`), plus optional desktop **browser-auth** add-ons (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `webai-provider-browser-auth`) for local browser profile discovery, cookie/CDP extraction, and interactive login.
 
 > **Disclaimer:** Provider websites, private web protocols, and account limits can change without notice. This project is independent and is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
@@ -33,7 +33,7 @@ flowchart TB
         subgraph AuthAddons["Optional Desktop Add-ons (WP_BUILD_ADDONS)"]
             direction TB
             C_AUTH["C: libwebaiprovider_browser_auth"]
-            PY_AUTH["Python: webai-provider-browser-auth"]
+            PY_AUTH["Python: webaiprovider-browser-auth"]
             RS_AUTH["Rust: webai-provider-browser-auth"]
             JS_AUTH["Node.js: @webai-provider/browser-auth"]
         end
@@ -167,7 +167,7 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 - **Low-Level HTTP / WebSocket Transport:**
   C99 (`wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t`) · Python (`TransportConfig` + native `libcurl` engine) · Rust (`ClientOptions`: `origin`, `proxy`, timeouts, TLS) · Node.js (`ClientOptions` / `ProviderOptions`: `origin`, `proxy`, timeouts, TLS).
 - **Browser Cookie Add-on (`WP_BUILD_ADDONS`):**
-  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`@webai-provider/browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
+  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webaiprovider-browser-auth` + `WebAIAccount.from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`@webai-provider/browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
 
 [Back to top](#contents)
 

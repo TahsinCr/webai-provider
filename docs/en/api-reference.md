@@ -111,7 +111,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - One-shot `wp_account_t*` builders: `wp_browser_account_from_browser(...)`, `wp_browser_account_from_cdp(...)`, `wp_browser_account_from_login(...)`
 - `wp_browser_cookie_list_free(&list)`
 
-### 2. Python (`webai-provider` & `webai-provider-browser-auth`)
+### 2. Python (`webai-provider` & `webaiprovider-browser-auth`)
 
 - High-level `WebAIAccount` helpers:
   - `WebAIAccount.from_browser(provider, *, browser=None, profile=None, id=None, name=None)`

@@ -209,5 +209,13 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           EXPECTED="${RELEASE_TAG#v}"
-          npm publish "$PWD/npm-dist/webai-provider-${EXPECTED}.tgz" --access public
-          npm publish "$PWD/npm-dist/webai-provider-browser-auth-${EXPECTED}.tgz" --access public
+          if npm view "webai-provider@${EXPECTED}" version >/dev/null 2>&1; then
+            echo "webai-provider@${EXPECTED} already published on npm; skipping."
+          else
+            npm publish "$PWD/npm-dist/webai-provider-${EXPECTED}.tgz" --access public
+          fi
+          if npm view "@webai-provider/browser-auth@${EXPECTED}" version >/dev/null 2>&1; then
+            echo "@webai-provider/browser-auth@${EXPECTED} already published on npm; skipping."
+          else
+            npm publish "$PWD/npm-dist/webai-provider-browser-auth-${EXPECTED}.tgz" --access public
+          fi

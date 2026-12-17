@@ -36,7 +36,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webai-provider-browser-auth-sdist
+          name: webaiprovider-browser-auth-sdist
           path: dist-browser-auth/*.tar.gz
           if-no-files-found: error
           retention-days: 14
@@ -153,7 +153,7 @@ jobs:
       - name: Build and test webai-provider wheels
         run: pipx run cibuildwheel==4.3.5 --output-dir wheelhouse
 
-      - name: Build and test webai-provider-browser-auth wheels
+      - name: Build and test webaiprovider-browser-auth wheels
         shell: bash
         env:
           CIBW_TEST_COMMAND_LINUX: >-
@@ -183,7 +183,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webai-provider-browser-auth-${{ matrix.target }}
+          name: webaiprovider-browser-auth-${{ matrix.target }}
           path: wheelhouse-browser-auth/*.whl
           if-no-files-found: error
           retention-days: 14

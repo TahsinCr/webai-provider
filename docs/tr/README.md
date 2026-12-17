@@ -1,6 +1,6 @@
 # WebAI Provider Çok Dilli Belgeleri
 
-**WebAI Provider**; **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla çalışmak için geliştirilmiş çok dilli bir istemci paketidir. Çekirdek katmanda saf **C99 ABI sunan ortak bir C++20 yerel motoru (`libwebaiprovider`)** yer alır; üzerinde ise tam özellik denkliğine sahip ince **Python** (`webai-provider`), **Rust** (`webai-provider`) ve **Node.js** (`webai-provider`) bağlamaları ile yerel tarayıcı profili keşfi, çerez/CDP çıkarma ve etkileşimli giriş için isteğe bağlı masaüstü **browser-auth** eklentileri (`libwebaiprovider_browser_auth`, `webai-provider-browser-auth`) bulunur.
+**WebAI Provider**; **ChatGPT**, **Claude**, **Gemini** ve **Grok** web oturumlarıyla çalışmak için geliştirilmiş çok dilli bir istemci paketidir. Çekirdek katmanda saf **C99 ABI sunan ortak bir C++20 yerel motoru (`libwebaiprovider`)** yer alır; üzerinde ise tam özellik denkliğine sahip ince **Python** (`webai-provider`), **Rust** (`webai-provider`) ve **Node.js** (`webai-provider`) bağlamaları ile yerel tarayıcı profili keşfi, çerez/CDP çıkarma ve etkileşimli giriş için isteğe bağlı masaüstü **browser-auth** eklentileri (`libwebaiprovider_browser_auth`, `webaiprovider-browser-auth`, `webai-provider-browser-auth`) bulunur.
 
 > **Sorumluluk Notu:** Sağlayıcıların web siteleri, kapalı web protokolleri ve hesap limitleri önceden haber verilmeksizin değişebilir. Bu proje bağımsızdır; OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
 
@@ -33,7 +33,7 @@ flowchart TB
         subgraph AuthAddons["İsteğe Bağlı Masaüstü Eklentileri (WP_BUILD_ADDONS)"]
             direction TB
             C_AUTH["C: libwebaiprovider_browser_auth"]
-            PY_AUTH["Python: webai-provider-browser-auth"]
+            PY_AUTH["Python: webaiprovider-browser-auth"]
             RS_AUTH["Rust: webai-provider-browser-auth"]
             JS_AUTH["Node.js: @webai-provider/browser-auth"]
         end
@@ -167,7 +167,7 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 - **Alt Seviye HTTP / WebSocket Transport:**
   C99 (`wp_transport_*`, `wp_ws_*`, `wp_transport_vtable_t`, `wp_allocator_t`) · Python (`TransportConfig` + yerel `libcurl` motoru) · Rust (`ClientOptions`: `origin`, `proxy`, zaman aşımı, TLS) · Node.js (`ClientOptions` / `ProviderOptions`: `origin`, `proxy`, zaman aşımı, TLS).
 - **Tarayıcı Çerez Eklentisi (`WP_BUILD_ADDONS`):**
-  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webai-provider-browser-auth` + `from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`@webai-provider/browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
+  C99 (`libwebaiprovider_browser_auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies`, `login_interactive`) · Python (`webaiprovider-browser-auth` + `from_browser()` / `from_login()`) · Rust (`webai-provider-browser-auth`: `list_profiles`, `extract_cookies*`, `cdp_extract_cookies*`, `login_interactive*`) · Node.js (`@webai-provider/browser-auth`: `listProfiles`, `extractCookies*`, `cdpExtractCookies`, `loginInteractive`).
 
 [Yukarı dön](#konu-dizini)
 

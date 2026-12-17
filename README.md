@@ -33,7 +33,7 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 | Language | Core Package | Desktop `browser-auth` Add-on | Runtime / Standard |
 | --- | --- | --- | --- |
 | **C / C++20** | `libwebaiprovider` *(CMake static/shared)* | `libwebaiprovider_browser_auth` | C99 ABI / C++20 |
-| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webai-provider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
+| **Python** | [`webai-provider`][pypi-url] *(PyPI)* | [`webaiprovider-browser-auth`][pypi-auth-url] *(PyPI)* | Python 3.10+ (sync & `asyncio`) |
 | **Rust** | [`webai-provider`][cargo-url] *(crates.io)* | [`webai-provider-browser-auth`][cargo-auth-url] | Rust 2021 (sync & runtime-agnostic async) |
 | **Node.js** | [`webai-provider`][npm-url] *(npm)* | [`@webai-provider/browser-auth`][npm-auth-url] | Node.js 18+ (N-API v8 + TypeScript) |
 
@@ -300,7 +300,7 @@ Licensed under **GPL-3.0-only**. See [LICENSE][license] and [COPYRIGHT][copyrigh
 [cargo-url]: https://crates.io/crates/webai-provider
 [cargo-auth-url]: https://crates.io/crates/webai-provider-browser-auth
 [pypi-url]: https://pypi.org/project/webai-provider/
-[pypi-auth-url]: https://pypi.org/project/webai-provider-browser-auth/
+[pypi-auth-url]: https://pypi.org/project/webaiprovider-browser-auth/
 [npm-url]: https://www.npmjs.com/package/webai-provider
 [npm-auth-url]: https://www.npmjs.com/package/@webai-provider/browser-auth
 [sponsor-url]: https://github.com/sponsors/TahsinCr
