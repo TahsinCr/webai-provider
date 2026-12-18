@@ -8,22 +8,34 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
-- Expanded C99 ABI (`2.0.0`) with shared core engines (`details.h`, `models.h`, `store.h`, `pager.h`, and `wp_audio_inspect`) for Markdown link scanning, source/artifact/file-reference extraction, model search/selection resolution, atomic `0600` credential storage, bounded cross-project pagination, and WAV/PCM16 inspection.
-- Added CMake install targets for core headers and libraries plus `npm run pack:local` host-tarball packaging.
-- Added lazy shared operations, stage deadlines, scoped SDK events, bounded stream backpressure, inline citation/artifact extraction, local response queries, and callback-mode live audio in Rust and Node.js.
+- Expanded C99 ABI (`2.0.0` / `0x20000`) with shared core engines (`details.h`, `models.h`, `store.h`, `pager.h`, and `wp_audio_inspect`) for Markdown link scanning, source/artifact/file-reference extraction, model search/selection resolution, atomic `0600` credential storage, bounded cross-project pagination, and WAV/PCM16 inspection.
+- Added the non-blocking **A2 reactor** (`curl_multi_socket_action`, C++20 `Task<T>` coroutines, non-blocking DNS) across `curl_transport` and `curl_websocket`, plus the unified `wp_operation_t` engine, reactor-bound async C99 ABI (`wp_*_async`), `wp_projects_create_with_options` (ChatGPT `memory_share`), and `wp_research_cancel_async`.
+- Added the high-level C++20 `WebAIProvider` SDK with `EventBus` and static provider model catalogs.
+- Added `EventBus`, static provider model catalogs, and C99 A2 reactor bridges across Python (`asyncio`), Rust (`Reactor`), and Node.js (`libuv` zero-thread async Promises, `wp_operation_*`, and zero-thread `sendStream`), plus `Audio.inspect()` and C99-backed `store`/`details` across all bindings.
+- Added CMake install targets for core headers and libraries, `npm run pack:local` host-tarball packaging, and ASan-verified `core_reactor` and `core_operation` CTest suites.
 
 ### Changed
 
-- Normalized chat, project, and model catalog responses across ChatGPT, Claude, Gemini, and Grok directly in C++ into a canonical schema shared by all bindings.
-- Rewired Python directly onto `webaiprovider._core` (`_native.py`), separated sync and async provider implementations cleanly, and dropped `flowcoord`, `flowpipeline`, and `orjson` runtime dependencies.
-- Relocated the live API verification suite to `tools/live_tests/` and audio fixtures to `fixtures/audio/`.
+- Unified all four native provider engines, Sentinel, and speech-to-text engines onto C++20 reactor coroutines and normalized chat, project, and model catalog schemas directly in C++.
+- Unified Rust (`WebAIProvider` / `AsyncWebAIProvider`) and Node.js (`WebAIProvider<P>` with concrete provider subclasses) over the shared C99 A2 engine, matching the Python SDK API design and static typing.
+- Rewired Python directly onto `webaiprovider._core` (`_native.py`) and the `asyncio` A2 reactor bridge, separated sync and async provider implementations cleanly, and renamed `AudioCollection` / `AsyncAudioCollection` to `Audio` / `AsyncAudio`.
+- Updated `README.md`, `README-TR.md`, `README-RU.md`, and `docs/{en,tr}/*.md` for the v3.2.0 A2 architecture, unified `WebAIProvider` API, and new script layout.
+- Reorganized repository scripts: moved per-language test runners to `tests/run_tests_c.sh`, `bindings/python/tests/run_tests.py`, `bindings/rust/tests/run_tests_rust.sh`, and `bindings/nodejs/tests/run_tests_node.sh`, moved packaging/live utilities to `tools/`, relocated live API tests to `tools/live_tests/`, and moved audio fixtures to `fixtures/audio/`.
+- Aligned package version requirements across C++, Python, Rust, and Node.js manifests to `3.2.0`.
+
+### Removed
+
+- Removed `scripts/`, dropping it in favor of per-language `tests/` runners and `tools/`.
+- Removed offline test execution (`run_tests.py`, `--skip-offline`, `WEBAI_LIVE_SKIP_OFFLINE`) from `tools/run_live_tests.py` so the live runner executes only live provider API scenarios.
+- Removed duplicate pure-Python parsers, `flowcoord`, `flowpipeline`, and `orjson` runtime dependencies, legacy Rust async engines, and obsolete Node.js `Client`, `stream.js`, `markdown.js`, `lifecycle.js`, and `run-stream-fixture.sh` modules/docs.
 
 ### Fixed
 
+- Preserved provider-supplied terminal `operation_state` in `OperationEngine::push_event` (`src/operation.cpp`) for `WP_EVENT_STATUS_TERMINAL` and added `TimeoutError` (`WP_ERR_TIMEOUT = 10`) mapping in Node.js.
+- Fixed `tools/live_tests/support/config.py` `ROOT` depth (`parents[3]`) after relocating `live_tests/` to `tools/`, and fixed `benchmarks/bench_sdk.mjs` to import `streamEvents` from `index.js`.
 - Updated live protocol implementations in C++ across ChatGPT (`/backend-api/projects`, file uploads/branching), Claude (`model_selector_config`, `effort:thinking_mode`, inline docs), Gemini (`otAQ7b` model catalog, `StreamGenerate` selector headers/`body[79]`/`body[80]`, per-origin transport reuse), and Grok (`/rest/modes`, `/rest/models`, `PUT /rest/workspaces`).
 - Fixed Sentinel VM float formatting, `load_reg_map`, and `try_call_raw` JSON parse error handling.
 - Gated `AAAA` DNS lookups (`AF_INET` / `AI_ADDRCONFIG`) and `CURL_IPRESOLVE_V4` on a 60s IPv6 reachability probe, and added Linux KWallet fallback with a 2-second child timeout and `RTLD_NODELETE` `libsecret` loading in `browser-auth`.
-- Aligned package version requirements across C++, Python, Rust, and Node.js manifests to `3.2.0`.
 
 ## [3.1.0] - 2026-12-17
 
