@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -22,7 +23,9 @@
 
 #if defined(__linux__)
 #include <arpa/inet.h>
+#include <cerrno>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -382,18 +385,102 @@ bool domain_matches_policy(std::string_view cookie_host, std::string_view browse
 }
 
 #if defined(__linux__)
-std::optional<std::string> lookup_linux_secret_password(std::string_view app_name) {
-    void *lib = dlopen("libsecret-1.so.0", RTLD_LAZY);
-    if (!lib) return std::nullopt;
+std::optional<std::string> run_kwallet_query(
+    const char *wallet,
+    const char *folder,
+    const char *entry
+) {
+    int fds[2]{-1, -1};
+    if (pipe(fds) != 0) return std::nullopt;
 
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return std::nullopt;
+    }
+    if (pid == 0) {
+        close(fds[0]);
+        dup2(fds[1], STDOUT_FILENO);
+        close(fds[1]);
+        int devnull = ::open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        const char *const argv[] = {
+            "kwallet-query", "-r", entry, "-f", folder, wallet, nullptr
+        };
+        execvp("kwallet-query", const_cast<char *const *>(argv));
+        _exit(127);
+    }
+
+    close(fds[1]);
+    std::string out;
+    char buf[256];
+    ssize_t n = 0;
+    while ((n = read(fds[0], buf, sizeof(buf))) > 0) {
+        if (out.size() + static_cast<size_t>(n) > 4096) break;
+        out.append(buf, static_cast<size_t>(n));
+    }
+    close(fds[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    if (out.empty()) return std::nullopt;
+    return out;
+}
+
+std::optional<std::string> lookup_linux_kwallet_password(std::string_view app_name) {
+    struct Entry {
+        const char *folder;
+        const char *key;
+    };
+    std::string low = ascii_lower(app_name);
+    std::vector<Entry> candidates;
+    if (low.find("brave") != std::string::npos) {
+        candidates.push_back({"Brave Keys", "Brave Safe Storage"});
+    } else if (low.find("edge") != std::string::npos) {
+        candidates.push_back({"Edge Keys", "Microsoft Edge Safe Storage"});
+    } else if (low.find("chromium") != std::string::npos) {
+        candidates.push_back({"Chromium Keys", "Chromium Safe Storage"});
+    }
+    candidates.push_back({"Chrome Keys", "Chrome Safe Storage"});
+    candidates.push_back({"Chromium Keys", "Chromium Safe Storage"});
+    candidates.push_back({"Brave Keys", "Brave Safe Storage"});
+
+    static constexpr const char *kWallets[] = {"kdewallet", "Default"};
+    for (const char *wallet : kWallets) {
+        for (const auto &c : candidates) {
+            if (auto pw = run_kwallet_query(wallet, c.folder, c.key)) return pw;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> lookup_linux_secret_password(std::string_view app_name) {
     using LookupFn = char *(*)(const void *schema, void *cancellable, void *error, ...);
     using FreeFn = void (*)(char *password);
 
-    auto lookup_sync =
-        reinterpret_cast<LookupFn>(dlsym(lib, "secret_password_lookup_sync"));
-    auto free_pw = reinterpret_cast<FreeFn>(dlsym(lib, "secret_password_free"));
+    static std::mutex libsecret_mu;
+    static void *lib_handle = nullptr;
+    static LookupFn lookup_sync = nullptr;
+    static FreeFn free_pw = nullptr;
+    static bool init_attempted = false;
 
-    std::optional<std::string> out;
+    std::lock_guard<std::mutex> lock(libsecret_mu);
+    if (!init_attempted) {
+        init_attempted = true;
+        // GLib/GObject types registered by libsecret cannot be safely unloaded via dlclose().
+        lib_handle = dlopen("libsecret-1.so.0", RTLD_LAZY | RTLD_NODELETE);
+        if (lib_handle) {
+            lookup_sync = reinterpret_cast<LookupFn>(dlsym(lib_handle, "secret_password_lookup_sync"));
+            free_pw = reinterpret_cast<FreeFn>(dlsym(lib_handle, "secret_password_free"));
+        }
+    }
+
     if (lookup_sync && free_pw) {
         // SecretSchema layout matching GNOME libsecret chrome_libsecret_os_crypt_password_v2
         struct CompatAttribute {
@@ -417,15 +504,26 @@ std::optional<std::string> lookup_linux_secret_password(std::string_view app_nam
         schema.flags = 2;  // SECRET_SCHEMA_DONT_MATCH_NAME
         schema.attributes[0] = {"application", 0};
 
-        std::string app(app_name);
-        char *pw = lookup_sync(&schema, nullptr, nullptr, "application", app.c_str(), nullptr);
-        if (pw != nullptr) {
-            out = std::string(pw);
+        auto try_lookup = [&](const std::string &candidate) -> std::optional<std::string> {
+            char *pw = lookup_sync(&schema, nullptr, nullptr, "application", candidate.c_str(), nullptr);
+            if (pw == nullptr) return std::nullopt;
+            std::string result(pw);
             free_pw(pw);
+            return result;
+        };
+
+        std::string app(app_name);
+        if (!app.empty()) {
+            if (auto pw = try_lookup(app)) return pw;
+        }
+        if (app != "chrome") {
+            if (auto pw = try_lookup("chrome")) return pw;
+        }
+        if (app != "chromium") {
+            if (auto pw = try_lookup("chromium")) return pw;
         }
     }
-    dlclose(lib);
-    return out;
+    return lookup_linux_kwallet_password(app_name);
 }
 #endif
 
@@ -641,6 +739,7 @@ wp_status_t extract_from_chromium_db(
     std::optional<std::vector<uint8_t>> key_v11;
     bool tried_v11 = false;
 #endif
+    bool had_decrypt_error = false;
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         auto col_str = [&](int idx) -> std::string {
@@ -701,9 +800,8 @@ wp_status_t extract_from_chromium_db(
             }
 #endif
             if (!decrypted) {
-                sqlite3_finalize(stmt);
-                sqlite3_close(db);
-                return set_error(err, WP_ERR_PROFILE_DECRYPTION, "Failed to decrypt Chromium cookie");
+                had_decrypt_error = true;
+                continue;
             }
             if (meta_version >= 24 && decrypted->size() >= 32) {
                 decrypted->erase(0, 32);
@@ -730,6 +828,9 @@ wp_status_t extract_from_chromium_db(
     sqlite3_close(db);
     (void)key_file_path;
     (void)browser_name;
+    if (out.empty() && had_decrypt_error) {
+        return set_error(err, WP_ERR_PROFILE_DECRYPTION, "Failed to decrypt Chromium cookie");
+    }
     return WP_OK;
 }
 
