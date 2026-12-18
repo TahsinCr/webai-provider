@@ -88,6 +88,13 @@ public:
         std::string &out_json,
         wp_error_t *err
     ) override;
+    async::Task<wp_status_t> create_project_with_options_async(
+        std::string name,
+        std::string instructions,
+        bool memory_share,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
     async::Task<wp_status_t> update_project_async(
         std::string project_id,
         std::string name,

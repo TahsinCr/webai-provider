@@ -109,6 +109,16 @@ public:
         co_return WP_ERR_FEATURE_UNAVAILABLE;
     }
 
+    virtual async::Task<wp_status_t> create_project_with_options_async(
+        std::string name,
+        std::string instructions,
+        bool /*memory_share*/,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        co_return co_await create_project_async(std::move(name), std::move(instructions), out_json, err);
+    }
+
     virtual async::Task<wp_status_t> update_project_async(
         std::string project_id,
         std::string name,
@@ -341,6 +351,19 @@ public:
     }
     wp_status_t create_project(std::string_view name, std::string_view instructions, std::string &out_json, wp_error_t *err) {
         return async::drive_blocking(create_project_async(std::string(name), std::string(instructions), out_json, err));
+    }
+    wp_status_t create_project_with_options(
+        std::string_view name,
+        std::string_view instructions,
+        bool memory_share,
+        std::string &out_json,
+        wp_error_t *err
+    ) {
+        return async::drive_blocking(
+            create_project_with_options_async(
+                std::string(name), std::string(instructions), memory_share, out_json, err
+            )
+        );
     }
     wp_status_t update_project(std::string_view project_id, std::string_view name, std::string_view instructions, std::string &out_json, wp_error_t *err) {
         return async::drive_blocking(update_project_async(std::string(project_id), std::string(name), std::string(instructions), out_json, err));

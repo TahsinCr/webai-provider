@@ -98,6 +98,11 @@ static void test_abi_and_allocator(void) {
     assert(oopts.struct_size == sizeof(wp_operation_options_t));
     assert(oopts.high_watermark == 64u);
     assert(oopts.low_watermark == 16u);
+
+    wp_project_create_options_t popts;
+    wp_project_create_options_init(&popts);
+    assert(popts.struct_size == sizeof(wp_project_create_options_t));
+    assert(popts.memory_share == 1u);
     assert(oopts.replay_enabled == 1u);
 
     custom_alloc_stats_t stats = {0, 0};

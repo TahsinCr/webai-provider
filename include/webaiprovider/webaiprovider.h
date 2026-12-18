@@ -238,10 +238,25 @@ WP_API wp_status_t wp_projects_get(
     wp_owned_str_t *out_project_json,
     wp_error_t *err
 );
+typedef struct wp_project_create_options {
+    uint32_t struct_size;
+    uint8_t memory_share; /* 1 = shared/global memory (default), 0 = project-only */
+} wp_project_create_options_t;
+
+WP_API void wp_project_create_options_init(wp_project_create_options_t *opts);
+
 WP_API wp_status_t wp_projects_create(
     wp_client_t *client,
     wp_str_view_t name,
     wp_str_view_t instructions,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_create_with_options(
+    wp_client_t *client,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    const wp_project_create_options_t *opts,
     wp_owned_str_t *out_project_json,
     wp_error_t *err
 );
@@ -583,6 +598,16 @@ WP_API wp_status_t wp_projects_create_async(
     wp_reactor_t *reactor,
     wp_str_view_t name,
     wp_str_view_t instructions,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_create_with_options_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    const wp_project_create_options_t *opts,
     wp_async_str_cb on_done,
     void *userdata,
     wp_error_t *err

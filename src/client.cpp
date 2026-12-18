@@ -898,10 +898,28 @@ wp_status_t wp_projects_get(
     return client->allocator.make_owned_str(json, out_project_json, err);
 }
 
+void wp_project_create_options_init(wp_project_create_options_t *opts) {
+    if (opts == nullptr) return;
+    std::memset(opts, 0, sizeof(*opts));
+    opts->struct_size = static_cast<uint32_t>(sizeof(*opts));
+    opts->memory_share = 1;
+}
+
 wp_status_t wp_projects_create(
     wp_client_t *client,
     wp_str_view_t name,
     wp_str_view_t instructions,
+    wp_owned_str_t *out_project_json,
+    wp_error_t *err
+) {
+    return wp_projects_create_with_options(client, name, instructions, nullptr, out_project_json, err);
+}
+
+wp_status_t wp_projects_create_with_options(
+    wp_client_t *client,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    const wp_project_create_options_t *opts,
     wp_owned_str_t *out_project_json,
     wp_error_t *err
 ) {
@@ -910,15 +928,22 @@ wp_status_t wp_projects_create(
             err, WP_ERR_INVALID_ARG, "name and out_project_json are required"
         );
     }
+    if (opts != nullptr && opts->struct_size != sizeof(*opts)) {
+        return wp::core::set_error(
+            err, WP_ERR_ABI_MISMATCH, "Invalid wp_project_create_options_t struct_size"
+        );
+    }
+    bool memory_share = opts != nullptr ? (opts->memory_share != 0) : true;
     wp_status_t rc = WP_OK;
     auto *eng = require_open_engine(client, WP_CAP_PROJECT_CREATE, err, &rc);
     if (eng == nullptr) return rc;
     std::string json;
-    rc = eng->create_project(
+    rc = eng->create_project_with_options(
         std::string_view(name.data, name.len),
         (instructions.data && instructions.len > 0)
             ? std::string_view(instructions.data, instructions.len)
             : std::string_view{},
+        memory_share,
         json,
         err
     );
@@ -1749,15 +1774,38 @@ wp_status_t wp_projects_create_async(
     void *userdata,
     wp_error_t *err
 ) {
+    return wp_projects_create_with_options_async(
+        client, reactor, name, instructions, nullptr, on_done, userdata, err
+    );
+}
+
+wp_status_t wp_projects_create_with_options_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    const wp_project_create_options_t *opts,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
     if (!name.data || name.len == 0) {
         return wp::core::set_error(err, WP_ERR_INVALID_ARG, "name is required");
     }
+    if (opts != nullptr && opts->struct_size != sizeof(*opts)) {
+        return wp::core::set_error(
+            err, WP_ERR_ABI_MISMATCH, "Invalid wp_project_create_options_t struct_size"
+        );
+    }
+    bool memory_share = opts != nullptr ? (opts->memory_share != 0) : true;
     std::string n = sv_to_owned(name);
     std::string ins = sv_to_owned(instructions);
     return submit_str_async(
         client, reactor, WP_CAP_PROJECT_CREATE, on_done, userdata, err,
-        [n = std::move(n), ins = std::move(ins)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
-            return e->create_project_async(n, ins, out, er);
+        [n = std::move(n), ins = std::move(ins), memory_share](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->create_project_with_options_async(n, ins, memory_share, out, er);
         }
     );
 }

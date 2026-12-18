@@ -1233,11 +1233,23 @@ async::Task<wp_status_t> ChatGPTProviderEngine::create_project_async(
     std::string &out_json,
     wp_error_t *err
 ) {
+    co_return co_await create_project_with_options_async(
+        std::move(name), std::move(instructions), true, out_json, err
+    );
+}
+
+async::Task<wp_status_t> ChatGPTProviderEngine::create_project_with_options_async(
+    std::string name,
+    std::string instructions,
+    bool memory_share,
+    std::string &out_json,
+    wp_error_t *err
+) {
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "name", name);
     jb.obj_add_str(root, "instructions", instructions);
-    jb.obj_add_str(root, "memory_scope", "global");
+    jb.obj_add_str(root, "memory_scope", memory_share ? "global" : "project_only");
     HttpRespGuard resp;
     wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
