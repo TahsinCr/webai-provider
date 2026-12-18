@@ -21,7 +21,7 @@ from webaiprovider.resources.audio.collections import chunk_bytes, extract_wav_p
 
 from .support.case import LiveAsyncTestCase, LiveSyncTestCase
 
-_FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "sample_en.wav"
+_FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "audio" / "sample_en.wav"
 _EXPECTED_KEYWORDS = ("hello", "world", "audio", "test")
 _PROVIDER_AUDIO_TYPES: dict[str, tuple[type[Any], type[Any]]] = {
     "chatgpt": (AsyncChatGPTAudio, ChatGPTAudio),

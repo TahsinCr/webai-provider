@@ -14,13 +14,15 @@ from pathlib import Path
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _PYTHON_BINDING_ROOT = _PROJECT_ROOT / "bindings" / "python"
-if _PYTHON_BINDING_ROOT.is_dir() and str(_PYTHON_BINDING_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PYTHON_BINDING_ROOT))
+_TOOLS_ROOT = _PROJECT_ROOT / "tools"
+for _path in (_PYTHON_BINDING_ROOT, _TOOLS_ROOT):
+    if _path.is_dir() and str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
-from tests.live.support.actions import DEFAULT_COMBINED_RUN_LIMIT, DEFAULT_SINGLE_API_LIMIT  # noqa: E402
-from tests.live.support.config import PROVIDERS, supports_process_credentials_lock  # noqa: E402
-from tests.live.support.errors import SafetyError  # noqa: E402
-from tests.live.support.journal import read_cleanup_journal  # noqa: E402
+from live_tests.support.actions import DEFAULT_COMBINED_RUN_LIMIT, DEFAULT_SINGLE_API_LIMIT  # noqa: E402
+from live_tests.support.config import PROVIDERS, supports_process_credentials_lock  # noqa: E402
+from live_tests.support.errors import SafetyError  # noqa: E402
+from live_tests.support.journal import read_cleanup_journal  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -108,16 +110,16 @@ def _matrix() -> tuple[tuple[str, str], ...] | None:
 
 def _live_command(recovering: bool) -> list[str]:
     if recovering:
-        return [sys.executable, "-m", "unittest", "tests.live.test_cleanup", "-v", "-c"]
+        return [sys.executable, "-m", "unittest", "live_tests.test_cleanup", "-v", "-c"]
     return [
         sys.executable,
         "-m",
         "unittest",
         "discover",
         "-s",
-        "bindings/python/tests/live",
+        "tools/live_tests",
         "-t",
-        "bindings/python",
+        "tools",
         "-p",
         "test_*.py",
         "-v",
@@ -199,12 +201,12 @@ def _run_provider(
     environment["WEBAI_LIVE_REPORT_FILE"] = str(report_file)
     environment["PYTHONUNBUFFERED"] = "1"
     python_binding_root = str(project_root / "bindings" / "python")
+    tools_root = str(project_root / "tools")
     existing_pypath = environment.get("PYTHONPATH", "")
-    environment["PYTHONPATH"] = (
-        f"{python_binding_root}{os.pathsep}{existing_pypath}"
-        if existing_pypath
-        else python_binding_root
-    )
+    pypath_parts = [python_binding_root, tools_root]
+    if existing_pypath:
+        pypath_parts.append(existing_pypath)
+    environment["PYTHONPATH"] = os.pathsep.join(pypath_parts)
     process = subprocess.Popen(
         command,
         cwd=project_root,
