@@ -2,8 +2,473 @@
 
 use std::collections::BTreeMap;
 
-use crate::stream::{StreamEvent, StreamEventKind, TimingSnapshot};
+use crate::error::{owned_str_to_string, str_view, ErrorGuard, Result};
+use crate::provider::CancelToken;
+use crate::providers::ModelSelection;
+use crate::stream::{StreamEvent, StreamEventKind, TimingSnapshot, ToolKind};
 use crate::sys;
+use std::mem::MaybeUninit;
+use std::ptr::null;
+
+/// Text match mode forwarded to C99 `wp_models_search` and `wp_query_items_json`.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Hash)]
+pub enum MatchMode {
+    #[default]
+    Contains,
+    Exact,
+    StartsWith,
+    EndsWith,
+}
+
+impl MatchMode {
+    pub fn to_raw(self) -> sys::wp_match_mode_t {
+        match self {
+            Self::Contains => sys::WP_MATCH_CONTAINS,
+            Self::Exact => sys::WP_MATCH_EXACT,
+            Self::StartsWith => sys::WP_MATCH_STARTS_WITH,
+            Self::EndsWith => sys::WP_MATCH_ENDS_WITH,
+        }
+    }
+}
+
+/// Inspected local audio metadata returned by C99 `wp_audio_inspect`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioInfo {
+    pub format: AudioFormat,
+    pub size_bytes: u64,
+    pub sample_rate_hz: Option<u32>,
+    pub channels: Option<u16>,
+    pub sample_width: Option<u8>,
+    pub duration_seconds: Option<f64>,
+}
+
+/// Citation/source item returned by C99 `wp_details_extract_sources`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub url: Option<String>,
+    pub file_id: Option<String>,
+    pub title: String,
+    pub snippet: String,
+    pub cited: Option<bool>,
+}
+
+/// Artifact item returned by C99 `wp_details_extract_artifacts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Artifact {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub mime_type: String,
+    pub title: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub download_url: Option<String>,
+    pub content: Option<String>,
+}
+
+/// Validated file reference returned by C99 `wp_details_extract_file_references`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReference {
+    pub url: String,
+    pub name: String,
+    pub message_id: Option<String>,
+    pub media_type: Option<String>,
+    pub size_bytes: Option<u64>,
+}
+
+/// Inline Markdown link or image returned by C99 `wp_markdown_scan_links`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownLink {
+    pub label: String,
+    pub url: String,
+    pub is_image: bool,
+}
+
+/// Unified send options for both sync [`crate::MessageOperation`] and async [`crate::AsyncMessageOperation`].
+#[derive(Debug, Clone, Default)]
+pub struct SendOptions {
+    pub chat_id: String,
+    pub model: Option<ModelSelection>,
+    pub tool: ToolKind,
+    pub tool_timeout_ms: u32,
+    pub temporary: bool,
+    pub action: MessageAction,
+    pub target_message_id: String,
+    pub project_id: String,
+    pub attachments: Vec<AttachmentInput>,
+    pub cancel_token: Option<CancelToken>,
+}
+
+impl SendOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn chat_id(mut self, id: impl Into<String>) -> Self {
+        self.chat_id = id.into();
+        self
+    }
+
+    pub fn project_id(mut self, id: impl Into<String>) -> Self {
+        self.project_id = id.into();
+        self
+    }
+
+    pub fn model(mut self, selection: impl Into<ModelSelection>) -> Self {
+        self.model = Some(selection.into());
+        self
+    }
+
+    pub fn tool(mut self, tool: ToolKind) -> Self {
+        self.tool = tool;
+        self
+    }
+
+    pub fn tool_timeout_ms(mut self, ms: u32) -> Self {
+        self.tool_timeout_ms = ms;
+        self
+    }
+
+    pub fn temporary(mut self, temporary: bool) -> Self {
+        self.temporary = temporary;
+        self
+    }
+
+    pub fn action(mut self, action: MessageAction) -> Self {
+        self.action = action;
+        self
+    }
+
+    pub fn target_message_id(mut self, id: impl Into<String>) -> Self {
+        self.target_message_id = id.into();
+        self
+    }
+
+    pub fn attach(mut self, attachment: AttachmentInput) -> Self {
+        self.attachments.push(attachment);
+        self
+    }
+
+    pub fn cancel_token(mut self, token: CancelToken) -> Self {
+        self.cancel_token = Some(token);
+        self
+    }
+}
+
+/// Inspect audio bytes using the C99 `wp_audio_inspect` helper.
+pub fn inspect_audio(
+    bytes: &[u8],
+    filename: &str,
+    format_hint: Option<AudioFormat>,
+    sample_rate_hz: u32,
+    channels: u16,
+) -> Result<AudioInfo> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let ptr = if bytes.is_empty() {
+        null()
+    } else {
+        bytes.as_ptr()
+    };
+    let fmt = format_hint.map_or(sys::WP_AUDIO_UNKNOWN, |f| f.to_raw());
+    let rc = unsafe {
+        sys::wp_audio_inspect(
+            ptr,
+            bytes.len(),
+            str_view(filename),
+            fmt,
+            sample_rate_hz,
+            channels,
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    let val = json::parse(&raw).unwrap_or(json::Value::Null);
+    let fmt_str = val.get_str("format").unwrap_or("pcm16");
+    let format = AudioFormat::from_name(fmt_str);
+    Ok(AudioInfo {
+        format,
+        size_bytes: val
+            .get_number("size_bytes")
+            .map_or(bytes.len() as u64, |n| n as u64),
+        sample_rate_hz: val
+            .get_number("sample_rate_hz")
+            .filter(|&n| n > 0.0)
+            .map(|n| n as u32),
+        channels: val
+            .get_number("channels")
+            .filter(|&n| n > 0.0)
+            .map(|n| n as u16),
+        sample_width: val
+            .get_number("sample_width")
+            .filter(|&n| n > 0.0)
+            .map(|n| n as u8),
+        duration_seconds: val.get_number("duration_seconds"),
+    })
+}
+
+/// Scan Markdown links and images using C99 `wp_markdown_scan_links`.
+pub fn scan_markdown_links(
+    markdown: &str,
+    max_links: u32,
+    max_label_chars: u32,
+) -> Result<Vec<MarkdownLink>> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_markdown_scan_links(
+            str_view(markdown),
+            max_links,
+            max_label_chars,
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    let mut items = Vec::new();
+    if let Some(arr) = json::parse(&raw).and_then(|v| v.as_array().map(|s| s.to_vec())) {
+        for v in arr {
+            items.push(MarkdownLink {
+                label: v.get_str("label").unwrap_or("").to_owned(),
+                url: v.get_str("url").unwrap_or("").to_owned(),
+                is_image: v.get("is_image").and_then(|x| x.as_bool()).unwrap_or(false),
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// Extract deduplicated source citations using C99 `wp_details_extract_sources`.
+pub fn extract_sources(
+    events_json: &str,
+    final_text: &str,
+    include_markdown_links: bool,
+) -> Result<Vec<Source>> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_details_extract_sources(
+            str_view(events_json),
+            str_view(final_text),
+            u8::from(include_markdown_links),
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    let mut items = Vec::new();
+    if let Some(arr) = json::parse(&raw).and_then(|v| v.as_array().map(|s| s.to_vec())) {
+        for v in arr {
+            items.push(Source {
+                url: v.get_str("url").map(str::to_owned),
+                file_id: v.get_str("file_id").map(str::to_owned),
+                title: v.get_str("title").unwrap_or("").to_owned(),
+                snippet: v.get_str("snippet").unwrap_or("").to_owned(),
+                cited: v.get("cited").and_then(|x| x.as_bool()),
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// Extract deduplicated artifacts using C99 `wp_details_extract_artifacts`.
+pub fn extract_artifacts(
+    events_json: &str,
+    final_text: &str,
+    include_markdown_sandbox_links: bool,
+) -> Result<Vec<Artifact>> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_details_extract_artifacts(
+            str_view(events_json),
+            str_view(final_text),
+            u8::from(include_markdown_sandbox_links),
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    let mut items = Vec::new();
+    if let Some(arr) = json::parse(&raw).and_then(|v| v.as_array().map(|s| s.to_vec())) {
+        for v in arr {
+            items.push(Artifact {
+                id: v.get_str("id").unwrap_or("").to_owned(),
+                name: v.get_str("name").unwrap_or("").to_owned(),
+                kind: v.get_str("kind").unwrap_or("file").to_owned(),
+                mime_type: v
+                    .get_str("mime_type")
+                    .unwrap_or("application/octet-stream")
+                    .to_owned(),
+                title: v.get_str("title").map(str::to_owned),
+                width: v.get_number("width").map(|n| n as u32),
+                height: v.get_number("height").map(|n| n as u32),
+                download_url: v.get_str("download_url").map(str::to_owned),
+                content: v.get_str("content").map(str::to_owned),
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// Extract validated file references using C99 `wp_details_extract_file_references`.
+pub fn extract_file_references(events_json: &str) -> Result<Vec<FileReference>> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_details_extract_file_references(
+            str_view(events_json),
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    let mut items = Vec::new();
+    if let Some(arr) = json::parse(&raw).and_then(|v| v.as_array().map(|s| s.to_vec())) {
+        for v in arr {
+            items.push(FileReference {
+                url: v.get_str("url").unwrap_or("").to_owned(),
+                name: v.get_str("name").unwrap_or("").to_owned(),
+                message_id: v.get_str("message_id").map(str::to_owned),
+                media_type: v.get_str("media_type").map(str::to_owned),
+                size_bytes: v.get_number("size_bytes").map(|n| n as u64),
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// Search a catalog JSON array using C99 `wp_models_search`.
+pub fn search_models_json(
+    catalog_json: &str,
+    query: &str,
+    mode: MatchMode,
+    require_single: bool,
+) -> Result<String> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_models_search(
+            str_view(catalog_json),
+            str_view(query),
+            mode.to_raw(),
+            u8::from(require_single),
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    Ok(owned_str_to_string(out))
+}
+
+/// Resolve a model + effort selection using C99 `wp_models_resolve_selection`.
+pub fn resolve_model_selection_json(
+    catalog_json: &str,
+    model_id: &str,
+    effort_id: &str,
+    static_fallback_json: &str,
+) -> Result<String> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_models_resolve_selection(
+            str_view(catalog_json),
+            str_view(model_id),
+            str_view(effort_id),
+            str_view(static_fallback_json),
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    Ok(owned_str_to_string(out))
+}
+
+/// Filter a JSON array of items using C99 `wp_query_items_json`.
+pub fn query_items_json(
+    items_json: &str,
+    query: &str,
+    mode: MatchMode,
+    require_single: bool,
+    limit: u32,
+) -> Result<String> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_query_items_json(
+            str_view(items_json),
+            str_view(query),
+            mode.to_raw(),
+            u8::from(require_single),
+            limit,
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    Ok(owned_str_to_string(out))
+}
+
+impl Response {
+    /// Parse a C99 `wp_operation_snapshot_response` JSON payload into a typed [`Response`].
+    pub fn from_snapshot_json(raw: &str) -> Self {
+        let mut resp = Self::default();
+        if let Some(root) = json::parse(raw) {
+            if let Some(text) = root.get_str("text") {
+                resp.text = text.to_owned();
+            }
+            if let Some(thinking) = root.get_str("thinking") {
+                resp.thinking = thinking.to_owned();
+            }
+            if let Some(cid) = root
+                .get_str("conversation_id")
+                .or_else(|| root.get_str("chat_id"))
+            {
+                if !cid.is_empty() {
+                    resp.chat_id = Some(cid.to_owned());
+                }
+            }
+            if let Some(sources) = root.get("sources").and_then(|v| v.as_array()) {
+                for s in sources {
+                    if let Some(url) = s.get_str("url").or_else(|| s.get_str("file_id")) {
+                        resp.sources.push(url.to_owned());
+                    }
+                }
+            }
+        }
+        resp
+    }
+}
 
 /// Message action kind for [`crate::ChatSendOptions`] and [`crate::AsyncChatSendOptions`].
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Hash)]
@@ -665,6 +1130,18 @@ impl AudioFormat {
             Self::Mp4Aac => sys::WP_AUDIO_MP4_AAC,
         }
     }
+
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "pcm16" | "pcm" | "linear16" | "s16le" => Self::Pcm16,
+            "wav" | "audio/wav" | "audio/x-wav" => Self::Wav,
+            "opus" => Self::Opus,
+            "webm_opus" | "webm" | "audio/webm" => Self::WebmOpus,
+            "ogg_vorbis" | "ogg" | "audio/ogg" => Self::OggVorbis,
+            "mp4_aac" | "mp4" | "m4a" | "audio/mp4" => Self::Mp4Aac,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -895,6 +1372,20 @@ pub(crate) mod json {
         pub fn get_u64(&self, key: &str) -> Option<u64> {
             match self.get(key) {
                 Some(Self::Number(n)) if *n >= 0.0 => Some(*n as u64),
+                _ => None,
+            }
+        }
+
+        pub fn get_number(&self, key: &str) -> Option<f64> {
+            match self.get(key) {
+                Some(Self::Number(n)) => Some(*n),
+                _ => None,
+            }
+        }
+
+        pub fn as_bool(&self) -> Option<bool> {
+            match self {
+                Self::Bool(b) => Some(*b),
                 _ => None,
             }
         }

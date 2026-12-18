@@ -5,13 +5,84 @@ use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::ptr::{null, null_mut};
 use std::slice;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::thread;
 
 use webaiprovider::error::{str_view, ErrorGuard};
 use webaiprovider::sys as core_sys;
 use webaiprovider::{
-    spawn_c_task, Account, AccountOptions, AsyncClient, CancelToken, Client, ClientOptions,
-    ProviderType, Result, Runtime,
+    Account, AccountOptions, AsyncWebAIProvider, CancelToken, ProviderOptions, ProviderSpec,
+    ProviderType, Result, Runtime, WebAIProvider,
 };
+
+struct BlockingState<T> {
+    outcome: Option<T>,
+    waker: Option<Waker>,
+}
+
+struct BlockingFuture<T> {
+    state: Arc<Mutex<BlockingState<T>>>,
+    cancel_on_drop: Option<CancelToken>,
+    done: bool,
+}
+
+impl<T> Drop for BlockingFuture<T> {
+    fn drop(&mut self) {
+        if !self.done {
+            if let Some(ref c) = self.cancel_on_drop {
+                c.cancel();
+            }
+        }
+    }
+}
+
+impl<T> Future for BlockingFuture<T> {
+    type Output = T;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(val) = guard.outcome.take() {
+            drop(guard);
+            self.done = true;
+            return Poll::Ready(val);
+        }
+        match &mut guard.waker {
+            Some(existing) if existing.will_wake(cx.waker()) => {}
+            slot => *slot = Some(cx.waker().clone()),
+        }
+        Poll::Pending
+    }
+}
+
+/// Offload inherently blocking local SQLite / OS-keyring / browser-launch work.
+fn spawn_blocking_task<T, F>(cancel_on_drop: Option<CancelToken>, f: F) -> impl Future<Output = T> + Send + 'static
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let state = Arc::new(Mutex::new(BlockingState {
+        outcome: None,
+        waker: None,
+    }));
+    let worker_state = Arc::clone(&state);
+    thread::spawn(move || {
+        let val = f();
+        let waker = {
+            let mut guard = worker_state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.outcome = Some(val);
+            guard.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    });
+    BlockingFuture {
+        state,
+        cancel_on_drop,
+        done: false,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserProfile {
@@ -190,7 +261,7 @@ pub fn list_profiles_async(
     browser_selector: Option<&str>,
 ) -> impl Future<Output = Result<Vec<BrowserProfile>>> + Send + 'static {
     let browser = browser_selector.map(str::to_owned);
-    spawn_c_task(None, move || list_profiles(browser.as_deref()))
+    spawn_blocking_task(None, move || list_profiles(browser.as_deref()))
 }
 
 pub fn extract_cookies_async(
@@ -200,7 +271,7 @@ pub fn extract_cookies_async(
 ) -> impl Future<Output = Result<Vec<BrowserCookie>>> + Send + 'static {
     let browser = browser_selector.map(str::to_owned);
     let profile = profile_id.map(str::to_owned);
-    spawn_c_task(None, move || {
+    spawn_blocking_task(None, move || {
         extract_cookies(provider, browser.as_deref(), profile.as_deref())
     })
 }
@@ -214,7 +285,7 @@ pub fn extract_cookies_from_profile_async(
     let family_owned = family.to_owned();
     let cookies_owned = cookies_path.to_owned();
     let key_owned = key_file_path.map(str::to_owned);
-    spawn_c_task(None, move || {
+    spawn_blocking_task(None, move || {
         extract_cookies_from_profile(
             provider,
             &family_owned,
@@ -238,7 +309,7 @@ pub fn cdp_extract_cookies_async(
         .or_else(|| CancelToken::new().ok());
     let worker_cancel = cancel_on_drop.clone();
 
-    spawn_c_task(cancel_on_drop, move || {
+    spawn_blocking_task(cancel_on_drop, move || {
         cdp_extract_cookies(&rt, provider, &url, timeout_ms, worker_cancel.as_ref())
     })
 }
@@ -294,7 +365,7 @@ pub fn login_interactive_async(
         .or_else(|| CancelToken::new().ok());
     let worker_cancel = cancel_on_drop.clone();
 
-    spawn_c_task(cancel_on_drop, move || {
+    spawn_blocking_task(cancel_on_drop, move || {
         login_interactive(
             &rt,
             provider,
@@ -311,17 +382,14 @@ fn account_from_cookies_list(
     runtime: &Runtime,
     provider: ProviderType,
     cookies: &[BrowserCookie],
-    options: &AccountOptions<'_>,
+    options: &AccountOptions,
 ) -> Result<Account> {
-    Account::from_kv_iter(
-        runtime,
-        provider,
-        cookies
-            .iter()
-            .filter(|c| !c.name.is_empty() && !c.value.is_empty())
-            .map(|c| (c.name.as_str(), c.value.as_str())),
-        options,
-    )
+    let pairs: Vec<(&str, &str)> = cookies
+        .iter()
+        .filter(|c| !c.name.is_empty() && !c.value.is_empty())
+        .map(|c| (c.name.as_str(), c.value.as_str()))
+        .collect();
+    Account::from_cookies(runtime, provider, &pairs, options)
 }
 
 /// Extension constructors on [`Account`] when `webai-provider-browser-auth` is linked.
@@ -332,13 +400,6 @@ pub trait BrowserAccountExt: Sized {
         provider: ProviderType,
         browser_selector: Option<&str>,
         profile_id: Option<&str>,
-    ) -> Result<Self>;
-    fn from_browser_with_runtime(
-        runtime: &Runtime,
-        provider: ProviderType,
-        browser_selector: Option<&str>,
-        profile_id: Option<&str>,
-        options: &AccountOptions<'_>,
     ) -> Result<Self>;
     fn from_cdp(
         provider: ProviderType,
@@ -390,27 +451,18 @@ impl BrowserAccountExt for Account {
         profile_id: Option<&str>,
     ) -> Result<Self> {
         let rt = Runtime::shared()?;
-        Self::from_browser_with_runtime(
+        let cookies = extract_cookies(provider, browser_selector, profile_id)?;
+        account_from_cookies_list(
             &rt,
             provider,
-            browser_selector,
-            profile_id,
+            &cookies,
             &AccountOptions {
+                browser_selector: browser_selector.unwrap_or("").to_owned(),
+                profile_id: profile_id.unwrap_or("").to_owned(),
                 is_active: true,
                 ..Default::default()
             },
         )
-    }
-
-    fn from_browser_with_runtime(
-        runtime: &Runtime,
-        provider: ProviderType,
-        browser_selector: Option<&str>,
-        profile_id: Option<&str>,
-        options: &AccountOptions<'_>,
-    ) -> Result<Self> {
-        let cookies = extract_cookies(provider, browser_selector, profile_id)?;
-        account_from_cookies_list(runtime, provider, &cookies, options)
     }
 
     fn from_cdp(
@@ -421,15 +473,7 @@ impl BrowserAccountExt for Account {
     ) -> Result<Self> {
         let rt = Runtime::shared()?;
         let cookies = cdp_extract_cookies(&rt, provider, cdp_http_url, timeout_ms, cancel_token)?;
-        account_from_cookies_list(
-            &rt,
-            provider,
-            &cookies,
-            &AccountOptions {
-                is_active: true,
-                ..Default::default()
-            },
-        )
+        account_from_cookies_list(&rt, provider, &cookies, &AccountOptions::default())
     }
 
     fn from_login(
@@ -450,15 +494,7 @@ impl BrowserAccountExt for Account {
             headless,
             cancel_token,
         )?;
-        account_from_cookies_list(
-            &rt,
-            provider,
-            &cookies,
-            &AccountOptions {
-                is_active: true,
-                ..Default::default()
-            },
-        )
+        account_from_cookies_list(&rt, provider, &cookies, &AccountOptions::default())
     }
 
     fn from_browser_async(
@@ -468,7 +504,7 @@ impl BrowserAccountExt for Account {
     ) -> Pin<Box<dyn Future<Output = Result<Self>> + Send + 'static>> {
         let browser = browser_selector.map(str::to_owned);
         let profile = profile_id.map(str::to_owned);
-        Box::pin(spawn_c_task(None, move || {
+        Box::pin(spawn_blocking_task(None, move || {
             Account::from_browser(provider, browser.as_deref(), profile.as_deref())
         }))
     }
@@ -484,7 +520,7 @@ impl BrowserAccountExt for Account {
             .and_then(|p| p.child().ok())
             .or_else(|| CancelToken::new().ok());
         let worker_cancel = cancel_on_drop.clone();
-        Box::pin(spawn_c_task(cancel_on_drop, move || {
+        Box::pin(spawn_blocking_task(cancel_on_drop, move || {
             Account::from_cdp(provider, &url, timeout_ms, worker_cancel.as_ref())
         }))
     }
@@ -503,7 +539,7 @@ impl BrowserAccountExt for Account {
             .and_then(|p| p.child().ok())
             .or_else(|| CancelToken::new().ok());
         let worker_cancel = cancel_on_drop.clone();
-        Box::pin(spawn_c_task(cancel_on_drop, move || {
+        Box::pin(spawn_blocking_task(cancel_on_drop, move || {
             Account::from_login(
                 provider,
                 browser.as_deref(),
@@ -516,8 +552,8 @@ impl BrowserAccountExt for Account {
     }
 }
 
-/// Extension constructors on [`Client`] and [`AsyncClient`] using browser-auth sources.
-pub trait BrowserClientExt: Sized {
+/// Extension constructors on [`WebAIProvider<P>`] and [`AsyncWebAIProvider<P>`].
+pub trait BrowserProviderExt: Sized {
     fn from_browser(
         provider: ProviderType,
         browser_selector: Option<&str>,
@@ -527,7 +563,7 @@ pub trait BrowserClientExt: Sized {
         provider: ProviderType,
         browser_selector: Option<&str>,
         profile_id: Option<&str>,
-        options: &ClientOptions,
+        options: &ProviderOptions,
     ) -> Result<Self>;
     fn from_cdp(provider: ProviderType, cdp_http_url: &str, timeout_ms: u32) -> Result<Self>;
     fn from_login(
@@ -539,7 +575,7 @@ pub trait BrowserClientExt: Sized {
     ) -> Result<Self>;
 }
 
-impl BrowserClientExt for Client {
+impl<P: ProviderSpec> BrowserProviderExt for WebAIProvider<P> {
     fn from_browser(
         provider: ProviderType,
         browser_selector: Option<&str>,
@@ -549,7 +585,7 @@ impl BrowserClientExt for Client {
             provider,
             browser_selector,
             profile_id,
-            &ClientOptions::default(),
+            &ProviderOptions::default(),
         )
     }
 
@@ -557,7 +593,7 @@ impl BrowserClientExt for Client {
         provider: ProviderType,
         browser_selector: Option<&str>,
         profile_id: Option<&str>,
-        options: &ClientOptions,
+        options: &ProviderOptions,
     ) -> Result<Self> {
         let rt = Runtime::shared()?;
         let acc = Account::from_browser(provider, browser_selector, profile_id)?;
@@ -590,29 +626,32 @@ impl BrowserClientExt for Client {
     }
 }
 
-impl BrowserClientExt for AsyncClient {
+impl<P: ProviderSpec> BrowserProviderExt for AsyncWebAIProvider<P> {
     fn from_browser(
         provider: ProviderType,
         browser_selector: Option<&str>,
         profile_id: Option<&str>,
     ) -> Result<Self> {
-        Ok(Client::from_browser(provider, browser_selector, profile_id)?.into_async())
+        WebAIProvider::<P>::from_browser(provider, browser_selector, profile_id)?.into_async()
     }
 
     fn from_browser_with_options(
         provider: ProviderType,
         browser_selector: Option<&str>,
         profile_id: Option<&str>,
-        options: &ClientOptions,
+        options: &ProviderOptions,
     ) -> Result<Self> {
-        Ok(
-            Client::from_browser_with_options(provider, browser_selector, profile_id, options)?
-                .into_async(),
-        )
+        WebAIProvider::<P>::from_browser_with_options(
+            provider,
+            browser_selector,
+            profile_id,
+            options,
+        )?
+        .into_async()
     }
 
     fn from_cdp(provider: ProviderType, cdp_http_url: &str, timeout_ms: u32) -> Result<Self> {
-        Ok(Client::from_cdp(provider, cdp_http_url, timeout_ms)?.into_async())
+        WebAIProvider::<P>::from_cdp(provider, cdp_http_url, timeout_ms)?.into_async()
     }
 
     fn from_login(
@@ -622,15 +661,13 @@ impl BrowserClientExt for AsyncClient {
         timeout_ms: u32,
         headless: bool,
     ) -> Result<Self> {
-        Ok(
-            Client::from_login(provider, browser_selector, profile_id, timeout_ms, headless)?
-                .into_async(),
-        )
+        WebAIProvider::<P>::from_login(provider, browser_selector, profile_id, timeout_ms, headless)?
+            .into_async()
     }
 }
 
-/// Async extension constructors on [`AsyncClient`] running extraction off-thread and opening seamlessly.
-pub trait BrowserAsyncClientExt: Sized {
+/// Async extension constructors on [`AsyncWebAIProvider<P>`].
+pub trait BrowserAsyncProviderExt: Sized {
     fn from_browser_async(
         provider: ProviderType,
         browser_selector: Option<&str>,
@@ -650,7 +687,7 @@ pub trait BrowserAsyncClientExt: Sized {
     ) -> Pin<Box<dyn Future<Output = Result<Self>> + Send + 'static>>;
 }
 
-impl BrowserAsyncClientExt for AsyncClient {
+impl<P: ProviderSpec> BrowserAsyncProviderExt for AsyncWebAIProvider<P> {
     fn from_browser_async(
         provider: ProviderType,
         browser_selector: Option<&str>,
@@ -658,8 +695,8 @@ impl BrowserAsyncClientExt for AsyncClient {
     ) -> Pin<Box<dyn Future<Output = Result<Self>> + Send + 'static>> {
         let browser = browser_selector.map(str::to_owned);
         let profile = profile_id.map(str::to_owned);
-        Box::pin(spawn_c_task(None, move || {
-            AsyncClient::from_browser(provider, browser.as_deref(), profile.as_deref())
+        Box::pin(spawn_blocking_task(None, move || {
+            AsyncWebAIProvider::<P>::from_browser(provider, browser.as_deref(), profile.as_deref())
         }))
     }
 
@@ -669,8 +706,8 @@ impl BrowserAsyncClientExt for AsyncClient {
         timeout_ms: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Self>> + Send + 'static>> {
         let url = cdp_http_url.to_owned();
-        Box::pin(spawn_c_task(None, move || {
-            AsyncClient::from_cdp(provider, &url, timeout_ms)
+        Box::pin(spawn_blocking_task(None, move || {
+            AsyncWebAIProvider::<P>::from_cdp(provider, &url, timeout_ms)
         }))
     }
 
@@ -683,8 +720,8 @@ impl BrowserAsyncClientExt for AsyncClient {
     ) -> Pin<Box<dyn Future<Output = Result<Self>> + Send + 'static>> {
         let browser = browser_selector.map(str::to_owned);
         let profile = profile_id.map(str::to_owned);
-        Box::pin(spawn_c_task(None, move || {
-            AsyncClient::from_login(
+        Box::pin(spawn_blocking_task(None, move || {
+            AsyncWebAIProvider::<P>::from_login(
                 provider,
                 browser.as_deref(),
                 profile.as_deref(),
@@ -696,5 +733,5 @@ impl BrowserAsyncClientExt for AsyncClient {
 }
 
 pub mod prelude {
-    pub use crate::{BrowserAccountExt, BrowserAsyncClientExt, BrowserClientExt};
+    pub use crate::{BrowserAccountExt, BrowserAsyncProviderExt, BrowserProviderExt};
 }

@@ -28,6 +28,18 @@ impl OperationState {
             _ => Self::Cancelled,
         }
     }
+
+    pub fn to_raw(self) -> sys::wp_operation_state_t {
+        match self {
+            Self::Pending => sys::WP_OP_PENDING,
+            Self::Preparing => sys::WP_OP_PREPARING,
+            Self::Sending => sys::WP_OP_SENDING,
+            Self::Streaming => sys::WP_OP_STREAMING,
+            Self::Completed => sys::WP_OP_COMPLETED,
+            Self::Failed => sys::WP_OP_FAILED,
+            Self::Cancelled => sys::WP_OP_CANCELLED,
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

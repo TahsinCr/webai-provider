@@ -1,26 +1,14 @@
-pub mod async_client;
-mod client;
+pub mod async_provider;
 pub mod error;
 pub mod events;
-mod lifecycle;
-mod markdown;
 pub mod models;
-mod operation;
+pub mod operation;
+pub mod provider;
 pub mod providers;
 pub mod reactor;
-mod resources;
-pub use lifecycle::{Artifact, FileReference, Source};
-pub use operation::{
-    AsyncMessageOperation, MessageEvents, MessageOperation, OperationContext, OperationHook,
-    SdkEvent, SdkEvents, Subscription,
-};
-pub use resources::{AsyncProjectHandle, MatchMode, Message, ProjectHandle, Responses};
 pub mod store;
 pub mod stream;
 pub mod sys;
-
-#[cfg(test)]
-mod parity_tests;
 
 use std::ffi::{c_char, CStr};
 use std::fmt;
@@ -29,33 +17,40 @@ use std::ptr::null;
 use std::slice;
 use std::str::FromStr;
 
-pub use async_client::{
-    spawn_c_task, AsyncAudioStream, AsyncAudioView, AsyncChatHandle, AsyncChatSendBuilder,
-    AsyncChatSendOptions, AsyncChatsView, AsyncClient, AsyncModelsView, AsyncProjectsView,
-    AsyncResearchView, ChatStream,
-};
-pub use client::{
-    Account, AccountOptions, AudioStream, AudioView, CancelToken, ChatHandle, ChatSendBuilder,
-    ChatSendOptions, ChatsView, Client, ClientOptions, ModelsView, ProjectsView, ResearchView,
-    Runtime, SentinelRuntime,
+pub use async_provider::{
+    AsyncAudio, AsyncAudioStream, AsyncChat, AsyncChatGPTWebAIProvider, AsyncChatsCollection,
+    AsyncClaudeWebAIProvider, AsyncGeminiWebAIProvider, AsyncGrokWebAIProvider,
+    AsyncModelsCollection, AsyncProject, AsyncProjectsCollection, AsyncResearch,
+    AsyncWebAIProvider,
 };
 pub use error::{ErrorKind, Result, WebAIError};
-pub use events::{ErrorPolicy, EventBus, EventEnvelope, EventFilter, Subscription as EventSubscription};
+pub use events::{ErrorPolicy, EventBus, EventEnvelope, EventFilter, Subscription};
+pub use models::{
+    extract_artifacts, extract_file_references, extract_sources, inspect_audio, query_items_json,
+    resolve_model_selection_json, scan_markdown_links, search_models_json, AccountInfo, Artifact,
+    AttachmentInfo, AttachmentInput, AudioConfig, AudioFormat, AudioInfo, AudioLimits, ChatPage,
+    ChatSummary, DownloadedResource, FileReference, MarkdownLink, MatchMode, MessageAction,
+    ModelCatalog, ModelInfo, ProjectInfo, ProjectOptions, ProjectPage, ResearchSession, Response,
+    ResponsePart, SendOptions, Source, TranscriptionEvent, TranscriptionEventKind,
+    TranscriptionResult,
+};
+pub use operation::{AsyncMessageOperation, MessageOperation};
+pub use provider::{
+    Account, AccountOptions, Audio, AudioStream, CancelToken, Chat, ChatGPTWebAIProvider,
+    ChatsCollection, ClaudeWebAIProvider, GeminiWebAIProvider, GrokWebAIProvider,
+    ModelsCollection, Project, ProjectsCollection, ProviderOptions, Research, Runtime,
+    SentinelRuntime, WebAIProvider,
+};
 pub use providers::chatgpt::ChatGPTModels;
 pub use providers::claude::ClaudeModels;
 pub use providers::gemini::GeminiModels;
 pub use providers::grok::GrokModels;
 pub use providers::{
     ChatGPT, Claude, EffortRef, Gemini, Generic, Grok, ModelRef, ModelSelection, Models,
-    ProviderSpec,
+    ProviderSpec, SupportsAudio, SupportsBranch, SupportsDeepResearch, SupportsImageGen,
+    SupportsMemoryShare, SupportsMoveToProject, SupportsProjects, SupportsWebSearch,
 };
 pub use reactor::{Reactor, ReactorFuture};
-pub use models::{
-    AccountInfo, AttachmentInfo, AttachmentInput, AudioConfig, AudioFormat, AudioLimits, ChatPage,
-    ChatSummary, DownloadedResource, MessageAction, ModelCatalog, ModelInfo, ProjectInfo,
-    ProjectOptions, ProjectPage, ResearchSession, Response, ResponsePart, TranscriptionEvent,
-    TranscriptionEventKind, TranscriptionResult,
-};
 pub use store::{CredentialStore, FileCredentialStore, MemoryCredentialStore, StoredAccount};
 pub use stream::{
     JspbDecoder, OperationState, ResearchStatus, SseDecoder, SseFrame, StreamEvent,
@@ -261,52 +256,45 @@ pub fn parse_retry_after_ms(value: &str, now_unix_sec: Option<i64>) -> Option<i6
 }
 
 pub fn lz4_compress(src: &[u8]) -> Result<Vec<u8>> {
-    let mut owned = MaybeUninit::<sys::wp_owned_bytes_t>::zeroed();
+    let out = MaybeUninit::<sys::wp_owned_bytes_t>::zeroed();
+    let mut o = unsafe { out.assume_init() };
     let mut err = error::ErrorGuard::new();
-    let rc = unsafe {
-        sys::wp_lz4_compress(
-            error::bytes_view(src),
-            null(),
-            owned.as_mut_ptr(),
-            err.as_mut_ptr(),
-        )
-    };
-    let mut owned = unsafe { owned.assume_init() };
+    let rc = unsafe { sys::wp_lz4_compress(error::bytes_view(src), null(), &mut o, err.as_mut_ptr()) };
     if rc != sys::WP_OK {
-        unsafe { sys::wp_owned_bytes_free(&mut owned) };
+        unsafe { sys::wp_owned_bytes_free(&mut o) };
         return Err(err.into_error(rc));
     }
-    let out = if owned.data.is_null() || owned.len == 0 {
+    let res = if o.data.is_null() || o.len == 0 {
         Vec::new()
     } else {
-        unsafe { slice::from_raw_parts(owned.data, owned.len) }.to_vec()
+        unsafe { slice::from_raw_parts(o.data, o.len).to_vec() }
     };
-    unsafe { sys::wp_owned_bytes_free(&mut owned) };
-    Ok(out)
+    unsafe { sys::wp_owned_bytes_free(&mut o) };
+    Ok(res)
 }
 
 pub fn lz4_decompress(src: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
-    let mut owned = MaybeUninit::<sys::wp_owned_bytes_t>::zeroed();
+    let out = MaybeUninit::<sys::wp_owned_bytes_t>::zeroed();
+    let mut o = unsafe { out.assume_init() };
     let mut err = error::ErrorGuard::new();
     let rc = unsafe {
         sys::wp_lz4_decompress(
             error::bytes_view(src),
             max_output_bytes,
             null(),
-            owned.as_mut_ptr(),
+            &mut o,
             err.as_mut_ptr(),
         )
     };
-    let mut owned = unsafe { owned.assume_init() };
     if rc != sys::WP_OK {
-        unsafe { sys::wp_owned_bytes_free(&mut owned) };
+        unsafe { sys::wp_owned_bytes_free(&mut o) };
         return Err(err.into_error(rc));
     }
-    let out = if owned.data.is_null() || owned.len == 0 {
+    let res = if o.data.is_null() || o.len == 0 {
         Vec::new()
     } else {
-        unsafe { slice::from_raw_parts(owned.data, owned.len) }.to_vec()
+        unsafe { slice::from_raw_parts(o.data, o.len).to_vec() }
     };
-    unsafe { sys::wp_owned_bytes_free(&mut owned) };
-    Ok(out)
+    unsafe { sys::wp_owned_bytes_free(&mut o) };
+    Ok(res)
 }

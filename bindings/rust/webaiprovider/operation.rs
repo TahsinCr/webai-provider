@@ -1,885 +1,520 @@
-//! One lazy send with a shared terminal result and replayable events.
-use crate::{
-    sys, CancelToken, ErrorKind, OperationState, Response, Result, StreamEvent, StreamEventKind,
-    TimingSnapshot, WebAIError,
-};
-use std::collections::HashMap;
-use std::future::poll_fn;
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::task::{Poll, Waker};
-use std::thread::{self, ThreadId};
-use std::time::{Duration, Instant};
+//! Thin sync/async `Operation` wrappers over the C99 `wp_operation_*` state machine.
 
-type SendJob<'a> = Box<
-    dyn FnOnce(
-            &OperationContext,
-            &CancelToken,
-            &mut dyn FnMut(StreamEvent) -> bool,
-        ) -> Result<TimingSnapshot>
-        + Send
-        + 'a,
->;
-type Outcome = Result<Arc<Response>>;
+use std::ffi::c_void;
+use std::future::Future;
+use std::mem::MaybeUninit;
+use std::pin::Pin;
+use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 
-pub(crate) fn local_error(status: i32, code: &str, message: &str) -> WebAIError {
-    WebAIError {
-        status,
-        kind: ErrorKind::from_status(status),
-        code: code.into(),
-        message: message.into(),
-        provider: String::new(),
-        http_status: 0,
-        retry_after_ms: None,
-        message_submitted: None,
-        capability: 0,
-        fatal: status != sys::WP_ERR_CANCELLED,
-    }
+use crate::error::{owned_str_to_string, str_view, ErrorGuard, Result};
+use crate::models::{json, Response, SendOptions};
+use crate::provider::CancelToken;
+use crate::reactor::Reactor;
+use crate::stream::{OperationState, ResearchStatus, StreamEvent, StreamEventKind, TimingSnapshot};
+use crate::sys;
+
+struct OperationInner {
+    raw: *mut sys::wp_operation_t,
 }
 
-fn cancelled() -> WebAIError {
-    local_error(
-        sys::WP_ERR_CANCELLED,
-        "cancelled",
-        "Message operation cancelled",
-    )
-}
+unsafe impl Send for OperationInner {}
+unsafe impl Sync for OperationInner {}
 
-/// Editable request fields for a lazy send. Never contains account credentials.
-#[derive(Clone, Debug, Default)]
-pub struct OperationContext {
-    pub prompt: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub resource_id: Option<String>,
-    pub metadata: HashMap<String, String>,
-}
-
-/// Ordered callbacks for a single send. A failed before hook prevents dispatch.
-/// Other hook failures are available via hook_errors() and do not replace the send result.
-pub trait OperationHook: Send + Sync {
-    fn before_send(&self, request: &mut OperationContext) -> Result<()> {
-        self.before(&request.prompt)
-    }
-    fn before(&self, _text: &str) -> Result<()> {
-        Ok(())
-    }
-    fn on_event(&self, _event: &StreamEvent) -> Result<()> {
-        Ok(())
-    }
-    fn on_success(&self, _response: &Response) -> Result<()> {
-        Ok(())
-    }
-    fn on_error(&self, _error: &WebAIError) -> Result<()> {
-        Ok(())
-    }
-    fn on_cancelled(&self) -> Result<()> {
-        Ok(())
-    }
-    fn on_finally(&self, _state: OperationState) -> Result<()> {
-        Ok(())
-    }
-}
-
-pub(crate) type Hook = Arc<dyn OperationHook>;
-pub(crate) type Listener = Arc<dyn Fn(&StreamEvent) + Send + Sync>;
-
-/// Hold this guard while the registration should apply to new sends.
-#[must_use]
-pub struct Subscription {
-    remove: Option<Box<dyn FnOnce() + Send + Sync>>,
-}
-
-impl Drop for Subscription {
+impl Drop for OperationInner {
     fn drop(&mut self) {
-        if let Some(remove) = self.remove.take() {
-            remove();
+        if !self.raw.is_null() {
+            unsafe { sys::wp_operation_destroy(self.raw) };
+            self.raw = null_mut();
         }
     }
 }
 
-/// Borrowed, account-free envelope delivered synchronously on the emitting thread.
-#[derive(Clone, Copy, Debug)]
-pub struct SdkEvent<'a> {
-    pub name: &'a str,
-    pub resource_id: &'a str,
-    pub related_id: Option<&'a str>,
-    pub stream: Option<&'a StreamEvent>,
-}
+#[derive(Clone)]
+struct OperationHandle(Arc<OperationInner>);
 
-pub(crate) type SdkListener = Arc<dyn Fn(SdkEvent<'_>) + Send + Sync>;
-
-/// Subscriptions are scoped to this bus. No callback runs under its registry lock.
-#[derive(Default, Clone)]
-pub struct SdkEvents {
-    handlers: Arc<Mutex<Vec<SdkListener>>>,
-}
-
-impl SdkEvents {
-    pub fn subscribe(
-        &self,
-        filter: impl Fn(SdkEvent<'_>) -> bool + Send + Sync + 'static,
-        listener: impl Fn(SdkEvent<'_>) + Send + Sync + 'static,
-    ) -> Subscription {
-        register(
-            &self.handlers,
-            Arc::new(move |event| {
-                if filter(event) {
-                    listener(event);
-                }
-            }),
-        )
-    }
-
-    pub(crate) fn snapshot(&self) -> Vec<SdkListener> {
-        self.handlers.lock().unwrap().clone()
-    }
-
-    pub fn publish(&self, name: &str, resource_id: &str, related_id: Option<&str>) {
-        Self::deliver(
-            &self.snapshot(),
-            SdkEvent {
-                name,
-                resource_id,
-                related_id,
-                stream: None,
-            },
-        );
-    }
-
-    fn deliver(handlers: &[SdkListener], event: SdkEvent<'_>) {
-        for callback in handlers {
-            let _ = catch_unwind(AssertUnwindSafe(|| callback(event)));
-        }
-    }
-
-    pub(crate) fn stream(handlers: &[SdkListener], resource_id: &str, event: &StreamEvent) {
-        if handlers.is_empty() {
-            return;
-        }
-        let name = match event.kind {
-            StreamEventKind::ThinkingBegin => "thinking.begin",
-            StreamEventKind::ThinkingDelta => "thinking.delta",
-            StreamEventKind::ThinkingReplace => "thinking.replace",
-            StreamEventKind::ThinkingEnd => "thinking.end",
-            StreamEventKind::OutputBegin => "output.begin",
-            StreamEventKind::OutputDelta => "output.delta",
-            StreamEventKind::OutputReplace => "output.replace",
-            StreamEventKind::OutputEnd => "output.end",
-            StreamEventKind::GenerationEnd => "generation.end",
-            StreamEventKind::VerificationBegin => "verification.begin",
-            StreamEventKind::ResponsePartsResolved => "response.parts.resolved",
-            StreamEventKind::SourceDiscovered => "source.discovered",
-            StreamEventKind::ArtifactDiscovered => "artifact.discovered",
-            StreamEventKind::ResearchPlanReady => "research.plan.ready",
-            StreamEventKind::ResearchProgress => "research.progress",
-            StreamEventKind::ToolEvent => "tool.event",
-            StreamEventKind::StatusTerminal => "status.terminal",
-            StreamEventKind::Unknown(_) => "stream.unknown",
+impl OperationHandle {
+    fn create(client: *mut sys::wp_client_t, prompt: &str, opts: &SendOptions) -> Result<Self> {
+        let mut send_opts = unsafe {
+            let mut m = MaybeUninit::<sys::wp_chat_send_options_t>::zeroed();
+            sys::wp_chat_send_options_init(m.as_mut_ptr());
+            m.assume_init()
         };
-        Self::deliver(
-            handlers,
-            SdkEvent {
-                name,
-                resource_id,
-                related_id: None,
-                stream: Some(event),
-            },
-        );
-    }
-}
+        send_opts.chat_id = str_view(&opts.chat_id);
+        send_opts.prompt = str_view(prompt);
+        let model_str = opts
+            .model
+            .as_ref()
+            .and_then(|m| m.model.as_deref())
+            .unwrap_or("");
+        let effort_str = opts
+            .model
+            .as_ref()
+            .and_then(|m| m.effort.as_deref())
+            .unwrap_or("");
+        send_opts.model = str_view(model_str);
+        send_opts.effort = str_view(effort_str);
+        send_opts.tool = opts.tool.to_raw();
+        send_opts.tool_timeout_ms = opts.tool_timeout_ms;
+        send_opts.temporary = u8::from(opts.temporary);
+        send_opts.action = opts.action.to_raw();
+        send_opts.target_message_id = str_view(&opts.target_message_id);
+        send_opts.project_id = str_view(&opts.project_id);
+        send_opts.cancel_token = opts
+            .cancel_token
+            .as_ref()
+            .map_or(null_mut(), |c| c.raw());
 
-#[derive(Default)]
-pub(crate) struct Routes {
-    pub(crate) events: SdkEvents,
-    hooks: Arc<Mutex<Vec<Hook>>>,
-    listeners: Arc<Mutex<Vec<Listener>>>,
-}
+        let att_inputs: Vec<sys::wp_attachment_input_t> = opts
+            .attachments
+            .iter()
+            .map(|a| sys::wp_attachment_input_t {
+                path: str_view(a.path.as_deref().unwrap_or("")),
+                name: str_view(a.name.as_deref().unwrap_or("")),
+                mime_type: str_view(a.mime_type.as_deref().unwrap_or("")),
+                data: a.data.as_ref().map_or(null(), |b| b.as_ptr()),
+                data_len: a.data.as_ref().map_or(0, |b| b.len()),
+            })
+            .collect();
+        if !att_inputs.is_empty() {
+            send_opts.attachments = att_inputs.as_ptr();
+            send_opts.attachment_count = att_inputs.len();
+        }
 
-fn register<T: ?Sized + Send + Sync + 'static>(
-    list: &Arc<Mutex<Vec<Arc<T>>>>,
-    item: Arc<T>,
-) -> Subscription {
-    list.lock().unwrap().push(item.clone());
-    let weak = Arc::downgrade(list);
-    Subscription {
-        remove: Some(Box::new(move || {
-            if let Some(list) = weak.upgrade() {
-                list.lock()
-                    .unwrap()
-                    .retain(|other| !Arc::ptr_eq(other, &item));
-            }
-        })),
-    }
-}
+        let mut op_opts = unsafe {
+            let mut m = MaybeUninit::<sys::wp_operation_options_t>::zeroed();
+            sys::wp_operation_options_init(m.as_mut_ptr());
+            m.assume_init()
+        };
+        op_opts.cancel_token = send_opts.cancel_token;
 
-impl Routes {
-    pub(crate) fn add_hook(&self, hook: impl OperationHook + 'static) -> Subscription {
-        register(&self.hooks, Arc::new(hook))
+        let mut raw: *mut sys::wp_operation_t = null_mut();
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_create(client, &send_opts, &op_opts, &mut raw, err.as_mut_ptr())
+        };
+        drop(att_inputs);
+        if rc != sys::WP_OK || raw.is_null() {
+            return Err(err.into_error(rc));
+        }
+        Ok(Self(Arc::new(OperationInner { raw })))
     }
-    pub(crate) fn listen(
-        &self,
-        listener: impl Fn(&StreamEvent) + Send + Sync + 'static,
-    ) -> Subscription {
-        register(&self.listeners, Arc::new(listener))
-    }
-    pub(crate) fn hooks(&self) -> Vec<Hook> {
-        self.hooks.lock().unwrap().clone()
-    }
-    pub(crate) fn listeners(&self) -> Vec<Listener> {
-        self.listeners.lock().unwrap().clone()
-    }
-}
 
-pub(crate) fn route(listeners: &[Listener], event: &StreamEvent) {
-    for callback in listeners {
-        let _ = catch_unwind(AssertUnwindSafe(|| callback(event)));
+    fn poll_events(&self, from_seq: u64, max_events: u32) -> Result<(Vec<StreamEvent>, u64, bool)> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut next_seq: u64 = from_seq;
+        let mut eof: u8 = 0;
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_poll_events(
+                self.0.raw,
+                from_seq,
+                max_events,
+                &mut out,
+                &mut next_seq,
+                &mut eof,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        let raw_json = owned_str_to_string(out);
+        let events = parse_events_json(&raw_json);
+        Ok((events, next_seq, eof != 0))
     }
-}
 
-fn invoke(callback: impl FnOnce() -> Result<()>) -> Result<()> {
-    catch_unwind(AssertUnwindSafe(callback)).unwrap_or_else(|_| {
-        Err(local_error(
-            sys::WP_ERR_PROVIDER,
-            "hook_error",
-            "Operation hook panicked",
-        ))
-    })
-}
+    fn snapshot_response(&self) -> Result<Response> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_snapshot_response(self.0.raw, &mut out, err.as_mut_ptr())
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        let raw_json = owned_str_to_string(out);
+        let mut resp = Response::from_snapshot_json(&raw_json);
+        resp.timing = Some(self.timing());
+        Ok(resp)
+    }
 
-struct Progress {
-    hooks: Vec<Hook>,
-    hook_errors: Vec<WebAIError>,
-    stage_waiters: usize,
-    state: OperationState,
-    running_on: Option<ThreadId>,
-    events: Vec<StreamEvent>,
-    result: Option<Outcome>,
-    observers: HashMap<usize, Waker>,
-    waiters: HashMap<usize, Waker>,
-    next_id: usize,
-}
+    fn timing(&self) -> TimingSnapshot {
+        let mut raw = unsafe { MaybeUninit::<sys::wp_timing_snapshot_t>::zeroed().assume_init() };
+        raw.struct_size = std::mem::size_of::<sys::wp_timing_snapshot_t>() as u32;
+        unsafe { sys::wp_operation_timing(self.0.raw, &mut raw) };
+        TimingSnapshot::from(raw)
+    }
 
-impl Progress {
-    fn check_reentry(&self) -> Result<()> {
-        if self.running_on == Some(thread::current().id()) {
-            return Err(local_error(
-                sys::WP_ERR_INVALID_STATE,
-                "invalid_state",
-                "Cannot await an operation inside its callback",
-            ));
+    fn check_error(&self) -> Result<()> {
+        let mut err = ErrorGuard::new();
+        let rc = unsafe { sys::wp_operation_error(self.0.raw, err.as_mut_ptr()) };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
         }
         Ok(())
     }
-
-    fn settled(&self) -> Option<&Outcome> {
-        if self.running_on.is_none() {
-            self.result.as_ref()
-        } else {
-            None
-        }
-    }
-
-    fn history(&self) -> &[StreamEvent] {
-        match &self.result {
-            Some(Ok(response)) => &response.events,
-            _ => &self.events,
-        }
-    }
 }
 
-struct Shared {
-    original: OperationContext,
-    prepared: std::sync::OnceLock<OperationContext>,
-    token: CancelToken,
-    progress: Mutex<Progress>,
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Progress> {
-        self.progress.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    fn notify(&self, mut progress: MutexGuard<'_, Progress>) {
-        let observers = std::mem::take(&mut progress.observers);
-        let terminal = progress.result.is_some();
-        let waiters = if terminal {
-            std::mem::take(&mut progress.waiters)
-        } else {
-            HashMap::new()
-        };
-        drop(progress);
-        self.changed.notify_all();
-        for waker in observers.into_values().chain(waiters.into_values()) {
-            waker.wake();
-        }
-    }
-
-    fn finish(&self, result: Result<TimingSnapshot>) {
-        let mut p = self.lock();
-        if p.result.is_some() {
-            return;
-        }
-        let result = match (result, p.events.last()) {
-            (_, _) if self.token.is_cancelled() => Err(cancelled()),
-            (Ok(_), Some(ev))
-                if ev.kind == StreamEventKind::StatusTerminal
-                    && ev.operation_state == OperationState::Cancelled =>
-            {
-                Err(cancelled())
-            }
-            (Ok(_), Some(ev))
-                if ev.kind == StreamEventKind::StatusTerminal
-                    && ev.operation_state == OperationState::Failed =>
-            {
-                Err(local_error(sys::WP_ERR_STREAM, "stream_error", &ev.text))
-            }
-            (result, _) => result,
-        };
-        p.state = match &result {
-            Ok(_) => OperationState::Completed,
-            Err(e) if e.kind == ErrorKind::Cancelled => OperationState::Cancelled,
-            Err(_) => OperationState::Failed,
-        };
-        let outcome = result.map(|timing| {
-            Arc::new(Response::from_events(
-                std::mem::take(&mut p.events),
-                Some(timing),
-            ))
+fn parse_events_json(raw: &str) -> Vec<StreamEvent> {
+    let mut out = Vec::new();
+    let Some(arr) = json::parse(raw).and_then(|v| v.as_array().map(|s| s.to_vec())) else {
+        return out;
+    };
+    for v in arr {
+        let raw_kind = v.get_number("kind").unwrap_or(0.0) as i32;
+        let raw_op_state = v.get_number("operation_state").unwrap_or(0.0) as i32;
+        let raw_rs = v.get_number("research_status").unwrap_or(0.0) as i32;
+        out.push(StreamEvent {
+            kind: StreamEventKind::from_raw(raw_kind),
+            raw_kind,
+            operation_state: OperationState::from_raw(raw_op_state),
+            raw_operation_state: raw_op_state,
+            part_id: v.get_str("part_id").unwrap_or("").to_owned(),
+            text: v.get_str("text").unwrap_or("").to_owned(),
+            metadata_json: v.get_str("metadata_json").unwrap_or("").to_owned(),
+            research_status: ResearchStatus::from_raw(raw_rs),
         });
-        // Publish the snapshot before running hooks so stage readers never see
-        // an empty history. Waiters are released only after finalization.
-        let hooks = std::mem::take(&mut p.hooks);
-        let state = p.state;
-        p.result = Some(outcome.clone());
-        p.running_on = Some(thread::current().id());
-        drop(p);
-        for hook in &hooks {
-            self.report(invoke(|| match &outcome {
-                Ok(response) => hook.on_success(response),
-                Err(_) if state == OperationState::Cancelled => hook.on_cancelled(),
-                Err(e) => hook.on_error(e),
-            }));
-        }
-        for hook in &hooks {
-            self.report(invoke(|| hook.on_finally(state)));
-        }
-        let mut p = self.lock();
-        p.running_on = None;
-        self.notify(p);
     }
-
-    fn report(&self, result: Result<()>) {
-        if let Err(e) = result {
-            self.lock().hook_errors.push(e);
-        }
-    }
-
-    fn stage(
-        &self,
-        kind: StreamEventKind,
-        mut index: usize,
-        deadline: Instant,
-        detached: &AtomicBool,
-    ) -> Result<Option<StreamEvent>> {
-        let mut p = self.lock();
-        loop {
-            if detached.load(Ordering::Acquire) {
-                return Err(cancelled());
-            }
-            let history = p.history();
-            if let Some(ev) = history
-                .get(index..)
-                .unwrap_or_default()
-                .iter()
-                .find(|ev| ev.kind == kind)
-            {
-                return Ok(Some(ev.clone()));
-            }
-            index = index.max(history.len());
-            if let Some(result) = p.settled() {
-                return result.as_ref().map(|_| None).map_err(Clone::clone);
-            }
-            if p.running_on == Some(thread::current().id()) {
-                return Err(local_error(
-                    sys::WP_ERR_INVALID_STATE,
-                    "invalid_state",
-                    "Cannot wait inside a send callback",
-                ));
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(local_error(
-                    sys::WP_ERR_INVALID_STATE,
-                    "stage_timeout",
-                    "Stage deadline exceeded",
-                ));
-            }
-            p.stage_waiters += 1;
-            p = self
-                .changed
-                .wait_timeout(p, remaining)
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
-            p.stage_waiters -= 1;
-        }
-    }
-
-    fn run(&self, job: SendJob<'_>, mut observer: impl FnMut(&StreamEvent)) {
-        let hooks = {
-            let mut p = self.lock();
-            if p.result.is_some() {
-                return;
-            }
-            p.running_on = Some(thread::current().id());
-            p.hooks.clone()
-        };
-        if self.token.is_cancelled() {
-            return self.finish(Err(cancelled()));
-        }
-        let mut context = (!hooks.is_empty()).then(|| self.original.clone());
-        for hook in &hooks {
-            let request = context.as_mut().unwrap();
-            if let Err(e) = invoke(|| hook.before_send(request)) {
-                return self.finish(Err(e));
-            }
-            if request.resource_id != self.original.resource_id {
-                request.resource_id.clone_from(&self.original.resource_id);
-            }
-            if self.token.is_cancelled() {
-                return self.finish(Err(cancelled()));
-            }
-        }
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let request = match context {
-                Some(value) => self.prepared.get_or_init(|| value),
-                None => &self.original,
-            };
-            job(request, &self.token, &mut |event| {
-                if self.token.is_cancelled() {
-                    return false;
-                }
-                for hook in &hooks {
-                    self.report(invoke(|| hook.on_event(&event)));
-                }
-                observer(&event);
-                let mut p = self.lock();
-                if p.result.is_some() {
-                    return false;
-                }
-                p.state = OperationState::Streaming;
-                p.events.push(event);
-                if !p.observers.is_empty() || p.stage_waiters > 0 {
-                    self.notify(p);
-                }
-                !self.token.is_cancelled()
-            })
-        }))
-        .unwrap_or_else(|_| {
-            Err(local_error(
-                sys::WP_ERR_PROVIDER,
-                "provider_error",
-                "Message worker panicked",
-            ))
-        });
-        self.finish(result);
-    }
+    out
 }
 
-/// A message draft and its response. Cloning shares the same send.
+/// Blocking send/stream operation backed by C99 `wp_operation_t`.
 #[derive(Clone)]
-pub struct MessageOperation<'a> {
-    shared: Arc<Shared>,
-    job: Arc<Mutex<Option<SendJob<'a>>>>,
+pub struct MessageOperation {
+    handle: OperationHandle,
 }
 
-impl<'a> MessageOperation<'a> {
-    #[cfg(test)]
-    pub(crate) fn new(
-        text: String,
-        parent: Option<&CancelToken>,
-        job: SendJob<'a>,
+impl MessageOperation {
+    pub(crate) fn create(
+        client: *mut sys::wp_client_t,
+        prompt: &str,
+        opts: &SendOptions,
     ) -> Result<Self> {
-        Self::with_context(
-            OperationContext {
-                prompt: text,
-                ..Default::default()
-            },
-            parent,
-            Vec::new(),
-            job,
-        )
-    }
-
-    pub(crate) fn with_context(
-        original: OperationContext,
-        parent: Option<&CancelToken>,
-        hooks: Vec<Hook>,
-        job: SendJob<'a>,
-    ) -> Result<Self> {
-        let token = parent.map_or_else(CancelToken::new, CancelToken::child)?;
         Ok(Self {
-            shared: Arc::new(Shared {
-                original,
-                prepared: Default::default(),
-                token,
-                changed: Condvar::new(),
-                progress: Mutex::new(Progress {
-                    hooks,
-                    hook_errors: Vec::new(),
-                    stage_waiters: 0,
-                    state: OperationState::Pending,
-                    running_on: None,
-                    events: Vec::new(),
-                    result: None,
-                    observers: HashMap::new(),
-                    waiters: HashMap::new(),
-                    next_id: 0,
-                }),
-            }),
-            job: Arc::new(Mutex::new(Some(job))),
+            handle: OperationHandle::create(client, prompt, opts)?,
         })
     }
 
-    fn claim(&self) -> Option<SendJob<'a>> {
-        let mut p = self.shared.lock();
-        if p.state != OperationState::Pending {
-            return None;
+    /// Execute the operation synchronously on the caller thread (zero background threads).
+    pub fn start(&self) -> Result<Response> {
+        let mut err = ErrorGuard::new();
+        let rc = unsafe { sys::wp_operation_run_blocking(self.handle.0.raw, err.as_mut_ptr()) };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
         }
-        p.state = OperationState::Sending;
-        self.job.lock().unwrap().take()
+        self.handle.snapshot_response()
     }
 
-    pub fn text(&self) -> &str {
-        &self.context().prompt
-    }
-    pub fn context(&self) -> &OperationContext {
-        self.shared.prepared.get().unwrap_or(&self.shared.original)
-    }
-    pub fn state(&self) -> OperationState {
-        self.shared.lock().state
-    }
-    pub fn response(&self) -> Option<Arc<Response>> {
-        self.shared.lock().result.as_ref()?.as_ref().ok().cloned()
-    }
-    pub fn cancel(&self) {
-        if self.shared.lock().result.is_some() {
-            return;
+    pub fn wait_stage(
+        &self,
+        target: OperationState,
+        timeout_ms: i64,
+        waiter_cancel: Option<&CancelToken>,
+    ) -> Result<OperationState> {
+        let mut out_state: sys::wp_operation_state_t = sys::WP_OP_PENDING;
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_wait_stage(
+                self.handle.0.raw,
+                target.to_raw(),
+                timeout_ms,
+                waiter_cancel.map_or(null_mut(), |c| c.raw()),
+                &mut out_state,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
         }
-        self.shared.token.cancel();
-        // An active callback owns its event until it returns. Let that sender
-        // record it before publishing cancellation and running lifecycle hooks.
-        if self.shared.lock().running_on.is_none() {
-            self.shared.finish(Err(cancelled()));
-        }
-        let pending = self.job.lock().unwrap().take();
-        drop(pending);
+        Ok(OperationState::from_raw(out_state))
     }
 
-    pub fn add_hook(&self, hook: impl OperationHook + 'static) -> Result<()> {
-        let mut p = self.shared.lock();
-        if p.state != OperationState::Pending {
-            return Err(local_error(
-                sys::WP_ERR_INVALID_STATE,
-                "invalid_state",
-                "Register hooks before starting",
-            ));
+    pub fn register_observer(&self) -> Result<u64> {
+        let mut id: u64 = 0;
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_register_observer(self.handle.0.raw, &mut id, err.as_mut_ptr())
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
         }
-        p.hooks.push(Arc::new(hook));
+        Ok(id)
+    }
+
+    pub fn unregister_observer(&self, observer_id: u64) {
+        unsafe { sys::wp_operation_unregister_observer(self.handle.0.raw, observer_id) };
+    }
+
+    pub fn poll_events(&self, from_seq: u64, max_events: u32) -> Result<(Vec<StreamEvent>, u64, bool)> {
+        self.handle.poll_events(from_seq, max_events)
+    }
+
+    pub fn ack_events(&self, observer_id: u64, seq: u64) -> Result<()> {
+        let rc = unsafe { sys::wp_operation_ack_events(self.handle.0.raw, observer_id, seq) };
+        if rc != sys::WP_OK {
+            let err = ErrorGuard::new();
+            return Err(err.into_error(rc));
+        }
         Ok(())
     }
-    pub fn hook_errors(&self) -> Vec<WebAIError> {
-        self.shared.lock().hook_errors.clone()
+
+    pub fn snapshot_response(&self) -> Result<Response> {
+        self.handle.snapshot_response()
     }
 
-    /// Run a borrowed send in a caller-supplied scope. Timeout detaches just this waiter.
-    pub fn wait_for<'scope, 'env: 'scope>(
-        &self,
-        scope: &'scope thread::Scope<'scope, 'env>,
-        kind: StreamEventKind,
-        timeout: Duration,
-    ) -> Result<Option<StreamEvent>>
-    where
-        'a: 'scope,
-    {
-        let deadline = deadline(timeout)?;
-        if let Some(job) = self.claim() {
-            let shared = self.shared.clone();
-            if let Err(e) =
-                thread::Builder::new().spawn_scoped(scope, move || shared.run(job, |_| {}))
-            {
-                self.shared.finish(Err(local_error(
-                    sys::WP_ERR_PROVIDER,
-                    "spawn_error",
-                    &e.to_string(),
-                )));
-            }
-        }
-        self.shared
-            .stage(kind, 0, deadline, &AtomicBool::new(false))
+    pub fn cancel(&self) {
+        unsafe { sys::wp_operation_cancel(self.handle.0.raw) };
     }
 
-    pub fn start(&self) -> Outcome {
-        self.wait()
+    pub fn state(&self) -> OperationState {
+        OperationState::from_raw(unsafe { sys::wp_operation_state(self.handle.0.raw) })
     }
 
-    pub fn wait(&self) -> Outcome {
-        if let Some(job) = self.claim() {
-            self.shared.run(job, |_| {});
-        }
-        let mut p = self.shared.lock();
-        loop {
-            if let Some(result) = p.settled() {
-                return result.clone();
-            }
-            if p.running_on == Some(thread::current().id()) {
-                return Err(local_error(
-                    sys::WP_ERR_INVALID_STATE,
-                    "invalid_state",
-                    "Cannot wait in the send callback",
-                ));
-            }
-            p = self
-                .shared
-                .changed
-                .wait(p)
-                .unwrap_or_else(|e| e.into_inner());
-        }
+    pub fn is_done(&self) -> bool {
+        unsafe { sys::wp_operation_is_done(self.handle.0.raw) != 0 }
     }
 
-    /// The first caller observes live events on its own thread. Later callers replay history.
-    pub fn stream(&self, mut observer: impl FnMut(&StreamEvent)) -> Outcome {
-        if let Some(job) = self.claim() {
-            self.shared.run(job, observer);
-            self.wait()
-        } else {
-            let result = self.wait();
-            match &result {
-                Ok(response) => response.events.iter().for_each(observer),
-                Err(_) => {
-                    let events = self.shared.lock().events.clone();
-                    for ev in &events {
-                        observer(ev);
-                    }
-                }
-            }
-            result
-        }
+    pub fn timing(&self) -> TimingSnapshot {
+        self.handle.timing()
+    }
+
+    pub fn error(&self) -> Result<()> {
+        self.handle.check_error()
     }
 }
 
-fn deadline(timeout: Duration) -> Result<Instant> {
-    Instant::now().checked_add(timeout).ok_or_else(|| {
-        local_error(
-            sys::WP_ERR_INVALID_ARG,
-            "invalid_arg",
-            "Stage deadline overflows the clock",
-        )
-    })
+struct NotifyState {
+    notified: bool,
+    waker: Option<Waker>,
 }
 
-struct StageGuard {
-    shared: Arc<Shared>,
-    detached: Arc<AtomicBool>,
+unsafe extern "C" fn op_notify_trampoline(
+    _op: *mut sys::wp_operation_t,
+    _state: sys::wp_operation_state_t,
+    _latest_seq: u64,
+    userdata: *mut c_void,
+) {
+    if userdata.is_null() {
+        return;
+    }
+    let state = &*(userdata as *const Mutex<NotifyState>);
+    let waker = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.notified = true;
+        guard.waker.take()
+    };
+    if let Some(w) = waker {
+        w.wake();
+    }
 }
-impl Drop for StageGuard {
+
+struct WaitNotify {
+    state: Arc<Mutex<NotifyState>>,
+}
+
+impl Future for WaitNotify {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.notified {
+            guard.notified = false;
+            return Poll::Ready(());
+        }
+        match &mut guard.waker {
+            Some(existing) if existing.will_wake(cx.waker()) => {}
+            slot => *slot = Some(cx.waker().clone()),
+        }
+        Poll::Pending
+    }
+}
+
+/// Non-blocking A2 streaming operation backed by C99 `wp_operation_t` + `Reactor`.
+pub struct AsyncMessageOperation {
+    handle: OperationHandle,
+    reactor: Reactor,
+    observer_id: u64,
+    sub_id: u64,
+    notify: Arc<Mutex<NotifyState>>,
+    raw_notify_ptr: *const Mutex<NotifyState>,
+    started: bool,
+}
+
+unsafe impl Send for AsyncMessageOperation {}
+unsafe impl Sync for AsyncMessageOperation {}
+
+impl Drop for AsyncMessageOperation {
     fn drop(&mut self) {
-        let _lock = self.shared.lock();
-        self.detached.store(true, Ordering::Release);
-        self.shared.changed.notify_all();
-    }
-}
-
-struct AsyncOwner {
-    operation: MessageOperation<'static>,
-}
-impl Drop for AsyncOwner {
-    fn drop(&mut self) {
-        self.operation.cancel();
-    }
-}
-
-/// The last handle cancels an unfinished send. Dropping one waiter only detaches it.
-#[derive(Clone)]
-pub struct AsyncMessageOperation(Arc<AsyncOwner>);
-
-struct StageSubscription<'a> {
-    shared: &'a Shared,
-    id: usize,
-}
-impl Drop for StageSubscription<'_> {
-    fn drop(&mut self) {
-        let mut p = self.shared.lock();
-        let waker = p
-            .observers
-            .remove(&self.id)
-            .or_else(|| p.waiters.remove(&self.id));
-        drop(p);
-        drop(waker);
+        if self.sub_id != 0 {
+            unsafe { sys::wp_operation_unsubscribe_notify(self.handle.0.raw, self.sub_id) };
+            self.sub_id = 0;
+        }
+        if !self.raw_notify_ptr.is_null() {
+            unsafe { drop(Arc::from_raw(self.raw_notify_ptr)) };
+            self.raw_notify_ptr = null();
+        }
+        if self.observer_id != 0 {
+            unsafe {
+                sys::wp_operation_unregister_observer(self.handle.0.raw, self.observer_id)
+            };
+            self.observer_id = 0;
+        }
     }
 }
 
 impl AsyncMessageOperation {
-    pub(crate) fn new(op: MessageOperation<'static>) -> Self {
-        Self(Arc::new(AsyncOwner { operation: op }))
-    }
-    fn inner(&self) -> &MessageOperation<'static> {
-        &self.0.operation
-    }
-    pub fn cancel(&self) {
-        self.inner().cancel();
-    }
-    pub fn state(&self) -> OperationState {
-        self.inner().state()
-    }
-    pub fn text(&self) -> &str {
-        self.inner().text()
-    }
-    pub fn context(&self) -> &OperationContext {
-        self.inner().context()
-    }
-    pub fn response(&self) -> Option<Arc<Response>> {
-        self.inner().response()
+    pub(crate) fn create(
+        client: *mut sys::wp_client_t,
+        reactor: Reactor,
+        prompt: &str,
+        opts: &SendOptions,
+    ) -> Result<Self> {
+        let handle = OperationHandle::create(client, prompt, opts)?;
+        let mut observer_id: u64 = 0;
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_register_observer(handle.0.raw, &mut observer_id, err.as_mut_ptr())
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+
+        let notify = Arc::new(Mutex::new(NotifyState {
+            notified: false,
+            waker: None,
+        }));
+        let raw_ptr = Arc::into_raw(Arc::clone(&notify));
+        let mut sub_id: u64 = 0;
+        let rc_sub = unsafe {
+            sys::wp_operation_subscribe_notify(
+                handle.0.raw,
+                Some(op_notify_trampoline),
+                raw_ptr as *mut c_void,
+                &mut sub_id,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc_sub != sys::WP_OK {
+            unsafe {
+                drop(Arc::from_raw(raw_ptr));
+                sys::wp_operation_unregister_observer(handle.0.raw, observer_id);
+            }
+            return Err(err.into_error(rc_sub));
+        }
+
+        Ok(Self {
+            handle,
+            reactor,
+            observer_id,
+            sub_id,
+            notify,
+            raw_notify_ptr: raw_ptr,
+            started: false,
+        })
     }
 
-    pub fn add_hook(&self, hook: impl OperationHook + 'static) -> Result<()> {
-        self.inner().add_hook(hook)
+    /// Start the operation on its bound A2 [`Reactor`] (zero OS threads per stream).
+    pub fn start(&mut self) -> Result<()> {
+        if self.started {
+            return Ok(());
+        }
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_start(self.handle.0.raw, self.reactor.raw(), err.as_mut_ptr())
+        };
+        if rc != sys::WP_OK {
+            return Err(err.into_error(rc));
+        }
+        self.started = true;
+        Ok(())
     }
-    pub fn hook_errors(&self) -> Vec<WebAIError> {
-        self.inner().hook_errors()
-    }
-    fn dispatch(&self) {
-        let inner = self.inner();
-        if let Some(job) = inner.claim() {
-            let shared = inner.shared.clone();
-            if let Err(e) =
-                crate::async_client::dispatch_message(Box::new(move || shared.run(job, |_| {})))
+
+    /// Await the next batch of buffered stream events; returns `Ok(None)` cleanly at EOF.
+    pub async fn next_batch(
+        &mut self,
+        from_seq: &mut u64,
+        max_events: u32,
+    ) -> Result<Option<Vec<StreamEvent>>> {
+        if !self.started {
+            self.start()?;
+        }
+        loop {
+            let (events, next_seq, eof) = self.handle.poll_events(*from_seq, max_events)?;
+            if !events.is_empty() {
+                if next_seq > *from_seq {
+                    *from_seq = next_seq;
+                    let _ = unsafe {
+                        sys::wp_operation_ack_events(
+                            self.handle.0.raw,
+                            self.observer_id,
+                            *from_seq,
+                        )
+                    };
+                }
+                return Ok(Some(events));
+            }
+            if eof || self.is_done() {
+                self.handle.check_error()?;
+                return Ok(None);
+            }
             {
-                inner.shared.finish(Err(e));
+                let mut guard = self.notify.lock().unwrap_or_else(|e| e.into_inner());
+                guard.notified = false;
             }
-        }
-    }
-    /// A timed observer uses a blocking worker, released on completion, timeout or drop.
-    pub async fn wait_for_timeout(
-        &self,
-        kind: StreamEventKind,
-        timeout: Duration,
-    ) -> Result<Option<StreamEvent>> {
-        self.inner().shared.lock().check_reentry()?;
-        let deadline = deadline(timeout)?;
-        self.dispatch();
-        let shared = self.inner().shared.clone();
-        let detached = Arc::new(AtomicBool::new(false));
-        let _guard = StageGuard {
-            shared: shared.clone(),
-            detached: detached.clone(),
-        };
-        crate::spawn_c_task(None, move || shared.stage(kind, 0, deadline, &detached)).await
-    }
-
-    async fn observe<T>(
-        &self,
-        terminal_only: bool,
-        mut read: impl FnMut(&Progress) -> Option<T>,
-    ) -> T {
-        self.dispatch();
-        let inner = self.inner();
-        let shared = &inner.shared;
-        let id = {
-            let mut p = shared.lock();
-            p.next_id += 1;
-            p.next_id
-        };
-        let subscription = StageSubscription { shared, id };
-        poll_fn(|cx| {
-            let waker = cx.waker().clone();
-            let mut p = shared.lock();
-            if let Some(value) = read(&p) {
-                return Poll::Ready(value);
-            }
-            let listeners = if terminal_only {
-                &mut p.waiters
-            } else {
-                &mut p.observers
-            };
-            let old = listeners.insert(subscription.id, waker);
-            drop(p);
-            drop(old);
-            Poll::Pending
-        })
-        .await
-    }
-
-    pub async fn start(&self) -> Outcome {
-        self.wait().await
-    }
-    pub async fn wait(&self) -> Outcome {
-        self.observe(true, |p| {
-            if let Err(e) = p.check_reentry() {
-                return Some(Err(e));
-            }
-            p.settled().cloned()
-        })
-        .await
-    }
-    pub fn stream(&self) -> MessageEvents {
-        MessageEvents {
-            op: self.clone(),
-            index: 0,
-            done: false,
-        }
-    }
-    pub async fn wait_for(&self, kind: StreamEventKind) -> Result<Option<StreamEvent>> {
-        let mut index = 0;
-        self.observe(false, |p| {
-            if let Err(e) = p.check_reentry() {
-                return Some(Err(e));
-            }
-            let events = p.history();
-            let found = events[index..].iter().find(|ev| ev.kind == kind);
-            index = events.len();
-            if let Some(ev) = found {
-                return Some(Ok(Some(ev.clone())));
-            }
-            p.settled()
-                .map(|result| result.as_ref().map(|_| None).map_err(Clone::clone))
-        })
-        .await
-    }
-}
-
-/// An independent cursor into a shared operation's replayable history.
-pub struct MessageEvents {
-    op: AsyncMessageOperation,
-    index: usize,
-    done: bool,
-}
-impl MessageEvents {
-    pub async fn next(&mut self) -> Option<Result<StreamEvent>> {
-        if self.done {
-            return None;
-        }
-        let index = self.index;
-        let next = self
-            .op
-            .observe(false, |p| {
-                if let Err(e) = p.check_reentry() {
-                    return Some(Some(Err(e)));
+            let (events2, next_seq2, eof2) = self.handle.poll_events(*from_seq, max_events)?;
+            if !events2.is_empty() {
+                if next_seq2 > *from_seq {
+                    *from_seq = next_seq2;
+                    let _ = unsafe {
+                        sys::wp_operation_ack_events(
+                            self.handle.0.raw,
+                            self.observer_id,
+                            *from_seq,
+                        )
+                    };
                 }
-                if let Some(ev) = p.history().get(index) {
-                    return Some(Some(Ok(ev.clone())));
-                }
-                p.settled()
-                    .map(|result| result.as_ref().err().cloned().map(Err))
-            })
+                return Ok(Some(events2));
+            }
+            if eof2 || self.is_done() {
+                self.handle.check_error()?;
+                return Ok(None);
+            }
+            WaitNotify {
+                state: Arc::clone(&self.notify),
+            }
             .await;
-        if matches!(next, Some(Ok(_))) {
-            self.index += 1;
-        } else {
-            self.done = true;
         }
-        next
+    }
+
+    /// Start if needed, drain all stream events to completion, and return the final [`Response`].
+    pub async fn collect(mut self) -> Result<Response> {
+        let mut seq = 0u64;
+        let mut history = Vec::new();
+        while let Some(batch) = self.next_batch(&mut seq, 64).await? {
+            history.extend(batch);
+        }
+        let mut resp = self.handle.snapshot_response()?;
+        resp.events = history;
+        Ok(resp)
+    }
+
+    pub fn cancel(&self) {
+        unsafe { sys::wp_operation_cancel(self.handle.0.raw) };
+    }
+
+    pub fn state(&self) -> OperationState {
+        OperationState::from_raw(unsafe { sys::wp_operation_state(self.handle.0.raw) })
+    }
+
+    pub fn is_done(&self) -> bool {
+        unsafe { sys::wp_operation_is_done(self.handle.0.raw) != 0 }
+    }
+
+    pub fn timing(&self) -> TimingSnapshot {
+        self.handle.timing()
     }
 }
