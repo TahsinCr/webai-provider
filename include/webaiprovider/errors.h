@@ -23,6 +23,7 @@ typedef enum wp_status {
     WP_ERR_CANCELLED = 7,
     WP_ERR_UNSUPPORTED_OPERATION = 8,
     WP_ERR_AMBIGUOUS_MATCH = 9,
+    WP_ERR_TIMEOUT = 10,
 
     /* Transport / Stream errors (100..199) */
     WP_ERR_PROVIDER = 100,

@@ -19,24 +19,13 @@
 #  include <unistd.h>
 #endif
 
-#include "concurrency/bounded_cache.hpp"
+#include "async/dns_resolver.hpp"
 #include "error.hpp"
 #include "transport/retry.hpp"
 
 namespace wp::core::transport {
 
 namespace {
-
-wp::core::concurrency::BoundedCache<std::string, std::vector<std::string>> &dns_cache() {
-    static wp::core::concurrency::BoundedCache<std::string, std::vector<std::string>> instance(
-        64, 32 * 1024, std::chrono::seconds(300)
-    );
-    return instance;
-}
-
-std::string dns_cache_key(std::string_view host, std::uint16_t port, bool ipv6) {
-    return lowercase_ascii(host) + ":" + std::to_string(port) + (ipv6 ? ":6" : ":4");
-}
 
 std::string strip_brackets_and_zone(std::string_view addr) {
     if (addr.size() >= 2 && addr.front() == '[' && addr.back() == ']') {
@@ -465,96 +454,13 @@ wp_status_t resolve_and_pin_host(
     std::vector<std::string> &out_ips,
     wp_error_t *err
 ) {
-    out_ips.clear();
-    std::string clean_host = strip_brackets_and_zone(hostname);
-    if (clean_host.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "Host must not be empty");
-    }
-
-    if (is_ip_literal(clean_host)) {
-        wp_status_t rc = validate_ip_address(clean_host, clean_host, allow_private_ips, err);
-        if (rc == WP_OK) out_ips.push_back(clean_host);
-        return rc;
-    }
-
-    const bool is_local = (lowercase_ascii(clean_host) == "localhost");
-    const bool effective_ipv6 = use_ipv6 && (is_local || has_ipv6_connectivity());
-
-    const std::string key = dns_cache_key(clean_host, port, effective_ipv6);
-    if (auto cached = dns_cache().get(key)) {
-        for (const std::string &ip : *cached) {
-            if (validate_ip_address(ip, clean_host, allow_private_ips, err) != WP_OK) {
-                return WP_ERR_INVALID_ARG;
-            }
-        }
-        out_ips = std::move(*cached);
-        return WP_OK;
-    }
-
-    struct addrinfo hints{};
-    hints.ai_family = effective_ipv6 ? AF_UNSPEC : AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-#ifdef AI_ADDRCONFIG
-    if (effective_ipv6) {
-        hints.ai_flags = AI_ADDRCONFIG;
-    }
-#endif
-
-    struct addrinfo *res = nullptr;
-    std::string port_str = std::to_string(port);
-    if (getaddrinfo(clean_host.c_str(), port_str.c_str(), &hints, &res) != 0 || res == nullptr) {
-        if (res != nullptr) freeaddrinfo(res);
-        return set_error(err, WP_ERR_PROVIDER, "Provider host resolution failed");
-    }
-
-    std::vector<std::string> v4s;
-    std::vector<std::string> v6s;
-    char buf[INET6_ADDRSTRLEN]{};
-    for (struct addrinfo *cur = res; cur != nullptr; cur = cur->ai_next) {
-        if (cur->ai_family == AF_INET) {
-            auto *sa = reinterpret_cast<struct sockaddr_in *>(cur->ai_addr);
-            if (inet_ntop(AF_INET, &sa->sin_addr, buf, sizeof(buf)) != nullptr) {
-                if (std::find(v4s.begin(), v4s.end(), buf) == v4s.end()) {
-                    v4s.emplace_back(buf);
-                }
-            }
-        } else if (cur->ai_family == AF_INET6) {
-            auto *sa6 = reinterpret_cast<struct sockaddr_in6 *>(cur->ai_addr);
-            if (inet_ntop(AF_INET6, &sa6->sin6_addr, buf, sizeof(buf)) != nullptr) {
-                if (std::find(v6s.begin(), v6s.end(), buf) == v6s.end()) {
-                    v6s.emplace_back(buf);
-                }
-            }
-        }
-    }
-    freeaddrinfo(res);
-
-    out_ips.reserve(v4s.size() + v6s.size());
-    for (auto &ip : v4s) out_ips.push_back(std::move(ip));
-    for (auto &ip : v6s) out_ips.push_back(std::move(ip));
-
-    if (out_ips.empty()) {
-        return set_error(err, WP_ERR_PROVIDER, "Provider host resolution failed");
-    }
-    for (const std::string &ip : out_ips) {
-        wp_status_t rc = validate_ip_address(ip, clean_host, allow_private_ips, err);
-        if (rc != WP_OK) {
-            out_ips.clear();
-            return rc;
-        }
-    }
-
-    size_t byte_estimate = key.size();
-    for (const auto &ip : out_ips) byte_estimate += ip.size();
-    dns_cache().put(key, out_ips, byte_estimate);
-    return WP_OK;
+    return wp::core::async::resolve_host_sync(
+        hostname, port, use_ipv6, allow_private_ips, out_ips, err
+    );
 }
 
 void invalidate_dns_cache(std::string_view hostname, std::uint16_t port) {
-    if (hostname.empty()) return;
-    std::string clean = strip_brackets_and_zone(hostname);
-    dns_cache().invalidate(dns_cache_key(clean, port, true));
-    dns_cache().invalidate(dns_cache_key(clean, port, false));
+    wp::core::async::invalidate_host_dns_cache(hostname, port);
 }
 
 std::string format_curl_resolve_entry(

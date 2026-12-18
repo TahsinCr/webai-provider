@@ -109,6 +109,8 @@ const char *wp_status_code_name(wp_status_t status) {
             return "unsupported_operation";
         case WP_ERR_AMBIGUOUS_MATCH:
             return "ambiguous_match";
+        case WP_ERR_TIMEOUT:
+            return "timeout";
         case WP_ERR_PROVIDER:
             return "provider_error";
         case WP_ERR_REQUEST_NOT_SENT:
