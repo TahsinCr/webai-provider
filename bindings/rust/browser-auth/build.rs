@@ -39,7 +39,7 @@ fn build_from_vendor_cmake(manifest_dir: &Path, target_os: &str, lib_name: &str)
     let vendor_dir = manifest_dir.join("vendor");
     if !vendor_dir.join("CMakeLists.txt").is_file() {
         panic!(
-            "Could not locate {lib_name} and no vendored CMakeLists.txt found. Run `cmake --preset release && cmake --build --preset release`, set WP_CORE_LIB_DIR, or stage the crate with scripts/package_rust_crates.py."
+            "Could not locate {lib_name} and no vendored CMakeLists.txt found. Run `cmake --preset release && cmake --build --preset release`, set WP_CORE_LIB_DIR, or stage the crate with tools/package_rust_crates.py."
         );
     }
 

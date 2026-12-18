@@ -1,4 +1,4 @@
-"""Run offline tests first, then the opt-in live provider API matrix."""
+"""Run the opt-in live provider API matrix."""
 
 from __future__ import annotations
 
@@ -239,26 +239,8 @@ def _run_provider(
     return outcome
 
 
-def _offline_env() -> dict[str, str]:
-    return {key: value for key, value in os.environ.items() if not key.startswith("WEBAI_LIVE_")}
-
-
-def _skip_offline() -> bool:
-    return os.environ.get("WEBAI_LIVE_SKIP_OFFLINE") == "1" or "--skip-offline" in sys.argv[1:]
-
-
 def main() -> int:
     project_root = Path(__file__).resolve().parent.parent
-    ran_offline = not _skip_offline()
-    if ran_offline:
-        normal = subprocess.run(
-            [sys.executable, str(project_root / "scripts" / "run_tests.py")],
-            cwd=project_root,
-            env=_offline_env(),
-            check=False,
-        )
-        if normal.returncode:
-            return normal.returncode
 
     matrix = _matrix()
     if matrix is None:
@@ -346,13 +328,12 @@ def main() -> int:
     if blocked:
         print("\nLive API checks incomplete because cleanup is pending.", file=sys.stderr)
         return 2
-    prefix = "Offline tests passed; " if ran_offline else "Offline tests skipped; "
     if any(item.has_skips for item in outcomes):
         print(
-            f"\n{prefix}live API checks completed with skipped scenarios (partial verification only)."
+            "\nLive API checks completed with skipped scenarios (partial verification only)."
         )
         return 0
-    print(f"\n{prefix}all live scenarios passed without skips.")
+    print("\nAll live scenarios passed without skips.")
     return 0
 
 

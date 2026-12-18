@@ -11,4 +11,4 @@ else
     PYTHON_BIN="python"
 fi
 
-exec "$PYTHON_BIN" "$ROOT_DIR/scripts/run_live_tests.py" "$@"
+exec "$PYTHON_BIN" "$ROOT_DIR/tools/run_live_tests.py" "$@"

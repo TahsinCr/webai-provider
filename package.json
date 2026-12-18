@@ -40,7 +40,7 @@
   "scripts": {
     "install": "node bindings/nodejs/webaiprovider/install.js",
     "build": "node bindings/nodejs/webaiprovider/install.js --build",
-    "pack:local": "node scripts/pack_node_local.mjs",
+    "pack:local": "node tools/pack_node_local.mjs",
     "test:offline": "node --test bindings/nodejs/tests/parity.test.mjs",
     "test": "node --test bindings/nodejs/tests/webaiprovider.test.mjs bindings/nodejs/tests/parity.test.mjs"
   },

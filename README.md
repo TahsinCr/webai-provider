@@ -266,10 +266,10 @@ See [Native Core Architecture][arch-docs] and [Events, Transport, and Errors][ev
 ./run_tests.sh
 
 # Individual suites, ASan, or live provider API matrix
-./scripts/run_tests_c.sh
-python scripts/run_tests.py
-./scripts/run_tests_rust.sh
-./scripts/run_tests_node.sh
+./tests/run_tests_c.sh
+python bindings/python/tests/run_tests.py
+./bindings/rust/tests/run_tests_rust.sh
+./bindings/nodejs/tests/run_tests_node.sh
 ./run_live_tests.sh
 
 # Lint, formatting, C99 benchmarks & packaging checks

@@ -34,23 +34,9 @@ Common options:
 ./build/release/wp_benchmarks --filter providers --iterations 50 --json /tmp/wp_bench_providers.json
 ```
 
-## Node.js chat iterator
-
-On Linux with the matching core, Node headers and system libraries installed, run both modes from the repository root.
-
-```sh
-export WP_CORE_LIB_DIR="$PWD/build/release"
-sh bindings/nodejs/tests/run-stream-fixture.sh --baseline
-sh bindings/nodejs/tests/run-stream-fixture.sh
-```
-
-Each run compiles a temporary addon with the SDK bridge and a synthetic producer. The baseline disables the reader window in a disposable JS copy. The test pauses after the first of 50,000 events of 512 bytes each for 700 ms, forces GC and reports the heap delta. It checks sequence numbers and reports total process CPU time. This measures the V8 heap, excluding native allocations and thread stacks. Repeat both modes on an idle machine. The bounded suite also tests blocked producers, cancellation, close, worker shutdown, ordered error delivery and a synthetic batch transcription.
-
-The synthetic duplex case writes 40,000 events and emits 43 more on finish. It compares heap after finish and before replay in legacy mode with synchronous callback delivery. CPU samples cover opening, writing and finishing. They exclude replay. Both cases check every sequence number. The callback must not retain payloads for the heap comparison to be meaningful.
-
 ## Node.js operation benchmark
 
-Run `node --expose-gc benchmarks/bench_sdk.mjs` from the repository root with a built Node addon. A mock feeds four interleaved output parts and synthetic metadata. The script reports median process CPU time for twelve 10,000-event sends per batch over seven batches after two warmups. It also reports the change in retained JavaScript heap after dropping 10,000 unsent drafts while keeping one chat alive. The last measurement pauses a 50,000-event stream after reading 49,000 entries and reports the retained JavaScript heap delta. Repeat under comparable load. These diagnostics have no timing thresholds.
+Run `node --expose-gc benchmarks/bench_sdk.mjs` from the repository root with a built Node addon. A mock feeds four interleaved output parts and synthetic metadata. The script reports median process CPU time for twelve 10,000-event sends per batch over seven batches after two warmups. It also reports the change in retained JavaScript heap after dropping 10,000 unsent drafts while keeping one chat alive. The last measurement pauses a 50,000-event `streamEvents` stream after reading 49,000 entries and reports the retained JavaScript heap delta. Repeat under comparable load. These diagnostics have no timing thresholds.
 
 ## Suites
 

@@ -63,23 +63,23 @@ fi
 if [ "$RUN_C" -eq 1 ]; then
     echo "==> [1/4] C/C++ core & addons"
     if [ "$USE_ASAN" -eq 1 ]; then
-        WP_CMAKE_PRESET=debug-asan "$ROOT_DIR/scripts/run_tests_c.sh"
+        WP_CMAKE_PRESET=debug-asan "$ROOT_DIR/tests/run_tests_c.sh"
     else
-        WP_CMAKE_PRESET=release "$ROOT_DIR/scripts/run_tests_c.sh"
+        WP_CMAKE_PRESET=release "$ROOT_DIR/tests/run_tests_c.sh"
     fi
 fi
 
 if [ "$RUN_PYTHON" -eq 1 ]; then
     echo "==> [2/4] Python SDK offline tests"
-    "$PYTHON_BIN" "$ROOT_DIR/scripts/run_tests.py"
+    "$PYTHON_BIN" "$ROOT_DIR/bindings/python/tests/run_tests.py"
 fi
 
 if [ "$RUN_RUST" -eq 1 ]; then
     echo "==> [3/4] Rust workspace tests"
-    "$ROOT_DIR/scripts/run_tests_rust.sh"
+    "$ROOT_DIR/bindings/rust/tests/run_tests_rust.sh"
 fi
 
 if [ "$RUN_NODE" -eq 1 ]; then
     echo "==> [4/4] Node.js & browser-auth tests"
-    "$ROOT_DIR/scripts/run_tests_node.sh"
+    "$ROOT_DIR/bindings/nodejs/tests/run_tests_node.sh"
 fi

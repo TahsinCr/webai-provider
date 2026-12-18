@@ -266,10 +266,10 @@ Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma 
 ./run_tests.sh
 
 # Tekil dil paketleri, ASan veya canlı sağlayıcı API matrisi
-./scripts/run_tests_c.sh
-python scripts/run_tests.py
-./scripts/run_tests_rust.sh
-./scripts/run_tests_node.sh
+./tests/run_tests_c.sh
+python bindings/python/tests/run_tests.py
+./bindings/rust/tests/run_tests_rust.sh
+./bindings/nodejs/tests/run_tests_node.sh
 ./run_live_tests.sh
 
 # Lint, biçimlendirme, C99 benchmark'lar ve paketleme kontrolleri

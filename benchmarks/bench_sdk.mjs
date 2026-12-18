@@ -46,7 +46,7 @@ assert.equal(chat.responses.list().length, 0);
 console.log({ medianCpuMs: samples.sort((a, b) => a - b)[3], retainedKiB });
 
 // Hold a generator partway through one large synchronous batch.
-const { streamEvents } = await import("../bindings/nodejs/webaiprovider/stream.js");
+const { streamEvents } = wp;
 global.gc();
 const streamBase = process.memoryUsage().heapUsed;
 const iterator = streamEvents(async (emit) => {

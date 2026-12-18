@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def main() -> int:
-    project_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parents[3]
     python_binding_root = project_root / "bindings" / "python"
     if python_binding_root.is_dir() and str(python_binding_root) not in sys.path:
         sys.path.insert(0, str(python_binding_root))

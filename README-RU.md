@@ -266,10 +266,10 @@ for await (const ev of provider.chats.stream("Привет!", { model: ChatGPTMo
 ./run_tests.sh
 
 # Отдельные языковые наборы, ASan или живая матрица провайдеров
-./scripts/run_tests_c.sh
-python scripts/run_tests.py
-./scripts/run_tests_rust.sh
-./scripts/run_tests_node.sh
+./tests/run_tests_c.sh
+python bindings/python/tests/run_tests.py
+./bindings/rust/tests/run_tests_rust.sh
+./bindings/nodejs/tests/run_tests_node.sh
 ./run_live_tests.sh
 
 # Линтер, форматирование, бенчмарки C99 и проверка сборки пакетов
