@@ -64,6 +64,183 @@ wp_status_t classify_claude_stream_error(yyjson_val *root, wp_error_t *err) {
     return set_error(err, WP_ERR_STREAM, "Claude stream failed; the request was not retried", "claude");
 }
 
+std::string normalize_claude_model_catalog(std::string_view raw) {
+    auto doc = json::JsonDoc::parse(raw, nullptr);
+    if (!doc.has_value() || !yyjson_is_obj(doc->root())) return std::string(raw);
+    yyjson_val *root = doc->root();
+    yyjson_val *sel_cfg = yyjson_obj_get(root, "model_selector_config");
+    if (!yyjson_is_arr(sel_cfg)) return std::string(raw);
+
+    auto non_empty_str = [](yyjson_val *obj, const char *k1, const char *k2 = nullptr,
+                            const char *k3 = nullptr) -> std::string_view {
+        for (const char *k : {k1, k2, k3}) {
+            if (!k) continue;
+            if (auto s = json::JsonDoc::as_str(yyjson_obj_get(obj, k)); s && !s->empty()) {
+                return *s;
+            }
+        }
+        return {};
+    };
+    auto is_truthy = [](yyjson_val *v) -> bool {
+        if (!v || yyjson_is_null(v)) return false;
+        if (yyjson_is_bool(v)) return yyjson_get_bool(v);
+        if (yyjson_is_str(v)) return yyjson_get_len(v) > 0;
+        if (yyjson_is_int(v)) return yyjson_get_sint(v) != 0;
+        return true;
+    };
+
+    yyjson_val *chat_cfg = nullptr;
+    {
+        size_t i = 0, m = 0;
+        yyjson_val *entry = nullptr;
+        yyjson_arr_foreach(sel_cfg, i, m, entry) {
+            if (!yyjson_is_obj(entry)) continue;
+            if (!chat_cfg) chat_cfg = entry;
+            if (json::JsonDoc::as_str(yyjson_obj_get(entry, "id")) == "chat") {
+                chat_cfg = entry;
+                break;
+            }
+        }
+    }
+
+    yyjson_val *chat_state = nullptr;
+    if (yyjson_val *sel_state = yyjson_obj_get(root, "model_selector_state");
+        yyjson_is_arr(sel_state)) {
+        size_t i = 0, m = 0;
+        yyjson_val *entry = nullptr;
+        yyjson_arr_foreach(sel_state, i, m, entry) {
+            if (!yyjson_is_obj(entry)) continue;
+            if (json::JsonDoc::as_str(yyjson_obj_get(entry, "id")) == "chat") {
+                chat_state = entry;
+                break;
+            }
+        }
+    }
+
+    std::string_view default_model =
+        chat_state ? non_empty_str(chat_state, "model") : std::string_view{};
+    if (default_model.empty()) {
+        default_model = non_empty_str(root, "default_model", "default");
+    }
+
+    std::string_view state_effort;
+    std::string_view state_mode;
+    if (chat_state) {
+        if (yyjson_val *sth = yyjson_obj_get(chat_state, "thinking"); yyjson_is_obj(sth)) {
+            state_effort = non_empty_str(sth, "effort");
+            state_mode = non_empty_str(sth, "mode");
+        }
+    }
+
+    struct ThinkingOption {
+        std::string_view id;
+        std::string_view title;
+        bool recommended = false;
+    };
+    auto collect_options = [&](yyjson_val *arr) {
+        std::vector<ThinkingOption> opts;
+        if (!yyjson_is_arr(arr)) return opts;
+        size_t i = 0, m = 0;
+        yyjson_val *v = nullptr;
+        yyjson_arr_foreach(arr, i, m, v) {
+            if (!yyjson_is_obj(v)) continue;
+            if (json::JsonDoc::as_bool(yyjson_obj_get(v, "disabled")).value_or(false)) continue;
+            std::string_view oid = non_empty_str(v, "id");
+            if (oid.empty()) continue;
+            std::string_view otitle = non_empty_str(v, "name", "title");
+            if (otitle.empty()) otitle = oid;
+            bool rec = json::JsonDoc::as_bool(yyjson_obj_get(v, "recommended")).value_or(false);
+            opts.push_back({oid, otitle, rec});
+        }
+        return opts;
+    };
+
+    json::JsonBuilder jb;
+    auto *out_root = jb.make_root_obj();
+    if (!default_model.empty()) jb.obj_add_str(out_root, "default_model", default_model);
+    auto *models_arr = jb.new_arr();
+    jb.obj_add_val(out_root, "models", models_arr);
+
+    yyjson_val *raw_models = chat_cfg ? yyjson_obj_get(chat_cfg, "models") : nullptr;
+    if (yyjson_is_arr(raw_models)) {
+        size_t i = 0, m = 0;
+        yyjson_val *entry = nullptr;
+        yyjson_arr_foreach(raw_models, i, m, entry) {
+            if (!yyjson_is_obj(entry)) continue;
+            if (is_truthy(yyjson_obj_get(entry, "disabled_reason"))) continue;
+            if (json::JsonDoc::as_bool(yyjson_obj_get(entry, "inactive")).value_or(false)) continue;
+            std::string_view mid = non_empty_str(entry, "id", "model", "slug");
+            if (mid.empty()) continue;
+            std::string_view mtitle = non_empty_str(entry, "name", "title");
+            if (mtitle.empty()) mtitle = mid;
+
+            auto *mobj = jb.new_obj();
+            jb.obj_add_str(mobj, "id", mid);
+            jb.obj_add_str(mobj, "title", mtitle);
+            if (std::string_view desc = non_empty_str(entry, "description"); !desc.empty()) {
+                jb.obj_add_str(mobj, "description", desc);
+            }
+
+            yyjson_val *thinking = yyjson_obj_get(entry, "thinking");
+            yyjson_val *existing_efforts = yyjson_obj_get(entry, "thinking_efforts");
+            if (yyjson_is_obj(thinking) && !yyjson_is_arr(existing_efforts)) {
+                auto effort_opts = collect_options(yyjson_obj_get(thinking, "effort_options"));
+                auto mode_opts = collect_options(yyjson_obj_get(thinking, "mode_options"));
+                if (!effort_opts.empty() || !mode_opts.empty()) {
+                    auto *eff_arr = jb.new_arr();
+                    const size_t e_count = effort_opts.empty() ? 1 : effort_opts.size();
+                    const size_t m_count = mode_opts.empty() ? 1 : mode_opts.size();
+                    for (size_t ei = 0; ei < e_count; ++ei) {
+                        const ThinkingOption *opt = effort_opts.empty() ? nullptr : &effort_opts[ei];
+                        for (size_t mi = 0; mi < m_count; ++mi) {
+                            const ThinkingOption *mopt = mode_opts.empty() ? nullptr : &mode_opts[mi];
+                            std::string_view eid = opt ? opt->id : std::string_view{};
+                            std::string_view mode_id = mopt ? mopt->id : std::string_view{};
+                            std::string ident;
+                            if (!eid.empty() && mode_opts.size() <= 1) {
+                                ident.assign(eid);
+                            } else if (!eid.empty()) {
+                                ident.assign(eid);
+                                ident.push_back(':');
+                                ident.append(mode_id);
+                            } else {
+                                ident.assign(mode_id);
+                            }
+                            std::string etitle(opt ? opt->title : mopt->title);
+                            if (opt && mopt && mode_opts.size() > 1) {
+                                etitle.append(" (");
+                                etitle.append(mopt->title);
+                                etitle.push_back(')');
+                            }
+                            bool is_def = (opt && opt->recommended) || (mopt && mopt->recommended);
+                            if (!is_def && !state_effort.empty() && !eid.empty() && eid == state_effort &&
+                                (mode_opts.empty() || state_mode.empty() || mode_id == state_mode)) {
+                                is_def = true;
+                            }
+                            if (!is_def && !opt && !state_mode.empty() && mode_id == state_mode) {
+                                is_def = true;
+                            }
+                            auto *eobj = jb.new_obj();
+                            jb.obj_add_str(eobj, "id", ident);
+                            jb.obj_add_str(eobj, "title", etitle);
+                            if (is_def) jb.obj_add_bool(eobj, "default", true);
+                            jb.arr_append(eff_arr, eobj);
+                        }
+                    }
+                    jb.obj_add_val(mobj, "thinking_efforts", eff_arr);
+                }
+            } else if (yyjson_is_arr(existing_efforts)) {
+                if (yyjson_mut_val *cp = yyjson_val_mut_copy(jb.doc(), existing_efforts)) {
+                    jb.obj_add_val(mobj, "thinking_efforts", cp);
+                }
+            }
+            jb.arr_append(models_arr, mobj);
+        }
+    }
+
+    return jb.dump().value_or(std::string(raw));
+}
+
 }  // namespace
 
 ClaudeProviderEngine::ClaudeProviderEngine(
@@ -172,7 +349,7 @@ wp_status_t ClaudeProviderEngine::list_models(
     std::string &out_json,
     wp_error_t *err
 ) {
-    return catalog_.load(force_refresh, "claude", out_json, err, [&](HttpRespGuard &resp, wp_error_t *error) {
+    wp_status_t rc = catalog_.load(force_refresh, "claude", out_json, err, [&](HttpRespGuard &resp, wp_error_t *error) {
         const auto base = org_base(error);
         if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
         return http_send_raw(
@@ -180,6 +357,10 @@ wp_status_t ClaudeProviderEngine::list_models(
             cookies_, {}, true, nullptr, resp, nullptr, error
         );
     });
+    if (rc == WP_OK) {
+        out_json = normalize_claude_model_catalog(out_json);
+    }
+    return rc;
 }
 
 wp_status_t ClaudeProviderEngine::list_chats(

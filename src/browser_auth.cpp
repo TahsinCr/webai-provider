@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +28,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -36,6 +38,7 @@
 #include <Security/Security.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -416,17 +419,69 @@ std::optional<std::string> run_kwallet_query(
     }
 
     close(fds[1]);
+    int fl = fcntl(fds[0], F_GETFL, 0);
+    if (fl >= 0) fcntl(fds[0], F_SETFL, fl | O_NONBLOCK);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
     std::string out;
     char buf[256];
-    ssize_t n = 0;
-    while ((n = read(fds[0], buf, sizeof(buf))) > 0) {
-        if (out.size() + static_cast<size_t>(n) > 4096) break;
-        out.append(buf, static_cast<size_t>(n));
+    bool timed_out = false;
+    bool capped = false;
+    while (true) {
+        auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            timed_out = true;
+            break;
+        }
+        auto rem_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        pollfd pfd{fds[0], POLLIN, 0};
+        int pr = poll(&pfd, 1, static_cast<int>(rem_ms));
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pr == 0) {
+            timed_out = true;
+            break;
+        }
+        ssize_t n = read(fds[0], buf, sizeof(buf));
+        if (n > 0) {
+            if (out.size() + static_cast<size_t>(n) > 4096) {
+                capped = true;
+                break;
+            }
+            out.append(buf, static_cast<size_t>(n));
+            continue;
+        }
+        if (n == 0) break;
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        break;
     }
     close(fds[0]);
 
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (timed_out || capped) {
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        return std::nullopt;
+    }
+
+    pid_t wp = 0;
+    while (true) {
+        wp = waitpid(pid, &status, WNOHANG);
+        if (wp == pid) break;
+        if (wp < 0) {
+            if (errno == EINTR) continue;
+            return std::nullopt;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            return std::nullopt;
+        }
+        poll(nullptr, 0, 10);
+    }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     if (out.empty()) return std::nullopt;

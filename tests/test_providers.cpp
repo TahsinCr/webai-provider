@@ -214,6 +214,7 @@ wp_client_options_t make_loopback_opts(const std::string &origin) {
 void test_chatgpt_provider(const wp::Runtime &rt) {
     const std::string sse_fixture = read_fixture("providers/chatgpt_stream.sse");
     std::atomic<int> models_hits{0};
+    std::atomic<bool> use_selector_config{false};
     std::mutex mode_mu;
     std::string stream_mode = "normal";
 
@@ -559,6 +560,7 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
 void test_claude_provider(const wp::Runtime &rt) {
     const std::string sse_fixture = read_fixture("providers/claude_stream.sse");
     std::atomic<int> models_hits{0};
+    std::atomic<bool> use_selector_config{false};
     std::mutex mode_mu;
     std::string stream_mode = "normal";
     const std::string org = "11111111-1111-1111-1111-111111111111";
@@ -575,6 +577,13 @@ void test_claude_provider(const wp::Runtime &rt) {
         }
         if (req.method == "GET" && req.path == org_base + "/model_selector/chat") {
             models_hits.fetch_add(1);
+            if (use_selector_config.load()) {
+                return {
+                    200,
+                    "application/json",
+                    R"({"model_selector_config":[{"id":"chat","models":[{"id":"claude-disabled","name":"Disabled","disabled_reason":"plan"},{"id":"claude-inactive","name":"Inactive","inactive":true},{"id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6","thinking":{"effort_options":[{"id":"low","name":"Low"},{"id":"high","name":"High","recommended":true}],"mode_options":[{"id":"auto","name":"Auto"},{"id":"off","name":"Off"}]}}]}],"model_selector_state":[{"id":"chat","model":"claude-sonnet-4-6"}]})"
+                };
+            }
             return {200, "application/json", R"({"models":[{"id":"claude-sonnet-4-6"}]})"};
         }
         if (req.method == "GET" && req.path.starts_with(org_base + "/chat_conversations")) {
@@ -641,6 +650,15 @@ void test_claude_provider(const wp::Runtime &rt) {
     assert(cli.models().list(false).value().find("claude-sonnet-4-6") != std::string::npos);
     assert(cli.models().list(false).has_value());
     assert(models_hits.load() == 1);
+
+    use_selector_config.store(true);
+    auto sel = cli.models().list(true).value();
+    assert(sel.find("\"default_model\":\"claude-sonnet-4-6\"") != std::string::npos);
+    assert(sel.find("\"id\":\"claude-sonnet-4-6\"") != std::string::npos);
+    assert(sel.find("\"id\":\"low:auto\"") != std::string::npos);
+    assert(sel.find("\"id\":\"high:auto\"") != std::string::npos);
+    assert(sel.find("claude-disabled") == std::string::npos);
+    assert(sel.find("claude-inactive") == std::string::npos);
 
     assert(cli.chats().list_page().value().find("cl-c1") != std::string::npos);
     assert(cli.chats().get("cl-c1").value().find("Claude Chat") != std::string::npos);
