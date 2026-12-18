@@ -4,6 +4,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.0] - Local release candidate
+
+### Added
+
+- CMake installs core headers and libraries. The public native ABI remains 1.0.0.
+
 ### Changed
 
 - Simplified `bindings/python/webaiprovider/` by wiring `WebAIProvider`, `AsyncWebAIProvider`, and `AudioCollection`/`AsyncAudioCollection` directly to `webaiprovider._core` via `_native.py` (replacing `_native_adapter.py` and the Python `transport/` abstraction), adding a dedicated open lock in `_NativeClient` and lazy `asyncio`/`queue` imports so synchronous callers never pull `asyncio` modules through our code.

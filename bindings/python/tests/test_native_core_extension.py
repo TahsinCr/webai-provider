@@ -28,7 +28,7 @@ class NativeCoreExtensionTests(unittest.TestCase):
     def test_abi_primitives_and_hot_path_bindings(self) -> None:
         assert _core is not None
         self.assertEqual(_core.abi_version(), 0x10000)
-        self.assertEqual(_core.version_string(), "3.1.0")
+        self.assertEqual(_core.version_string(), "3.2.0")
         self.assertEqual(_core.sentinel_fnv1a_utf8("seed-🚀"), "91c6ee9b")
         self.assertEqual(_core.parse_retry_after_ms("4.25", -1), 4250)
         self.assertIsNone(_core.parse_retry_after_ms("invalid", -1))

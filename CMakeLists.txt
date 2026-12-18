@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(webaiprovider
-    VERSION 3.1.0
+    VERSION 3.2.0
     DESCRIPTION "Multi-language native core and C ABI for webai-provider"
     LANGUAGES C CXX
 )
@@ -129,6 +129,20 @@ if(WP_BUILD_SHARED)
     if(WP_ENABLE_SANITIZERS AND NOT MSVC)
         target_link_options(webaiprovider_shared PRIVATE -fsanitize=address,undefined)
     endif()
+endif()
+
+include(GNUInstallDirs)
+foreach(core_target IN ITEMS webaiprovider_static webaiprovider_shared)
+    if(TARGET ${core_target})
+        install(TARGETS ${core_target}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    endif()
+endforeach()
+if(WP_BUILD_STATIC OR WP_BUILD_SHARED)
+    install(DIRECTORY include/webaiprovider DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        PATTERN "browser_auth.h" EXCLUDE)
 endif()
 
 if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
