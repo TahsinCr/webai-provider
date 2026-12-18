@@ -125,12 +125,68 @@ void test_c_abi_sentinel_runtime() {
     assert(srt.clear().has_value());
 }
 
+void test_float_xor_live_reg_map_and_try_json_parse() {
+    SentinelRuntime rt("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36");
+    wp_error_t err{};
+    wp_error_init(&err);
+    auto win = build_virtual_window(rt.user_agent(), SentinelSpec::default_spec(), 1000.0, 0);
+    SentinelVM vm(win);
+
+    // Verify:
+    // - load_reg_map (12) exposes live register map by numeric key
+    // - json_parse (14) inside try_call_raw (13) catches invalid JSON without fatal error
+    // - float immediate 0.23 formats as "0.23" (not "0.23000000000000001") in xor (1)
+    const char *prog = R"json([
+        [2, 100, "{\"ok\":\"yes\"}"],
+        [12, 101],
+        [2, 120, 100],
+        [6, 102, 101, 120],
+        [2, 103, "not-json"],
+        [13, 104, 14, 105, 103],
+        [2, 106, 0.23],
+        [1, 102, 106],
+        [1, 102, 106],
+        [14, 107, 102],
+        [2, 108, "ok"],
+        [6, 109, 107, 108],
+        [3, "yes"]
+    ])json";
+    std::string b64 = encode_vm_program(prog, "test-key-1");
+    auto res = vm.execute(b64, "test-key-1", false, &err);
+    if (!res.has_value()) {
+        std::cerr << "vm err: " << (err.message ? err.message : "none") << "\n";
+    }
+    wp_error_reset(&err);
+    assert(res.has_value());
+    auto decoded = atob_latin1(*res);
+    assert(decoded.has_value() && *decoded == "yes");
+
+    // Also confirm 0.23 directly xored with "0.23" matches VM result
+    const char *xor_prog = R"json([
+        [2, 100, "{\"v\":1}"],
+        [2, 101, 0.23],
+        [1, 100, 101],
+        [2, 102, "0.23"],
+        [1, 100, 102],
+        [14, 103, 100],
+        [3, "roundtrip-ok"]
+    ])json";
+    auto res2 = vm.execute(encode_vm_program(xor_prog, "test-key-2"), "test-key-2", false, &err);
+    wp_error_reset(&err);
+    assert(res2.has_value());
+    auto decoded2 = atob_latin1(*res2);
+    assert(decoded2.has_value() && *decoded2 == "roundtrip-ok");
+
+    win->entries.clear();
+}
+
 }  // namespace
 
 int main() {
     test_spec_and_sdk_adaptation();
     test_pow_and_runtime_enforcement();
     test_c_abi_sentinel_runtime();
+    test_float_xor_live_reg_map_and_try_json_parse();
     std::cout << "All Sentinel VM & Runtime tests passed." << std::endl;
     return 0;
 }

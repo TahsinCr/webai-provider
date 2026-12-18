@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -272,21 +273,6 @@ JsVal yyjson_to_jsval(yyjson_val *val) {
         return JsVal(std::move(obj));
     }
     return JsVal::null_val();
-}
-
-std::string reg_key(const JsVal &val) {
-    if (val.is_num()) {
-        double d = std::get<double>(val.v);
-        if (is_whole_num(d)) {
-            return "i:" + std::to_string(static_cast<std::int64_t>(d));
-        }
-        return "n:" + js_number_string(d);
-    }
-    if (val.is_str()) return "s:" + std::get<std::string>(val.v);
-    if (val.is_bool()) return std::get<bool>(val.v) ? "b:1" : "b:0";
-    if (val.is_null()) return "null";
-    if (val.is_undefined()) return "undef";
-    return "x:" + js_to_string(val);
 }
 
 bool is_all_digits(std::string_view s) noexcept {
@@ -945,7 +931,13 @@ std::string js_number_string(double value) {
         return oss.str();
     }
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.17g", value);
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), value);
+    if (ec == std::errc()) {
+        return std::string(buf, ptr);
+    }
+#endif
+    std::snprintf(buf, sizeof(buf), "%.15g", value);
     std::string raw(buf);
     if (raw.find("e+0") != std::string::npos) {
         raw.replace(raw.find("e+0"), 3, "e+");
@@ -2142,10 +2134,10 @@ std::optional<std::string> SentinelVM::execute(
         }
     }
 
-    auto reg = std::make_shared<std::unordered_map<std::string, JsVal>>();
-    const std::string queue_k = "i:" + std::to_string(spec_.vm_queue_register);
-    const std::string window_k = "i:" + std::to_string(spec_.vm_window_register);
-    const std::string key_k = "i:" + std::to_string(spec_.vm_key_register);
+    auto reg = std::make_shared<JsObject>();
+    const std::string queue_k = std::to_string(spec_.vm_queue_register);
+    const std::string window_k = std::to_string(spec_.vm_window_register);
+    const std::string key_k = std::to_string(spec_.vm_key_register);
 
     std::size_t step_count = 0;
     int try_depth = 0;
@@ -2153,14 +2145,14 @@ std::optional<std::string> SentinelVM::execute(
     bool has_resolved = false;
 
     auto reg_get = [&](const JsVal &slot, JsVal def = JsVal::undefined()) -> JsVal {
-        auto it = reg->find(reg_key(slot));
-        return it == reg->end() ? std::move(def) : it->second;
+        const JsVal *v = reg->get(js_to_string(slot));
+        return v == nullptr ? std::move(def) : *v;
     };
     auto reg_set = [&](const JsVal &slot, JsVal v) {
-        (*reg)[reg_key(slot)] = std::move(v);
+        reg->set(js_to_string(slot), std::move(v));
     };
     auto reg_has = [&](const JsVal &slot) -> bool {
-        return reg->find(reg_key(slot)) != reg->end();
+        return reg->has(js_to_string(slot));
     };
 
     auto invoke = [&](const JsVal &fn_slot, const std::vector<JsVal> &args) -> JsVal {
@@ -2179,9 +2171,9 @@ std::optional<std::string> SentinelVM::execute(
 
     std::function<void()> run_queue = [&]() {
         while (true) {
-            auto qit = reg->find(queue_k);
-            if (qit == reg->end() || !qit->second.is_arr()) break;
-            auto qarr = std::get<std::shared_ptr<JsArray>>(qit->second.v);
+            const JsVal *qv = reg->get(queue_k);
+            if (qv == nullptr || !qv->is_arr()) break;
+            auto qarr = std::get<std::shared_ptr<JsArray>>(qv->v);
             if (qarr->empty()) break;
             ++step_count;
             if (step_count > spec_.max_vm_steps) {
@@ -2217,15 +2209,15 @@ std::optional<std::string> SentinelVM::execute(
     auto bind_op = [&](const char *name, std::function<JsVal(const std::vector<JsVal> &)> fn) {
         auto it = spec_.vm_opcodes.find(name);
         if (it != spec_.vm_opcodes.end()) {
-            (*reg)["i:" + std::to_string(it->second)] = JsVal::make_fn(name, std::move(fn));
+            reg->set(std::to_string(it->second), JsVal::make_fn(name, std::move(fn)));
         }
     };
 
     bind_op("recurse", [&](const std::vector<JsVal> &a) -> JsVal {
         JsVal sub_dx = a.empty() ? JsVal::undefined() : a[0];
         JsVal target = sub_dx.is_str() ? sub_dx : reg_get(sub_dx, sub_dx);
-        auto k_it = reg->find(key_k);
-        std::string cur_key = k_it == reg->end() ? key_str : js_to_string(k_it->second);
+        const JsVal *kv = reg->get(key_k);
+        std::string cur_key = kv == nullptr ? key_str : js_to_string(*kv);
         auto res = this->execute(js_to_string(target), cur_key, allow_empty_resolve, err);
         if (!res.has_value()) throw std::runtime_error("recurse-failed");
         return JsVal(*res);
@@ -2360,10 +2352,7 @@ std::optional<std::string> SentinelVM::execute(
 
     bind_op("load_reg_map", [&](const std::vector<JsVal> &a) -> JsVal {
         if (!a.empty()) {
-            // Expose live register snapshot as JsObject
-            auto view = std::make_shared<JsObject>();
-            for (const auto &[k, v] : *reg) view->set(k, v);
-            reg_set(a[0], JsVal(view));
+            reg_set(a[0], JsVal(reg));
         }
         return JsVal::undefined();
     });
@@ -2392,8 +2381,11 @@ std::optional<std::string> SentinelVM::execute(
 
     bind_op("json_parse", [&](const std::vector<JsVal> &a) -> JsVal {
         if (a.size() < 2) return JsVal::undefined();
-        auto parsed = js_json_parse(js_to_string(reg_get(a[1])), err);
+        auto parsed = js_json_parse(js_to_string(reg_get(a[1])), try_depth > 0 ? nullptr : err);
         if (!parsed.has_value()) {
+            if (try_depth > 0) {
+                throw JsTypeError("SyntaxError: Sentinel VM failed to parse JSON register value");
+            }
             wp::core::set_error(
                 err, WP_ERR_COMPATIBILITY, "Sentinel VM failed to parse JSON register value",
                 "chatgpt"
@@ -2406,8 +2398,11 @@ std::optional<std::string> SentinelVM::execute(
 
     bind_op("json_stringify", [&](const std::vector<JsVal> &a) -> JsVal {
         if (a.size() < 2) return JsVal::undefined();
-        auto dumped = js_json_stringify(reg_get(a[1]), err);
-        if (!dumped.has_value()) throw std::runtime_error("json-stringify");
+        auto dumped = js_json_stringify(reg_get(a[1]), try_depth > 0 ? nullptr : err);
+        if (!dumped.has_value()) {
+            if (try_depth > 0) throw JsTypeError("TypeError: Sentinel VM failed to stringify JSON");
+            throw std::runtime_error("json-stringify");
+        }
         reg_set(a[0], JsVal(*dumped));
         return JsVal::undefined();
     });
@@ -2439,8 +2434,11 @@ std::optional<std::string> SentinelVM::execute(
 
     bind_op("atob", [&](const std::vector<JsVal> &a) -> JsVal {
         if (!a.empty()) {
-            auto out = atob_latin1(js_to_string(reg_get(a[0])), err);
-            if (!out.has_value()) throw std::runtime_error("atob");
+            auto out = atob_latin1(js_to_string(reg_get(a[0])), try_depth > 0 ? nullptr : err);
+            if (!out.has_value()) {
+                if (try_depth > 0) throw JsTypeError("InvalidCharacterError: atob failed");
+                throw std::runtime_error("atob");
+            }
             reg_set(a[0], JsVal(*out));
         }
         return JsVal::undefined();
@@ -2448,8 +2446,11 @@ std::optional<std::string> SentinelVM::execute(
 
     bind_op("btoa", [&](const std::vector<JsVal> &a) -> JsVal {
         if (!a.empty()) {
-            auto out = btoa_latin1(js_to_string(reg_get(a[0])), err);
-            if (!out.has_value()) throw std::runtime_error("btoa");
+            auto out = btoa_latin1(js_to_string(reg_get(a[0])), try_depth > 0 ? nullptr : err);
+            if (!out.has_value()) {
+                if (try_depth > 0) throw JsTypeError("InvalidCharacterError: btoa failed");
+                throw std::runtime_error("btoa");
+            }
             reg_set(a[0], JsVal(*out));
         }
         return JsVal::undefined();
@@ -2488,24 +2489,24 @@ std::optional<std::string> SentinelVM::execute(
                 item = JsVal::make_array(*std::get<std::shared_ptr<JsArray>>(item.v));
             }
         }
-        (*reg)[queue_k] = JsVal(copy_q);
+        reg->set(queue_k, JsVal(copy_q));
         ++try_depth;
         try {
             run_queue();
         } catch (const VmRejection &) {
             --try_depth;
-            (*reg)[queue_k] = saved;
+            reg->set(queue_k, saved);
             throw;
         } catch (const std::exception &e) {
             if (err && err->status != WP_OK) {
                 --try_depth;
-                (*reg)[queue_k] = saved;
+                reg->set(queue_k, saved);
                 throw;
             }
             reg_set(a[0], JsVal(std::string("Error: ") + e.what()));
         }
         --try_depth;
-        (*reg)[queue_k] = saved;
+        reg->set(queue_k, saved);
         return JsVal::undefined();
     });
 
@@ -2581,21 +2582,21 @@ std::optional<std::string> SentinelVM::execute(
                     std::vector<std::pair<std::string, std::optional<JsVal>>> saved_params;
                     if (has_params) {
                         for (std::size_t idx = 0; idx < param_slots.size(); ++idx) {
-                            std::string pk = reg_key(param_slots[idx]);
-                            auto pit = reg->find(pk);
+                            std::string pk = js_to_string(param_slots[idx]);
+                            const JsVal *pv = reg->get(pk);
                             saved_params.emplace_back(
-                                pk, pit == reg->end() ? std::nullopt : std::optional<JsVal>(pit->second)
+                                pk, pv == nullptr ? std::nullopt : std::optional<JsVal>(*pv)
                             );
                             if (idx < call_args.size()) {
                                 const JsVal &arg = call_args[idx];
                                 if (arg.is_num() && is_whole_num(std::get<double>(arg.v)) &&
                                     reg_has(arg)) {
-                                    (*reg)[pk] = reg_get(arg);
+                                    reg->set(pk, reg_get(arg));
                                 } else {
-                                    (*reg)[pk] = arg;
+                                    reg->set(pk, arg);
                                 }
                             } else {
-                                (*reg)[pk] = JsVal::null_val();
+                                reg->set(pk, JsVal::null_val());
                             }
                         }
                     }
@@ -2608,21 +2609,21 @@ std::optional<std::string> SentinelVM::execute(
                             instr = JsVal::make_array(*std::get<std::shared_ptr<JsArray>>(instr.v));
                         }
                     }
-                    (*reg)[queue_k] = JsVal(sub_q);
+                    reg->set(queue_k, JsVal(sub_q));
                     try {
                         run_queue();
                         JsVal ret_val = reg_get(ret_slot);
-                        (*reg)[queue_k] = saved_q;
+                        reg->set(queue_k, saved_q);
                         for (const auto &[pk, prev] : saved_params) {
-                            if (prev.has_value()) (*reg)[pk] = *prev;
-                            else reg->erase(pk);
+                            if (prev.has_value()) reg->set(pk, *prev);
+                            else reg->remove(pk);
                         }
                         return ret_val;
                     } catch (...) {
-                        (*reg)[queue_k] = saved_q;
+                        reg->set(queue_k, saved_q);
                         for (const auto &[pk, prev] : saved_params) {
-                            if (prev.has_value()) (*reg)[pk] = *prev;
-                            else reg->erase(pk);
+                            if (prev.has_value()) reg->set(pk, *prev);
+                            else reg->remove(pk);
                         }
                         throw;
                     }
@@ -2645,14 +2646,14 @@ std::optional<std::string> SentinelVM::execute(
         return JsVal::undefined();
     });
 
-    (*reg)[window_k] = window_env_ ? JsVal(window_env_) : JsVal::make_object();
-    (*reg)[key_k] = JsVal(key_str);
+    reg->set(window_k, window_env_ ? JsVal(window_env_) : JsVal::make_object());
+    reg->set(key_k, JsVal(key_str));
 
     auto prog_q = std::make_shared<JsArray>(program);
     for (auto &instr : *prog_q) {
         if (instr.is_arr()) instr = JsVal::make_array(*std::get<std::shared_ptr<JsArray>>(instr.v));
     }
-    (*reg)[queue_k] = JsVal(prog_q);
+    reg->set(queue_k, JsVal(prog_q));
 
     try {
         run_queue();
