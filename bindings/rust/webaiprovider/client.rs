@@ -395,6 +395,7 @@ pub struct ChatSendOptions<'a> {
 
 pub struct Client {
     pub(crate) raw: *mut sys::wp_client_t,
+    pub(crate) routes: crate::operation::Routes,
 }
 
 pub struct ChatsView<'a> {
@@ -418,6 +419,66 @@ pub struct ResearchView<'a> {
 }
 
 impl<'a> ChatsView<'a> {
+    pub fn ask(&self, text: impl Into<String>) -> Result<crate::MessageOperation<'a>> {
+        self.send(text).operation()
+    }
+
+    /// Merge the top-level list and project chats in stable order.
+    pub fn list_with_projects(&self, limit: usize) -> Result<Vec<crate::ChatSummary>> {
+        self.aggregate(limit, None)
+    }
+
+    pub(crate) fn aggregate(
+        &self,
+        limit: usize,
+        token: Option<&CancelToken>,
+    ) -> Result<Vec<crate::ChatSummary>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let check = || {
+            if token.is_some_and(CancelToken::is_cancelled) {
+                return Err(crate::operation::local_error(
+                    sys::WP_ERR_CANCELLED,
+                    "cancelled",
+                    "Listing cancelled",
+                ));
+            }
+            Ok(())
+        };
+        let project_limit = if self.client.has_capability(crate::Capability::Projects) {
+            limit.max(4)
+        } else {
+            0
+        };
+        let mut projects = crate::resources::Pager::new(project_limit);
+        while let Some((cursor, size)) = projects.request() {
+            check()?;
+            let page = self.client.projects().list_projects(cursor, size)?;
+            if !projects.push(page.items, page.next_cursor)? {
+                break;
+            }
+        }
+        crate::resources::aggregate_chats(limit, projects.items, |scope, cursor, size| {
+            check()?;
+            match scope {
+                Some(project) => self.client.projects().list_chats(project, size, cursor),
+                None => self.list_chats(cursor, size),
+            }
+        })
+    }
+
+    pub fn list(&self, limit: usize) -> Result<Vec<crate::ChatSummary>> {
+        let mut pager = crate::resources::Pager::new(limit);
+        while let Some((cursor, size)) = pager.request() {
+            let page = self.list_chats(cursor, size)?;
+            if !pager.push(page.items, page.next_cursor)? {
+                break;
+            }
+        }
+        Ok(pager.items)
+    }
+
     pub fn send_stream<F>(
         &self,
         prompt: &str,
@@ -429,6 +490,10 @@ impl<'a> ChatsView<'a> {
     {
         // No Rust unwind may cross the C callback boundary.
         struct Callback<F> {
+            listeners: Vec<crate::operation::Listener>,
+            subscriptions: Vec<crate::operation::SdkListener>,
+            terminal: Option<OperationState>,
+            chat_id: String,
             handler: F,
             panic: Option<Box<dyn std::any::Any + Send>>,
         }
@@ -451,6 +516,11 @@ impl<'a> ChatsView<'a> {
                 metadata_json: view_to_string(e.metadata_json),
                 research_status: ResearchStatus::from_raw(e.research_status),
             };
+            if parsed.kind == StreamEventKind::StatusTerminal {
+                state.terminal = Some(parsed.operation_state);
+            }
+            crate::operation::route(&state.listeners, &parsed);
+            crate::SdkEvents::stream(&state.subscriptions, &state.chat_id, &parsed);
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (state.handler)(parsed)))
             {
                 Ok(keep_going) => i32::from(!keep_going),
@@ -512,7 +582,15 @@ impl<'a> ChatsView<'a> {
             ..Default::default()
         };
         let mut err = ErrorGuard::new();
+        let events = self.client.events();
+        let chat_id = options.chat_id.unwrap_or_default();
+        events.publish("chat.send.started", chat_id, None);
+        let subscriptions = events.snapshot();
         let mut state = Callback {
+            listeners: self.client.routes.listeners(),
+            chat_id: if subscriptions.is_empty() { String::new() } else { chat_id.to_owned() },
+            subscriptions,
+            terminal: None,
             handler: on_event,
             panic: None,
         };
@@ -526,6 +604,15 @@ impl<'a> ChatsView<'a> {
                 err.as_mut_ptr(),
             )
         };
+        let terminal = match rc {
+            _ if state.panic.is_some() => "chat.send.failed",
+            sys::WP_OK if state.terminal == Some(OperationState::Cancelled) => "chat.send.cancelled",
+            sys::WP_OK if state.terminal == Some(OperationState::Failed) => "chat.send.failed",
+            sys::WP_OK => "chat.send.completed",
+            sys::WP_ERR_CANCELLED => "chat.send.cancelled",
+            _ => "chat.send.failed",
+        };
+        events.publish(terminal, chat_id, None);
         if let Some(payload) = state.panic {
             std::panic::resume_unwind(payload);
         }
@@ -585,6 +672,7 @@ impl<'a> ChatsView<'a> {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
+        self.client.events().publish("chat.updated", chat_id, None);
         Ok(())
     }
 
@@ -595,6 +683,7 @@ impl<'a> ChatsView<'a> {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
+        self.client.events().publish("chat.deleted", chat_id, None);
         Ok(())
     }
 
@@ -614,7 +703,9 @@ impl<'a> ChatsView<'a> {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
         }
-        Ok(owned_str_to_string(out))
+        let raw = owned_str_to_string(out);
+        self.client.events().publish("chat.branched", chat_id, crate::resources::history_id(&raw).as_deref());
+        Ok(raw)
     }
 
     pub fn prepare(&self, chat_id: &str) -> Result<String> {
@@ -632,7 +723,9 @@ impl<'a> ChatsView<'a> {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
         }
-        Ok(owned_str_to_string(out))
+        let raw = owned_str_to_string(out);
+        self.client.events().publish("chat.prepared", crate::resources::history_id(&raw).as_deref().unwrap_or(chat_id), None);
+        Ok(raw)
     }
 
     /// Fluent builder for sending, editing, or retrying a message synchronously.
@@ -679,6 +772,7 @@ impl<'a> ChatsView<'a> {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
+        self.client.events().publish("chat.moved", chat_id, project_id);
         Ok(())
     }
 
@@ -798,10 +892,8 @@ impl<'a> ChatSendBuilder<'a> {
         self
     }
 
-    /// Execute and collect the full typed [`Response`].
-    pub fn collect(self) -> Result<Response> {
-        let mut events = Vec::new();
-        let opts = ChatSendOptions {
+    fn options(&self) -> ChatSendOptions<'_> {
+        ChatSendOptions {
             chat_id: self.chat_id.as_deref(),
             model: self.model.as_deref(),
             effort: self.effort.as_deref(),
@@ -813,11 +905,47 @@ impl<'a> ChatSendBuilder<'a> {
             target_message_id: self.target_message_id.as_deref(),
             project_id: self.project_id.as_deref(),
             attachments: &self.attachments,
-        };
-        let timing = self.client.chats().send_stream(&self.prompt, &opts, |ev| {
-            events.push(ev);
-            true
-        })?;
+        }
+    }
+
+    /// Build a lazy, shareable operation. The first waiter runs the send.
+    pub fn operation(mut self) -> Result<crate::MessageOperation<'a>> {
+        let prompt = std::mem::take(&mut self.prompt);
+        let parent = self.cancel_token.take();
+        crate::MessageOperation::with_context(
+            crate::OperationContext {
+                prompt,
+                model: self.model.take(),
+                effort: self.effort.take(),
+                resource_id: self.chat_id.clone(),
+                ..Default::default()
+            },
+            parent,
+            self.client.routes.hooks(),
+            Box::new(move |request, token, emit| {
+                let opts = ChatSendOptions {
+                    model: request.model.as_deref(),
+                    effort: request.effort.as_deref(),
+                    cancel_token: Some(token),
+                    ..self.options()
+                };
+                self.client
+                    .chats()
+                    .send_stream(&request.prompt, &opts, emit)
+            }),
+        )
+    }
+
+    /// Execute and collect the full typed [`Response`].
+    pub fn collect(self) -> Result<Response> {
+        let mut events = Vec::new();
+        let timing = self
+            .client
+            .chats()
+            .send_stream(&self.prompt, &self.options(), |ev| {
+                events.push(ev);
+                true
+            })?;
         Ok(Response::from_events(events, Some(timing)))
     }
 }
@@ -829,6 +957,10 @@ pub struct ChatHandle<'a> {
 }
 
 impl<'a> ChatHandle<'a> {
+    pub fn ask(&self, text: impl Into<String>) -> Result<crate::MessageOperation<'a>> {
+        self.send(text).operation()
+    }
+
     pub fn id(&self) -> &str {
         &self.chat_id
     }
@@ -847,6 +979,10 @@ impl<'a> ChatHandle<'a> {
 
     pub fn retry(&self, message_id: impl Into<String>) -> ChatSendBuilder<'a> {
         self.send("").retry(message_id)
+    }
+
+    pub fn prepare(&self) -> Result<String> {
+        self.client.chats().prepare(&self.chat_id)
     }
 
     pub fn get(&self) -> Result<String> {
@@ -901,6 +1037,24 @@ impl<'a> ModelsView<'a> {
 }
 
 impl<'a> ProjectsView<'a> {
+    pub fn project(&self, id: impl Into<String>) -> crate::ProjectHandle<'a> {
+        crate::ProjectHandle {
+            client: self.client,
+            id: id.into(),
+        }
+    }
+
+    pub fn list(&self, limit: usize) -> Result<Vec<crate::ProjectInfo>> {
+        let mut pager = crate::resources::Pager::new(limit);
+        while let Some((cursor, size)) = pager.request() {
+            let page = self.list_projects(cursor, size)?;
+            if !pager.push(page.items, page.next_cursor)? {
+                break;
+            }
+        }
+        Ok(pager.items)
+    }
+
     pub fn list_page(&self, cursor: Option<&str>, limit: u32) -> Result<String> {
         let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
         let mut err = ErrorGuard::new();
@@ -958,7 +1112,9 @@ impl<'a> ProjectsView<'a> {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
         }
-        Ok(ProjectInfo::from_json(owned_str_to_string(out)))
+        let project = ProjectInfo::from_json(owned_str_to_string(out));
+        self.client.events().publish("project.created", &project.id, None);
+        Ok(project)
     }
 
     pub fn update(
@@ -983,7 +1139,9 @@ impl<'a> ProjectsView<'a> {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
         }
-        Ok(ProjectInfo::from_json(owned_str_to_string(out)))
+        let project = ProjectInfo::from_json(owned_str_to_string(out));
+        self.client.events().publish("project.updated", project_id, None);
+        Ok(project)
     }
 
     pub fn delete(&self, project_id: &str) -> Result<()> {
@@ -994,6 +1152,7 @@ impl<'a> ProjectsView<'a> {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
+        self.client.events().publish("project.deleted", project_id, None);
         Ok(())
     }
 
@@ -1042,7 +1201,9 @@ impl<'a> ProjectsView<'a> {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
         }
-        Ok(AttachmentInfo::from_json(owned_str_to_string(out)))
+        let file = AttachmentInfo::from_json(owned_str_to_string(out));
+        self.client.events().publish("project.attachment.added", project_id, Some(&file.id));
+        Ok(file)
     }
 
     pub fn list_chats(
@@ -1095,6 +1256,7 @@ impl<'a> ProjectsView<'a> {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
+        self.client.events().publish("project.attachment.removed", project_id, Some(attachment_id));
         Ok(())
     }
 }
@@ -1327,6 +1489,18 @@ impl<'a> AudioView<'a> {
 }
 
 impl<'a> ResearchView<'a> {
+    pub fn wait(
+        &self,
+        session: ResearchSession,
+        interval: std::time::Duration,
+        timeout: std::time::Duration,
+        token: Option<&CancelToken>,
+    ) -> Result<ResearchSession> {
+        crate::lifecycle::wait_research(session, interval, timeout, token, |current| {
+            self.poll(&current.session_id, Some(&current.conversation_id), token)
+        })
+    }
+
     pub fn start(
         &self,
         prompt: &str,
@@ -1503,6 +1677,24 @@ impl Drop for SentinelRuntime {
 }
 
 impl Client {
+    /// This registry is shared with the async client.
+    pub fn events(&self) -> &crate::SdkEvents {
+        &self.routes.events
+    }
+
+    /// Registers ordered lifecycle hooks for subsequently created message operations.
+    pub fn add_hook(&self, hook: impl crate::OperationHook + 'static) -> crate::Subscription {
+        self.routes.add_hook(hook)
+    }
+
+    /// Receives chat stream events across this client, including async sends.
+    pub fn on_event(
+        &self,
+        listener: impl Fn(&StreamEvent) + Send + Sync + 'static,
+    ) -> crate::Subscription {
+        self.routes.listen(listener)
+    }
+
     /// One-step constructor using the shared process-wide [`Runtime`].
     pub fn from_cookies<I, K, V>(provider: ProviderType, cookies: I) -> Result<Self>
     where
@@ -1600,7 +1792,10 @@ impl Client {
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
-        Ok(Self { raw })
+        Ok(Self {
+            raw,
+            routes: Default::default(),
+        })
     }
 
     pub fn open(&mut self) -> Result<()> {

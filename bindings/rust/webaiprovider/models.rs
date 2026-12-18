@@ -24,6 +24,56 @@ impl MessageAction {
     }
 }
 
+/// Text fragments in first-seen order. Output and reasoning have separate IDs.
+#[derive(Default)]
+pub(crate) struct TextParts {
+    index: BTreeMap<String, usize>,
+    values: Vec<String>,
+}
+
+impl TextParts {
+    pub(crate) fn record(&mut self, ev: &StreamEvent) {
+        let slot = match self.index.get(&ev.part_id) {
+            Some(&i) => i,
+            None => {
+                let i = self.values.len();
+                self.index.insert(ev.part_id.clone(), i);
+                self.values.push(String::new());
+                i
+            }
+        };
+        Self::append(&mut self.values[slot], ev);
+    }
+
+    fn append(value: &mut String, ev: &StreamEvent) {
+        use StreamEventKind::*;
+        match ev.kind {
+            OutputBegin | ThinkingBegin | OutputDelta | ThinkingDelta => value.push_str(&ev.text),
+            OutputReplace | ThinkingReplace => value.clone_from(&ev.text),
+            OutputEnd | ThinkingEnd if value.is_empty() => value.push_str(&ev.text),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn finish(self) -> String {
+        let mut parts = self.values.into_iter().filter(|s| !s.is_empty());
+        let mut out = parts.next().unwrap_or_default();
+        for part in parts {
+            out.push('\n');
+            out.push_str(&part);
+        }
+        out
+    }
+}
+
+/// One reconstructed part. Tool data borrows the existing event history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResponsePart<'a> {
+    Text { id: &'a str, text: String },
+    Thinking { id: &'a str, text: String },
+    Tool(&'a StreamEvent),
+}
+
 /// Aggregated response produced by collecting a chat stream.
 #[derive(Debug, Clone, Default)]
 pub struct Response {
@@ -38,12 +88,54 @@ pub struct Response {
 }
 
 impl Response {
+    /// Reconstruct parts on demand so ordinary collectors retain only one event history.
+    pub fn parts(&self) -> Vec<ResponsePart<'_>> {
+        use StreamEventKind::*;
+        let mut parts = Vec::new();
+        let mut slots = BTreeMap::new();
+        for ev in &self.events {
+            let thinking = match ev.kind {
+                ThinkingBegin | ThinkingDelta | ThinkingReplace | ThinkingEnd => true,
+                OutputBegin | OutputDelta | OutputReplace | OutputEnd => false,
+                ToolEvent => {
+                    parts.push(ResponsePart::Tool(ev));
+                    continue;
+                }
+                _ => continue,
+            };
+            let id = ev.part_id.as_str();
+            let slot = slots.entry((thinking, id)).or_insert_with(|| {
+                let text = String::new();
+                parts.push(if thinking {
+                    ResponsePart::Thinking { id, text }
+                } else {
+                    ResponsePart::Text { id, text }
+                });
+                parts.len() - 1
+            });
+            if let ResponsePart::Text { text, .. } | ResponsePart::Thinking { text, .. } =
+                &mut parts[*slot]
+            {
+                TextParts::append(text, ev);
+            }
+        }
+        parts.retain(|part| match part {
+            ResponsePart::Tool(_) => true,
+            ResponsePart::Text { text, .. } | ResponsePart::Thinking { text, .. } => {
+                !text.is_empty()
+            }
+        });
+        parts
+    }
+
     /// Build a [`Response`] by aggregating all events from a completed stream.
     pub fn from_events(events: Vec<StreamEvent>, timing: Option<TimingSnapshot>) -> Self {
         let mut out = Self {
             timing,
             ..Default::default()
         };
+        let mut text = TextParts::default();
+        let mut thinking = TextParts::default();
         for ev in &events {
             if out.chat_id.is_none() && !ev.metadata_json.is_empty() {
                 if let Some(val) = json::parse(&ev.metadata_json) {
@@ -59,10 +151,14 @@ impl Response {
                 }
             }
             match ev.kind {
-                StreamEventKind::ThinkingDelta => out.thinking.push_str(&ev.text),
-                StreamEventKind::ThinkingReplace => out.thinking = ev.text.clone(),
-                StreamEventKind::OutputDelta => out.text.push_str(&ev.text),
-                StreamEventKind::OutputReplace => out.text = ev.text.clone(),
+                StreamEventKind::ThinkingBegin
+                | StreamEventKind::ThinkingDelta
+                | StreamEventKind::ThinkingReplace
+                | StreamEventKind::ThinkingEnd => thinking.record(ev),
+                StreamEventKind::OutputBegin
+                | StreamEventKind::OutputDelta
+                | StreamEventKind::OutputReplace
+                | StreamEventKind::OutputEnd => text.record(ev),
                 StreamEventKind::SourceDiscovered => {
                     if !ev.metadata_json.is_empty() {
                         out.sources.push(ev.metadata_json.clone());
@@ -75,6 +171,8 @@ impl Response {
                 _ => {}
             }
         }
+        out.text = text.finish();
+        out.thinking = thinking.finish();
         out.events = events;
         out
     }
@@ -112,10 +210,55 @@ impl ChatPage {
                 .or_else(|| val.get_str("next_cursor"))
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
-            let arr = val
-                .get("items")
-                .or_else(|| val.get("conversations"))
-                .and_then(json::Value::as_array)
+            if let Some(data) = val
+                .as_array()
+                .filter(|a| !a.iter().any(|v| v.as_object().is_some()))
+            {
+                next_cursor = data
+                    .get(1)
+                    .and_then(json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
+                let rows = data.get(2).and_then(json::Value::as_array).or_else(|| {
+                    let first = data.first()?.as_array()?;
+                    if matches!(first.first(), Some(json::Value::Null)) {
+                        if let Some(rows) = first.get(1).and_then(json::Value::as_array) {
+                            return Some(rows);
+                        }
+                    }
+                    Some(first)
+                });
+                for row in rows.unwrap_or_default() {
+                    let Some(fields) = row.as_array() else {
+                        continue;
+                    };
+                    let Some(id) = fields
+                        .first()
+                        .and_then(json::Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    items.push(ChatSummary {
+                        id: id.into(),
+                        title: fields
+                            .get(1)
+                            .and_then(json::Value::as_str)
+                            .unwrap_or_default()
+                            .into(),
+                        project_id: None,
+                        raw_json: row.to_json_string(),
+                    });
+                }
+                return Self {
+                    items,
+                    next_cursor,
+                    raw_json: raw,
+                };
+            }
+            let arr = ["items", "conversations", "chats"]
+                .iter()
+                .find_map(|key| val.get(key)?.as_array().filter(|a| !a.is_empty()))
                 .or_else(|| val.as_array());
             if let Some(list) = arr {
                 for entry in list {
@@ -135,6 +278,8 @@ impl ChatPage {
                         .get_str("project_id")
                         .or_else(|| entry.get_str("project_uuid"))
                         .or_else(|| entry.get_str("workspaceId"))
+                        .or_else(|| entry.get_str("gizmo_id"))
+                        .or_else(|| entry.get_str("conversation_template_id"))
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned);
                     if !id.is_empty() {
@@ -248,6 +393,10 @@ pub struct ProjectInfo {
 }
 
 impl ProjectInfo {
+    pub fn resources(&self) -> Vec<AttachmentInfo> {
+        AttachmentInfo::list_from_json(&self.raw_json)
+    }
+
     pub fn from_json(raw: String) -> Self {
         let mut id = String::new();
         let mut name = String::new();
@@ -267,9 +416,25 @@ impl ProjectInfo {
             instructions = val
                 .get_str("instructions")
                 .or_else(|| val.get_str("prompt_template"))
+                .or_else(|| val.get_str("customPersonality"))
                 .or_else(|| val.get_str("customInstructions"))
                 .unwrap_or("")
                 .to_owned();
+            if let Some(gizmo) = val.get("gizmo") {
+                if let Some(value) = gizmo.get_str("id") {
+                    id = value.into();
+                }
+                if let Some(value) = gizmo
+                    .get("display")
+                    .and_then(|v| v.get_str("name"))
+                    .or_else(|| gizmo.get_str("name"))
+                {
+                    name = value.into();
+                }
+                if let Some(value) = gizmo.get_str("instructions") {
+                    instructions = value.into();
+                }
+            }
         }
         Self {
             id,
@@ -297,11 +462,9 @@ impl ProjectPage {
                 .or_else(|| val.get_str("next_cursor"))
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
-            let arr = val
-                .get("items")
-                .or_else(|| val.get("workspaces"))
-                .or_else(|| val.get("projects"))
-                .and_then(json::Value::as_array)
+            let arr = ["items", "workspaces", "projects"]
+                .iter()
+                .find_map(|key| val.get(key)?.as_array().filter(|a| !a.is_empty()))
                 .or_else(|| val.as_array());
             if let Some(list) = arr {
                 for entry in list {
@@ -338,6 +501,9 @@ impl AttachmentInfo {
                 .get_str("id")
                 .or_else(|| val.get_str("uuid"))
                 .or_else(|| val.get_str("file_id"))
+                .or_else(|| val.get_str("assetId"))
+                .or_else(|| val.get_str("path"))
+                .or_else(|| val.get_str("fileName"))
                 .unwrap_or("")
                 .to_owned();
             name = val
@@ -363,15 +529,31 @@ impl AttachmentInfo {
     pub fn list_from_json(raw: &str) -> Vec<Self> {
         let mut out = Vec::new();
         if let Some(val) = json::parse(raw) {
-            let arr = val
-                .get("files")
-                .or_else(|| val.get("items"))
-                .or_else(|| val.get("docs"))
+            let docs = val
+                .get("docs")
                 .and_then(json::Value::as_array)
-                .or_else(|| val.as_array());
-            if let Some(list) = arr {
-                for entry in list {
-                    out.push(Self::from_json(entry.to_json_string()));
+                .unwrap_or_default();
+            let files = val
+                .get("files")
+                .and_then(json::Value::as_array)
+                .unwrap_or_default();
+            let fallback = if docs.is_empty() && files.is_empty() {
+                val.as_array()
+                    .or_else(|| val.get("items")?.as_array())
+                    .unwrap_or_default()
+            } else {
+                &[]
+            };
+            let mut seen = std::collections::HashSet::new();
+            for entry in docs
+                .iter()
+                .chain(files)
+                .chain(fallback)
+                .filter(|v| v.as_object().is_some())
+            {
+                let item = Self::from_json(entry.to_json_string());
+                if item.id.is_empty() || seen.insert(item.id.clone()) {
+                    out.push(item);
                 }
             }
         }
@@ -631,17 +813,45 @@ impl ResearchSession {
         if let Some(val) = json::parse(&raw) {
             if let Some(s) = val.get_str("status") {
                 status = s.to_owned();
+            } else if let Some(json::Value::Number(code)) = val.get("status") {
+                let names = [
+                    "planning",
+                    "waiting_for_approval",
+                    "running",
+                    "paused",
+                    "completed",
+                    "cancelled",
+                    "failed",
+                ];
+                if *code >= 0.0 && code.fract() == 0.0 {
+                    status = names
+                        .get(*code as usize)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned();
+                }
             }
-            if let Some(sid) = val.get_str("session_id") {
+            if let Some(sid) = val
+                .get_str("session_id")
+                .or_else(|| val.get_str("sessionId"))
+            {
                 session_id = sid.to_owned();
             }
-            if let Some(cid) = val.get_str("conversation_id") {
+            if let Some(cid) = val
+                .get_str("conversation_id")
+                .or_else(|| val.get_str("chat_id"))
+                .or_else(|| val.get_str("chatId"))
+            {
                 conversation_id = cid.to_owned();
             }
             if let Some(t) = val.get_str("title") {
                 title = t.to_owned();
             }
-            if let Some(md) = val.get_str("markdown") {
+            if let Some(md) = val
+                .get_str("markdown")
+                .or_else(|| val.get_str("report"))
+                .or_else(|| val.get_str("text"))
+            {
                 markdown = md.to_owned();
             }
         }
@@ -795,15 +1005,19 @@ pub(crate) mod json {
             self.bytes.get(self.pos).copied()
         }
 
-        fn parse_value(&mut self) -> Option<Value> {
+        fn parse_value(&mut self, depth: usize) -> Option<Value> {
+            // Bound recursive descent before allocating nested containers.
+            if depth > 128 {
+                return None;
+            }
             self.skip_ws();
             match self.peek()? {
                 b'n' => self.consume(b"null").then_some(Value::Null),
                 b't' => self.consume(b"true").then_some(Value::Bool(true)),
                 b'f' => self.consume(b"false").then_some(Value::Bool(false)),
                 b'"' => self.parse_string().map(Value::String),
-                b'[' => self.parse_array(),
-                b'{' => self.parse_object(),
+                b'[' => self.parse_array(depth + 1),
+                b'{' => self.parse_object(depth + 1),
                 b'-' | b'0'..=b'9' => self.parse_number(),
                 _ => None,
             }
@@ -816,6 +1030,15 @@ pub(crate) mod json {
             } else {
                 false
             }
+        }
+
+        fn hex_unit(&mut self) -> Option<u16> {
+            let digits = self.bytes.get(self.pos..self.pos + 4)?;
+            if !digits.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            self.pos += 4;
+            u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
         }
 
         fn parse_string(&mut self) -> Option<String> {
@@ -844,13 +1067,23 @@ pub(crate) mod json {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            let hex = std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?)
-                                .ok()?;
-                            let code = u32::from_str_radix(hex, 16).ok()?;
-                            self.pos += 4;
-                            if let Some(ch) = char::from_u32(code) {
-                                out.push(ch);
-                            }
+                            let first = self.hex_unit()?;
+                            let code = match first {
+                                0xd800..=0xdbff => {
+                                    if !self.consume(b"\\u") {
+                                        return None;
+                                    }
+                                    let second = self.hex_unit()?;
+                                    if !(0xdc00..=0xdfff).contains(&second) {
+                                        return None;
+                                    }
+                                    0x10000
+                                        + (u32::from(first - 0xd800) << 10)
+                                        + u32::from(second - 0xdc00)
+                                }
+                                _ => u32::from(first),
+                            };
+                            out.push(char::from_u32(code)?);
                         }
                         _ => return None,
                     }
@@ -886,7 +1119,7 @@ pub(crate) mod json {
             s.parse::<f64>().ok().map(Value::Number)
         }
 
-        fn parse_array(&mut self) -> Option<Value> {
+        fn parse_array(&mut self, depth: usize) -> Option<Value> {
             self.pos += 1;
             let mut items = Vec::new();
             self.skip_ws();
@@ -895,7 +1128,7 @@ pub(crate) mod json {
                 return Some(Value::Array(items));
             }
             loop {
-                items.push(self.parse_value()?);
+                items.push(self.parse_value(depth)?);
                 self.skip_ws();
                 match self.peek()? {
                     b',' => self.pos += 1,
@@ -908,7 +1141,7 @@ pub(crate) mod json {
             }
         }
 
-        fn parse_object(&mut self) -> Option<Value> {
+        fn parse_object(&mut self, depth: usize) -> Option<Value> {
             self.pos += 1;
             let mut map = BTreeMap::new();
             self.skip_ws();
@@ -924,7 +1157,7 @@ pub(crate) mod json {
                     return None;
                 }
                 self.pos += 1;
-                let val = self.parse_value()?;
+                let val = self.parse_value(depth)?;
                 map.insert(key, val);
                 self.skip_ws();
                 match self.peek()? {
@@ -944,7 +1177,7 @@ pub(crate) mod json {
             bytes: input.as_bytes(),
             pos: 0,
         };
-        let val = p.parse_value()?;
+        let val = p.parse_value(0)?;
         p.skip_ws();
         (p.pos == p.bytes.len()).then_some(val)
     }

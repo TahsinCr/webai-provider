@@ -1,10 +1,23 @@
 pub mod async_client;
 mod client;
 pub mod error;
+mod lifecycle;
+mod markdown;
 pub mod models;
+mod operation;
+mod resources;
+pub use lifecycle::{Artifact, FileReference, Source};
+pub use operation::{
+    AsyncMessageOperation, MessageEvents, MessageOperation, OperationContext, OperationHook,
+    SdkEvent, SdkEvents, Subscription,
+};
+pub use resources::{AsyncProjectHandle, MatchMode, Message, ProjectHandle, Responses};
 pub mod store;
 pub mod stream;
 pub mod sys;
+
+#[cfg(test)]
+mod parity_tests;
 
 use std::ffi::{c_char, CStr};
 use std::fmt;
@@ -27,7 +40,7 @@ pub use error::{ErrorKind, Result, WebAIError};
 pub use models::{
     AccountInfo, AttachmentInfo, AttachmentInput, AudioConfig, AudioFormat, AudioLimits, ChatPage,
     ChatSummary, DownloadedResource, MessageAction, ModelCatalog, ModelInfo, ProjectInfo,
-    ProjectOptions, ProjectPage, ResearchSession, Response, TranscriptionEvent,
+    ProjectOptions, ProjectPage, ResearchSession, Response, ResponsePart, TranscriptionEvent,
     TranscriptionEventKind, TranscriptionResult,
 };
 pub use store::{CredentialStore, FileCredentialStore, MemoryCredentialStore, StoredAccount};

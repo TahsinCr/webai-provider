@@ -30,7 +30,8 @@
   "scripts": {
     "install": "node bindings/nodejs/webaiprovider/install.js",
     "build": "node bindings/nodejs/webaiprovider/install.js --build",
-    "test": "node --test bindings/nodejs/tests/webaiprovider.test.mjs"
+    "test:offline": "node --test bindings/nodejs/tests/parity.test.mjs",
+    "test": "node --test bindings/nodejs/tests/webaiprovider.test.mjs bindings/nodejs/tests/parity.test.mjs"
   },
   "engines": {
     "node": ">=18"

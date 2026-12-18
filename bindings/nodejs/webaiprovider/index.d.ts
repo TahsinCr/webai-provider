@@ -273,6 +273,11 @@ export interface TranscriptionEvent {
   isFinal: boolean;
 }
 
+export interface LiveAudioOptions extends AudioStreamOptions {
+  /** Callback mode requires synchronous onEvent and disables iteration. */
+  delivery?: "iterator" | "callback";
+}
+
 export interface AudioStreamOptions {
   onEvent?: (event: TranscriptionEvent) => void;
   cancelToken?: CancelToken;
@@ -376,7 +381,7 @@ export class Client {
     limits(): Promise<string>;
     openStream(
       config?: AudioConfig,
-      onEventOrOptions?: ((event: TranscriptionEvent) => void) | AudioStreamOptions,
+      onEventOrOptions?: ((event: TranscriptionEvent) => void) | LiveAudioOptions,
       cancelToken?: CancelToken
     ): Promise<AudioStream>;
     transcribe(
@@ -408,7 +413,26 @@ export class Client {
   };
 }
 
+export interface SDKEvent {
+  readonly name: string;
+  readonly resourceId: string;
+  readonly relatedId: string | null;
+  readonly stream: StreamEvent | null;
+}
+
+export interface SDKEvents {
+  subscribe(filter: {
+    name?: string;
+    resourceId?: string;
+    predicate?: (event: SDKEvent) => boolean;
+    onError?: (error: unknown) => void;
+  }, listener: (event: SDKEvent) => void): () => boolean;
+  publish(name: string, resourceId?: string, relatedId?: string | null, stream?: StreamEvent | null): void;
+}
+
 export class WebAIProvider extends EventEmitter {
+  readonly events: SDKEvents;
+  addHook(hook: import("./models").OperationHook): () => boolean;
   readonly client: Client;
   readonly account: Account;
   static create(
@@ -447,7 +471,11 @@ export class WebAIProvider extends EventEmitter {
   provider(): string;
   hasCapability(cap: number): boolean;
   [Symbol.asyncDispose](): Promise<void>;
-  readonly chats: {
+  readonly chats: import("./models").ResourceCollection<Chat, ChatPage> & {
+    allWithProjects(options?: {
+      limit?: number; projectLimit?: number; pageSize?: number; concurrency?: number; signal?: AbortSignal;
+    }): Promise<Chat[]>;
+    ask(prompt: string, options?: ChatSendOptions): import("./models").MessageOperation;
     send(prompt: string, options?: ChatSendOptions): Promise<Response>;
     stream(prompt: string, options?: ChatSendOptions): AsyncIterable<StreamEvent>;
     edit(
@@ -476,7 +504,7 @@ export class WebAIProvider extends EventEmitter {
     list(forceRefresh?: boolean): Promise<ModelInfo[]>;
     find(query?: string, forceRefresh?: boolean): Promise<ModelInfo | null>;
   };
-  readonly projects: {
+  readonly projects: import("./models").ResourceCollection<Project, ProjectPage> & {
     list(options?: { cursor?: string; limit?: number }): Promise<ProjectPage>;
     listChats(projectId: string, options?: { cursor?: string; limit?: number }): Promise<ChatPage>;
     options(): Promise<Record<string, unknown>>;
@@ -500,7 +528,7 @@ export class WebAIProvider extends EventEmitter {
     limits(): Promise<AudioLimits>;
     openStream(
       config?: AudioConfig,
-      onEventOrOptions?: ((event: TranscriptionEvent) => void) | AudioStreamOptions
+      onEventOrOptions?: ((event: TranscriptionEvent) => void) | LiveAudioOptions
     ): Promise<AudioStream>;
     transcribe(
       audioBytes: Buffer | Uint8Array | string,
@@ -514,6 +542,9 @@ export class WebAIProvider extends EventEmitter {
     ): AsyncIterable<TranscriptionEvent>;
   };
   readonly research: {
+    wait(session: ResearchSession, options?: {
+      timeoutMs?: number; intervalMs?: number; signal?: AbortSignal; cancelToken?: CancelToken;
+    }): Promise<ResearchSession>;
     start(
       prompt: string,
       options?: { chatId?: string; modelId?: string; cancelToken?: CancelToken; signal?: AbortSignal }

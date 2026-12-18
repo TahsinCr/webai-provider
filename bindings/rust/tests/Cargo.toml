@@ -13,6 +13,10 @@ test = false
 name = "integration"
 path = "integration.rs"
 
+[[test]]
+name = "offline"
+path = "offline.rs"
+
 [dev-dependencies]
 webaiprovider = { package = "webai-provider", path = "../webaiprovider" }
 webaiprovider_browser_auth = { package = "webai-provider-browser-auth", path = "../browser-auth" }

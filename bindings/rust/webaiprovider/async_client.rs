@@ -161,6 +161,10 @@ impl<T> Drop for BlockingFuture<T> {
     }
 }
 
+pub(crate) fn dispatch_message(job: Box<dyn FnOnce() + Send + 'static>) -> Result<()> {
+    ElasticPool::global().spawn(job).map_err(spawn_error)
+}
+
 fn spawn_error(message: impl Into<String>) -> WebAIError {
     WebAIError {
         status: sys::WP_ERR_PROVIDER,
@@ -315,14 +319,35 @@ struct StreamShared {
 /// cancels the active transfer via [`CancelToken::cancel`].
 pub struct ChatStream {
     shared: Arc<Mutex<StreamShared>>,
+    space: Option<Arc<Condvar>>,
     cancel_token: Option<CancelToken>,
     timing: Option<TimingSnapshot>,
     finished: bool,
 }
 
 impl ChatStream {
-    fn start(client: Arc<Client>, prompt: String, options: AsyncChatSendOptions) -> Self {
-        let worker_cancel = options.stream_token();
+    fn start(
+        client: Arc<Client>,
+        prompt: String,
+        options: AsyncChatSendOptions,
+        capacity: Option<std::num::NonZeroUsize>,
+    ) -> Self {
+        Self::from_sender(options.stream_token(), capacity, move |token, emit| {
+            client
+                .chats()
+                .send_stream(&prompt, &options.borrowed(token), emit)
+        })
+    }
+
+    pub(crate) fn from_sender(
+        worker_cancel: Result<CancelToken>,
+        capacity: Option<std::num::NonZeroUsize>,
+        sender: impl FnOnce(&CancelToken, &mut dyn FnMut(StreamEvent) -> bool) -> Result<TimingSnapshot>
+            + Send
+            + 'static,
+    ) -> Self {
+        let space = capacity.map(|_| Arc::new(Condvar::new()));
+        let worker_space = space.clone();
         let cancel_token = worker_cancel.as_ref().ok().cloned();
         let shared = Arc::new(Mutex::new(StreamShared {
             events: VecDeque::new(),
@@ -336,12 +361,27 @@ impl ChatStream {
         let spawn_res = ElasticPool::global().spawn(Box::new(move || {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 let token = worker_cancel?;
-                let send_opts = options.borrowed(&token);
-                client.chats().send_stream(&prompt, &send_opts, |ev| {
+                let result = sender(&token, &mut |ev| {
                     let (should_continue, waker) = {
                         let mut st = worker_shared
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if let (Some(space), Some(cap)) = (&worker_space, capacity) {
+                            // Parent tokens have no Rust notification callback. Recheck
+                            // periodically as well as on every pop and explicit cancel.
+                            while st.events.len() >= cap.get()
+                                && !st.aborted
+                                && !token.is_cancelled()
+                            {
+                                st = space
+                                    .wait_timeout(st, Duration::from_millis(25))
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .0;
+                            }
+                            if token.is_cancelled() {
+                                return false;
+                            }
+                        }
                         if st.aborted {
                             (false, st.waker.take())
                         } else {
@@ -353,7 +393,15 @@ impl ChatStream {
                         w.wake();
                     }
                     should_continue
-                })
+                });
+                if capacity.is_some() && result.is_ok() && token.is_cancelled() {
+                    return Err(crate::operation::local_error(
+                        sys::WP_ERR_CANCELLED,
+                        "cancelled",
+                        "Stream cancelled",
+                    ));
+                }
+                result
             }));
 
             let terminal = match outcome {
@@ -383,6 +431,7 @@ impl ChatStream {
 
         Self {
             shared,
+            space,
             cancel_token,
             timing: None,
             finished: false,
@@ -404,16 +453,20 @@ impl ChatStream {
 
     /// Drain stream events and assemble visible output text (`OutputDelta` / `OutputReplace`).
     pub async fn collect_text(&mut self) -> Result<String> {
-        let mut out = String::new();
+        let mut parts = crate::models::TextParts::default();
         while let Some(item) = self.next().await {
             let ev = item?;
-            match ev.kind {
-                StreamEventKind::OutputDelta => out.push_str(&ev.text),
-                StreamEventKind::OutputReplace => out = ev.text,
-                _ => {}
+            if matches!(
+                ev.kind,
+                StreamEventKind::OutputBegin
+                    | StreamEventKind::OutputDelta
+                    | StreamEventKind::OutputReplace
+                    | StreamEventKind::OutputEnd
+            ) {
+                parts.record(&ev);
             }
         }
-        Ok(out)
+        Ok(parts.finish())
     }
 
     /// Drain all events and assemble a rich [`Response`] (`text`, `thinking`, `sources`, `artifacts`, `timing`).
@@ -423,6 +476,15 @@ impl ChatStream {
             events.push(item?);
         }
         Ok(Response::from_events(events, self.timing))
+    }
+
+    /// Number of unread events at this instant.
+    pub fn buffered_len(&self) -> usize {
+        self.shared
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .events
+            .len()
     }
 
     /// Non-blocking poll for synchronous UI loops.
@@ -439,6 +501,9 @@ impl ChatStream {
         }
         let mut st = self.shared.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(event) = st.events.pop_front() {
+            if let Some(space) = &self.space {
+                space.notify_one();
+            }
             return Poll::Ready(Some(Ok(event)));
         }
         let Some(result) = st.terminal.take() else {
@@ -467,6 +532,9 @@ impl ChatStream {
             st.aborted = true;
             st.waker.take()
         };
+        if let Some(space) = &self.space {
+            space.notify_all();
+        }
         if let Some(tok) = &self.cancel_token {
             tok.cancel();
         }
@@ -592,6 +660,10 @@ impl AsyncClient {
         Self { inner: client }
     }
 
+    pub fn events(&self) -> &crate::SdkEvents {
+        self.inner.events()
+    }
+
     pub fn sync_client(&self) -> &Arc<Client> {
         &self.inner
     }
@@ -664,9 +736,54 @@ impl AsyncClient {
 }
 
 impl AsyncChatsView<'_> {
+    pub fn ask(&self, text: impl Into<String>) -> Result<crate::AsyncMessageOperation> {
+        self.send(text).operation()
+    }
+
+    /// Drop the future to stop requesting additional pages.
+    pub async fn list_with_projects(&self, limit: usize) -> Result<Vec<crate::ChatSummary>> {
+        let token = CancelToken::new()?;
+        let client = Arc::clone(self.client);
+        spawn_c_task(Some(token.clone()), move || {
+            client.chats().aggregate(limit, Some(&token))
+        })
+        .await
+    }
+
+    pub async fn list(&self, limit: usize) -> Result<Vec<crate::ChatSummary>> {
+        let mut pager = crate::resources::Pager::new(limit);
+        while let Some((cursor, size)) = pager.request() {
+            let page = self.list_chats(cursor, size).await?;
+            if !pager.push(page.items, page.next_cursor)? {
+                break;
+            }
+        }
+        Ok(pager.items)
+    }
+
     /// Start an asynchronous, runtime-agnostic incremental stream immediately.
     pub fn stream(&self, prompt: impl Into<String>, options: &AsyncChatSendOptions) -> ChatStream {
-        ChatStream::start(Arc::clone(self.client), prompt.into(), options.clone())
+        ChatStream::start(
+            Arc::clone(self.client),
+            prompt.into(),
+            options.clone(),
+            None,
+        )
+    }
+
+    /// Backpressure the native worker when the unread event count reaches capacity.
+    pub fn stream_bounded(
+        &self,
+        prompt: impl Into<String>,
+        options: &AsyncChatSendOptions,
+        capacity: std::num::NonZeroUsize,
+    ) -> ChatStream {
+        ChatStream::start(
+            Arc::clone(self.client),
+            prompt.into(),
+            options.clone(),
+            Some(capacity),
+        )
     }
 
     /// Execute a callback-driven stream asynchronously without blocking the executor.
@@ -866,8 +983,40 @@ impl AsyncChatSendBuilder {
         self
     }
 
+    /// Create an operation without dispatching the send until first polled.
+    pub fn operation(self) -> Result<crate::AsyncMessageOperation> {
+        let Self {
+            client,
+            prompt,
+            mut options,
+        } = self;
+        let parent = options.cancel_token.take();
+        let op = crate::MessageOperation::with_context(
+            crate::OperationContext {
+                prompt,
+                model: options.model.take(),
+                effort: options.effort.take(),
+                resource_id: options.chat_id.clone(),
+                ..Default::default()
+            },
+            parent.as_ref(),
+            client.routes.hooks(),
+            Box::new(move |request, token, emit| {
+                let mut opts = options.borrowed(token);
+                opts.model = request.model.as_deref();
+                opts.effort = request.effort.as_deref();
+                client.chats().send_stream(&request.prompt, &opts, emit)
+            }),
+        )?;
+        Ok(crate::AsyncMessageOperation::new(op))
+    }
+
     pub fn stream(self) -> ChatStream {
-        ChatStream::start(self.client, self.prompt, self.options)
+        ChatStream::start(self.client, self.prompt, self.options, None)
+    }
+
+    pub fn stream_bounded(self, capacity: std::num::NonZeroUsize) -> ChatStream {
+        ChatStream::start(self.client, self.prompt, self.options, Some(capacity))
     }
 
     pub async fn collect(self) -> Result<Response> {
@@ -884,6 +1033,10 @@ pub struct AsyncChatHandle {
 }
 
 impl AsyncChatHandle {
+    pub fn ask(&self, text: impl Into<String>) -> Result<crate::AsyncMessageOperation> {
+        self.send(text).operation()
+    }
+
     pub fn id(&self) -> &str {
         &self.chat_id
     }
@@ -988,6 +1141,24 @@ impl AsyncModelsView<'_> {
 }
 
 impl AsyncProjectsView<'_> {
+    pub fn project(&self, id: impl Into<String>) -> crate::AsyncProjectHandle {
+        crate::AsyncProjectHandle {
+            client: AsyncClient::from_shared(Arc::clone(self.client)),
+            id: id.into(),
+        }
+    }
+
+    pub async fn list(&self, limit: usize) -> Result<Vec<crate::ProjectInfo>> {
+        let mut pager = crate::resources::Pager::new(limit);
+        while let Some((cursor, size)) = pager.request() {
+            let page = self.list_projects(cursor, size).await?;
+            if !pager.push(page.items, page.next_cursor)? {
+                break;
+            }
+        }
+        Ok(pager.items)
+    }
+
     pub fn list_page(
         &self,
         cursor: Option<&str>,
@@ -1219,6 +1390,23 @@ impl AsyncAudioView<'_> {
 }
 
 impl AsyncResearchView<'_> {
+    pub async fn wait(
+        &self,
+        session: ResearchSession,
+        interval: Duration,
+        timeout: Duration,
+        parent: Option<&CancelToken>,
+    ) -> Result<ResearchSession> {
+        let token = parent.map_or_else(CancelToken::new, CancelToken::child)?;
+        let client = Arc::clone(self.client);
+        spawn_c_task(Some(token.clone()), move || {
+            client
+                .research()
+                .wait(session, interval, timeout, Some(&token))
+        })
+        .await
+    }
+
     pub fn start(
         &self,
         prompt: &str,

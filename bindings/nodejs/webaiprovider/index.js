@@ -36,6 +36,19 @@ function loadNative() {
 }
 
 const native = loadNative();
+const audioReader = Symbol("audioReader");
+
+function acknowledge(token) {
+  const batchSize = native.streamAckSize;
+  let consumed = 0;
+  return () => {
+    // Return credits in groups to avoid crossing N-API for every event.
+    if (++consumed === batchSize) {
+      native.streamAckBatch(token._handle);
+      consumed = 0;
+    }
+  };
+}
 
 const ProviderType = Object.freeze({
   Unknown: 0,
@@ -80,35 +93,12 @@ const LifecycleState = Object.freeze({
   CloseFailed: 6,
 });
 
-const OperationState = Object.freeze({
-  Pending: 0,
-  Preparing: 1,
-  Sending: 2,
-  Streaming: 3,
-  Completed: 4,
-  Failed: 5,
-  Cancelled: 6,
-});
-
-const StreamEventKind = Object.freeze({
-  ThinkingBegin: 1,
-  ThinkingDelta: 2,
-  ThinkingReplace: 3,
-  ThinkingEnd: 4,
-  OutputBegin: 5,
-  OutputDelta: 6,
-  OutputReplace: 7,
-  OutputEnd: 8,
-  GenerationEnd: 9,
-  VerificationBegin: 10,
-  ResponsePartsResolved: 11,
-  SourceDiscovered: 12,
-  ArtifactDiscovered: 13,
-  ResearchPlanReady: 14,
-  ResearchProgress: 15,
-  ToolEvent: 16,
-  StatusTerminal: 17,
-});
+const { OperationState, StreamEventKind } = require("./events");
+const { collection, allWithProjects } = require("./collections");
+const { Artifact, waitResearch } = require("./lifecycle");
+const { SDKEvents, registerHook, route } = require("./events");
+const { createEventQueue, streamEvents, reader, interrupt, audioSink } = require("./stream");
+const { Message, MessageOperation } = require("./operation");
 
 const ToolKind = Object.freeze({
   None: 0,
@@ -203,58 +193,23 @@ function normalizeAttachments(attachments) {
   });
 }
 
-function createEventQueue(onEvent = null) {
-  let queue = [];
-  let wake;
-  let done = false;
-  let failure = null;
-  const notify = () => {
-    wake?.();
-    wake = undefined;
-  };
-  return {
-    push(ev) {
-      if (typeof onEvent === "function") onEvent(ev);
-      queue.push(ev);
-      notify();
-    },
-    finish(err = null) {
-      if (err && !failure) failure = err;
-      done = true;
-      notify();
-    },
-    async *iterate(onAbortEarly) {
-      try {
-        while (!done || queue.length) {
-          if (!queue.length) {
-            await new Promise((resolve) => { wake = resolve; });
-          }
-          const batch = queue;
-          queue = [];
-          for (const ev of batch) yield ev;
-        }
-        if (failure) throw failure;
-      } finally {
-        if (!done && typeof onAbortEarly === "function") {
-          await onAbortEarly();
-        }
-      }
-    },
-  };
-}
-
 function parseChatPageFromRaw(provider, raw) {
   const parsed = safeParseJson(raw, {});
-  const arr = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed?.items)
-      ? parsed.items
-      : Array.isArray(parsed?.conversations)
-        ? parsed.conversations
-        : [];
-  const items = arr.map((entry) => Chat.fromJson(provider, entry)).filter((c) => c.id);
+  if (Array.isArray(parsed) && !parsed.some(v => v && typeof v === "object" && !Array.isArray(v))) {
+    const first = parsed[0];
+    const rows = Array.isArray(parsed[2]) ? parsed[2] :
+      first?.[0] === null && Array.isArray(first[1]) ? first[1] : first;
+    const items = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!Array.isArray(row) || typeof row[0] !== "string" || !row[0]) continue;
+      items.push(new Chat(provider, { id: row[0], title: typeof row[1] === "string" ? row[1] : "", raw: row }));
+    }
+    return { items, nextCursor: typeof parsed[1] === "string" && parsed[1] || null, raw: parsed };
+  }
+  const arr = [parsed, parsed?.items, parsed?.conversations, parsed?.chats]
+    .find(value => Array.isArray(value) && value.length) || [];
   return {
-    items,
+    items: arr.map((entry) => Chat.fromJson(provider, entry)).filter((c) => c.id),
     nextCursor: parsed?.cursor || parsed?.next_cursor || null,
     raw: parsed,
   };
@@ -518,17 +473,24 @@ class AudioStream {
     this._closed = false;
   }
   push(chunk) {
-    return wrapAsync(native.audioStreamPush(this._handle, asBuffer(chunk)));
+    const pushed = wrapAsync(native.audioStreamPush(this._handle, asBuffer(chunk)));
+    if (!this._eventQueue.check) return pushed;
+    return pushed.then(() => this._eventQueue.check(), (error) => {
+      this._eventQueue.check();
+      throw error;
+    });
   }
   async finish() {
     try {
       const raw = await wrapAsync(native.audioStreamFinish(this._handle));
       this._closed = true;
       this._eventQueue.finish();
+      this._eventQueue.check?.();
       return this._parseResult ? parseTranscriptionResult(raw) : raw;
     } catch (err) {
       this._closed = true;
       this._eventQueue.finish(err);
+      this._eventQueue.check?.();
       throw err;
     } finally {
       if (this._cleanup) this._cleanup();
@@ -568,6 +530,7 @@ class Client {
       )
     )();
 
+    const readers = this._readers = new Set();
     const streamToken = (options) => {
       let token;
       if (options.cancelToken == null) token = new CancelToken();
@@ -649,7 +612,8 @@ class Client {
           targetMessageId,
           toolTimeoutMs,
           projectId,
-          attachments
+          attachments,
+          tokenInfo.iterator === true
         );
       } catch (err) {
         throw failure ? failure.error : translateNativeError(err);
@@ -661,42 +625,23 @@ class Client {
     this.chats = {
       sendStream: async (prompt, onEvent, options = {}) =>
         send(prompt, onEvent, options, streamToken(options)),
-      stream: async function* (prompt, options = {}) {
+      stream: (prompt, options = {}) => reader(async function* (onStop) {
         const tokenInfo = streamToken(options);
         const { token } = tokenInfo;
-        let queue = [];
-        let wake;
-        let done = false;
-        let failure;
-        const notify = () => {
-          wake?.();
-          wake = undefined;
-        };
-        const run = send(prompt, (event) => {
-          queue.push(event);
-          notify();
-        }, options, tokenInfo).catch((error) => {
-          failure = error;
-        }).finally(() => {
-          done = true;
-          notify();
-        });
-
+        onStop(() => token.cancel());
+        tokenInfo.iterator = true;
+        readers.add(token);
         try {
-          while (!done || queue.length) {
-            if (!queue.length) {
-              await new Promise((resolve) => { wake = resolve; });
-            }
-            const batch = queue;
-            queue = [];
-            for (const event of batch) yield event;
-          }
-          if (failure) throw failure;
+          yield* streamEvents(
+            (emit) => send(prompt, emit, options, tokenInfo).finally(() => readers.delete(token)),
+            () => token.cancel(),
+            acknowledge(token)
+          );
         } finally {
-          if (!done) token.cancel();
-          await run;
+          onStop(null);
+          readers.delete(token);
         }
-      },
+      }),
       listPage: (cursor = "", limit = 50) =>
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.CHATS_LIST_PAGE, cursor, "", limit, false)
@@ -843,8 +788,13 @@ class Client {
             ? { onEvent: onEventOrOptions, cancelToken: cancelTokenOpt }
             : onEventOrOptions || {};
         const tokenInfo = streamToken(opts);
-        const eq = createEventQueue(opts.onEvent || null);
         try {
+          if (opts.delivery != null && !["callback", "iterator"].includes(opts.delivery)) {
+            throw new TypeError("Invalid audio delivery mode");
+          }
+          const eq = opts.delivery === "callback"
+            ? audioSink(opts.onEvent, () => tokenInfo.token.cancel())
+            : createEventQueue(opts.onEvent || null);
           const handle = await wrapAsync(
             native.audioOpenStream(
               this._handle,
@@ -876,17 +826,24 @@ class Client {
       },
       transcribeStream: async (audioBytes, config = {}, onEvent = () => {}, opts = {}) => {
         const tokenInfo = streamToken(opts || {});
+        const reader = opts?.[audioReader];
         try {
+          if (reader) {
+            readers.add(tokenInfo.token);
+            reader(tokenInfo.token);
+          }
           return await wrapAsync(
             native.audioTranscribeStream(
               this._handle,
               asBuffer(audioBytes),
               normalizeAudioConfig(config),
               onEvent,
-              tokenInfo.token._handle
+              tokenInfo.token._handle,
+              Boolean(reader)
             )
           );
         } finally {
+          if (reader) readers.delete(tokenInfo.token);
           if (tokenInfo.cleanup) tokenInfo.cleanup();
         }
       },
@@ -969,6 +926,7 @@ class Client {
   }
 
   close() {
+    for (const token of this._readers) token.cancel();
     return wrapAsync(native.clientAsyncCall(this._handle, ASYNC_OP.CLOSE, "", "", 0, false));
   }
 
@@ -992,6 +950,8 @@ class Client {
 }
 
 class WebAIProvider extends EventEmitter {
+  addHook(hook) { return registerHook(this._hooks, hook); }
+
   constructor(client, account) {
     super();
     this.client = client;
@@ -999,20 +959,37 @@ class WebAIProvider extends EventEmitter {
 
     const self = this;
 
-    const collectStream = async (prompt, options = {}) => {
-      const events = [];
+    this.events = new SDKEvents();
+    this._operations = new Set();
+    this._hooks = new Set();
+    const sendOutcome = (ev) => {
+      if (ev?.kind === StreamEventKind.StatusTerminal) {
+        if (ev.operationState === OperationState.Failed) return "chat.send.failed";
+        if (ev.operationState === OperationState.Cancelled) return "chat.send.cancelled";
+      }
+      return "chat.send.completed";
+    };
+    const collectStream = async (prompt, options = {}, events = [], record) => {
       this.emit("send", { prompt, options });
+      if (!record) this.events.publish("chat.send.started", options.chatId);
       try {
         const timing = await this.client.chats.sendStream(
           prompt,
           (ev) => {
-            events.push(ev);
-            this.emit("event", ev);
+            if (record) {
+              if (!record(ev)) return false;
+            } else {
+              events.push(ev);
+            }
+            route(this, ev, options.chatId);
           },
           options
         );
-        return Response.fromEvents(events, timing, StreamEventKind);
+        const response = Response.fromEvents(events, timing, StreamEventKind, this, options.chatId);
+        if (!record) this.events.publish(sendOutcome(events.at(-1)), response.chatId || options.chatId);
+        return response;
       } catch (err) {
+        if (!record) this.events.publish(err?.status === 7 ? "chat.send.cancelled" : "chat.send.failed", options.chatId);
         if (this.listenerCount("error") > 0) this.emit("error", err);
         throw err;
       }
@@ -1020,18 +997,36 @@ class WebAIProvider extends EventEmitter {
 
     this.chats = {
       send: (prompt, options = {}) => collectStream(prompt, options),
-      stream: async function* (prompt, options = {}) {
+      ask: (prompt, options = {}) => this.chats.chat(options.chatId ?? "").ask(prompt, options),
+      _operation: (message, options, onSuccess) => new MessageOperation(
+        message, options.signal, onSuccess, this._operations,
+        (signal, events, context, record) => collectStream(message.text, {
+          ...options, signal, model: context.model, effort: context.effort,
+        }, events, record), options
+      ),
+      stream: (prompt, options = {}) => reader(async function* (onStop) {
         self.emit("send", { prompt, options });
+        self.events.publish("chat.send.started", options.chatId);
+        let terminal = "chat.send.cancelled";
         try {
-          for await (const ev of self.client.chats.stream(prompt, options)) {
-            self.emit("event", ev);
+          const stream = self.client.chats.stream(prompt, options);
+          onStop(() => stream[interrupt]?.());
+          let outcome = "chat.send.completed";
+          for await (const ev of stream) {
+            outcome = sendOutcome(ev);
+            route(self, ev, options.chatId);
             yield ev;
           }
+          terminal = outcome;
         } catch (err) {
+          if (err?.status !== 7) terminal = "chat.send.failed";
           if (self.listenerCount("error") > 0) self.emit("error", err);
           throw err;
+        } finally {
+          onStop(null);
+          self.events.publish(terminal, options.chatId);
         }
-      },
+      }),
       edit: (chatId, messageId, newPrompt, options = {}) =>
         collectStream(newPrompt, {
           ...options,
@@ -1049,7 +1044,7 @@ class WebAIProvider extends EventEmitter {
       chat: (chatId) => new Chat(this, { id: chatId }),
       prepare: async (chatId = "") =>
         Chat.fromJson(this, await this.client.chats.prepare(chatId)),
-      get: async (chatId) => Chat.fromJson(this, await this.client.chats.get(chatId)),
+      get: async (chatId) => Chat.fromJson(this, await this.client.chats.get(chatId), chatId),
       list: async ({ cursor = "", limit = 50 } = {}) =>
         parseChatPageFromRaw(this, await this.client.chats.listPage(cursor, limit)),
       rename: (chatId, title) => this.client.chats.rename(chatId, title),
@@ -1060,6 +1055,26 @@ class WebAIProvider extends EventEmitter {
         this.client.chats.moveToProject(chatId, projectId || ""),
       download: (chatId, resourceUri) => this.client.chats.downloadResource(chatId, resourceUri),
     };
+
+    const observe = (group, key, name, ids) => {
+      const action = group[key];
+      group[key] = async (...args) => {
+        const value = await action(...args);
+        const [resourceId, relatedId] = ids(value, ...args);
+        this.events.publish(name, resourceId, relatedId);
+        return value;
+      };
+    };
+    const target = (_, id) => [id];
+    const resultId = (value, id) => [value.id || id];
+    observe(this.chats, "prepare", "chat.prepared", resultId);
+    observe(this.chats, "rename", "chat.updated", target);
+    observe(this.chats, "delete", "chat.deleted", target);
+    observe(this.chats, "branch", "chat.branched", (chat, id) => [id, chat.id]);
+    observe(this.chats, "moveToProject", "chat.moved", (_, id, project) => [id, project]);
+
+    Object.assign(this.chats, collection(this.chats.list));
+    this.chats.allWithProjects = (options) => allWithProjects(this, options, Capability.Projects);
 
     this.models = {
       catalog: async (forceRefresh = false) =>
@@ -1078,15 +1093,8 @@ class WebAIProvider extends EventEmitter {
       list: async ({ cursor = "", limit = 50 } = {}) => {
         const raw = await this.client.projects.listPage(cursor, limit);
         const parsed = safeParseJson(raw, {});
-        const arr = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed?.items)
-            ? parsed.items
-            : Array.isArray(parsed?.workspaces)
-              ? parsed.workspaces
-              : Array.isArray(parsed?.projects)
-                ? parsed.projects
-                : [];
+        const arr = [parsed, parsed?.items, parsed?.workspaces, parsed?.projects]
+          .find(value => Array.isArray(value) && value.length) || [];
         const items = arr.map((entry) => Project.fromJson(this, entry)).filter((p) => p.id);
         return {
           items,
@@ -1113,6 +1121,13 @@ class WebAIProvider extends EventEmitter {
         this.client.projects.deleteAttachment(projectId, attachmentId),
     };
 
+    observe(this.projects, "create", "project.created", (value) => [value.id]);
+    observe(this.projects, "update", "project.updated", resultId);
+    observe(this.projects, "delete", "project.deleted", target);
+    observe(this.projects, "uploadAttachment", "project.attachment.added", (file, id) => [id, file.id]);
+    observe(this.projects, "deleteAttachment", "project.attachment.removed", (_, id, file) => [id, file]);
+    Object.assign(this.projects, collection(this.projects.list));
+
     this.audio = {
       limits: async () => parseAudioLimits(await this.client.audio.limits()),
       openStream: (config = {}, onEventOrOptions = {}) => {
@@ -1124,21 +1139,36 @@ class WebAIProvider extends EventEmitter {
       },
       transcribe: async (audioBytes, config = {}, options = {}) =>
         parseTranscriptionResult(await this.client.audio.transcribe(audioBytes, config, options)),
-      transcribeStream: async function* (audioBytes, config = {}, options = {}) {
-        const eq = createEventQueue(options?.onEvent || null);
-        const run = self.client.audio
-          .transcribeStream(audioBytes, config, (ev) => eq.push(ev), options)
-          .catch((err) => {
-            eq.finish(err);
-            throw err;
-          })
-          .then((raw) => {
-            eq.finish();
-            return parseTranscriptionResult(raw);
-          });
-        yield* eq.iterate();
-        return await run;
-      },
+      transcribeStream: (audioBytes, config = {}, options = {}) => reader(async function* (onStop) {
+        const queue = createEventQueue(options?.onEvent);
+        let consumed, token, output, failed = false;
+        const cancel = () => token?.cancel();
+        const dispatch = (ev) => {
+          if (failed) return;
+          try {
+            queue.push(ev);
+          } catch (error) {
+            failed = true;
+            queue.finish(error);
+            cancel();
+          }
+        };
+        const run = self.client.audio.transcribeStream(audioBytes, config, dispatch, {
+          ...options,
+          [audioReader](child) {
+            token = child;
+            consumed = acknowledge(child);
+            onStop(cancel);
+          },
+        }).then((raw) => { output = raw; queue.finish(); }, (error) => queue.finish(error));
+        try {
+          yield* queue.iterate(cancel, () => consumed?.());
+          return parseTranscriptionResult(output);
+        } finally {
+          onStop(null);
+          await run;
+        }
+      }),
     };
 
     this.research = {
@@ -1149,6 +1179,7 @@ class WebAIProvider extends EventEmitter {
       poll: async (sessionId, options = {}) =>
         parseResearchSession(await this.client.research.poll(sessionId, options)),
       cancel: (sessionId) => this.client.research.cancel(sessionId),
+      wait: (session, options) => waitResearch(this.research, session, options),
     };
   }
 
@@ -1204,6 +1235,7 @@ class WebAIProvider extends EventEmitter {
   }
 
   async close() {
+    for (const op of this._operations) op.cancel();
     await this.client.close();
     this.emit("close", { provider: this.provider() });
   }
@@ -1259,6 +1291,9 @@ module.exports = {
   WebAIProvider,
   Chat,
   Project,
+  Message,
+  MessageOperation,
+  Artifact,
   Response,
   ModelCatalog,
   MemoryCredentialStore,

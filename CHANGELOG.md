@@ -8,7 +8,16 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- Rust and Node.js support lazy, shared chat operations with independent observers, stage deadlines, cancellation, ordered hooks and replay. Existing immediate send methods keep their return types.
+- Added typed history and project resources, cross-project queries, inline artifacts, citation details and research polling. The English and Turkish API guides describe supported shapes and limits.
+- Added scoped SDK event subscriptions, replacement send contexts and generic HTTP(S) file references. Duplex audio can deliver events to a synchronous callback without retaining them for replay.
+- Added local response search and matching modes. Rust and Node preserve citation order, handle nested grounding chunks and read balanced inline Markdown links while skipping code spans and fenced blocks.
 - CMake installs core headers and libraries. The public native ABI remains 1.0.0.
+
+### Fixed
+
+- Replacing an output or thinking part preserves adjacent parts in both SDKs.
+- Node.js chat and batch transcription iterators pause the native producer at 64 unread events. Returning an iterator interrupts a pending read. Rust callers can select a bounded async stream explicitly. Shared operations retain history for replay.
 
 ### Changed
 

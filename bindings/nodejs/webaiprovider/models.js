@@ -1,5 +1,11 @@
 "use strict";
 
+const { Message } = require("./operation");
+const { OperationState, StreamEventKind } = require("./events");
+const { UnsupportedOperationError } = require("./errors");
+const { collection, matcher, single, count } = require("./collections");
+const { details, fileReferences } = require("./lifecycle");
+
 function safeParseJson(raw, fallback = null) {
   if (typeof raw !== "string" || !raw.trim()) return fallback;
   try {
@@ -9,7 +15,75 @@ function safeParseJson(raw, fallback = null) {
   }
 }
 
+// Keep assembly and on-demand part snapshots on the same replacement rules.
+function recordPart(ev, k, output, reasoning, ordered) {
+  const id = ev.partId ?? "";
+  const kind = ev.kind;
+  if (kind === k.ToolEvent) {
+    ordered?.push({ type: "tool", id, event: ev });
+    return;
+  }
+  const thinking = kind === k.ThinkingBegin || kind === k.ThinkingDelta ||
+    kind === k.ThinkingEnd || kind === k.ThinkingReplace;
+  if (!thinking && kind !== k.OutputBegin && kind !== k.OutputDelta &&
+      kind !== k.OutputEnd && kind !== k.OutputReplace) return;
+  const parts = thinking ? reasoning : output;
+  let part = parts.get(id);
+  if (!part) {
+    part = { type: thinking ? "thinking" : "text", id, text: "" };
+    parts.set(id, part);
+    ordered?.push(part);
+  }
+  if (kind === k.ThinkingReplace || kind === k.OutputReplace) part.text = ev.text;
+  else if (kind === k.ThinkingEnd || kind === k.OutputEnd) part.text ||= ev.text || "";
+  else part.text += ev.text || "";
+}
+
 class Response {
+  #chat = null;
+
+  get chat() { return this.#chat; }
+
+  get research() {
+    let session = null;
+    for (const ev of this.events) {
+      if (ev.kind !== StreamEventKind.ResearchPlanReady && ev.kind !== StreamEventKind.ResearchProgress) continue;
+      const raw = safeParseJson(ev.metadataJson, {});
+      const id = raw?.session_id || raw?.sessionId || session?.sessionId;
+      if (!id) continue;
+      const previous = session?.sessionId === id ? session.raw : {};
+      session = parseResearchSession({
+        ...previous, ...raw, session_id: id,
+        chat_id: raw?.chat_id || raw?.conversation_id || previous.chat_id || this.#chat?.id || "",
+        status: raw?.status ?? ev.researchStatus,
+      });
+    }
+    return session;
+  }
+
+  get fileReferences() { return fileReferences(this.events); }
+  get artifactDetails() { return details(this.events, true, this.text); }
+  get sourceDetails() { return details(this.events, false, this.text); }
+
+  get parts() {
+    const ordered = [];
+    const output = new Map();
+    const reasoning = new Map();
+    for (const ev of this.events) recordPart(ev, StreamEventKind, output, reasoning, ordered);
+    return ordered.filter((part) => part.type === "tool" || part.text);
+  }
+
+  retry(options) {
+    if (!this.#chat) throw new UnsupportedOperationError("A bound chat is required for retry");
+    return this.#chat.responses.retry(this, options);
+  }
+
+  async branch() {
+    const id = this.messageId || this.userMessageId;
+    if (!this.#chat || !id) throw new UnsupportedOperationError("Branch requires chat and message IDs");
+    return this.#chat.branch(id);
+  }
+
   constructor({ text = "", thinking = "", chatId = null, sources = [], artifacts = [], toolEvents = [], timing = null, events = [] } = {}) {
     this.text = text;
     this.thinking = thinking;
@@ -21,40 +95,50 @@ class Response {
     this.events = events;
   }
 
-  static fromEvents(events, timing, StreamEventKind) {
-    let text = "";
-    let thinking = "";
+  static fromEvents(events, timing, kinds = StreamEventKind, provider, boundId) {
+    const output = new Map();
+    const reasoning = new Map();
+    const join = (parts) => Array.from(parts.values(), (part) => part.text).filter(Boolean).join("\n");
     let chatId = null;
+    let conversationId = boundId;
+    let messageId;
+    let userMessageId;
     const sources = [];
     const artifacts = [];
     const toolEvents = [];
 
     for (const ev of events) {
-      if (!chatId && ev.metadataJson) {
-        const meta = safeParseJson(ev.metadataJson);
+      const raw = ev.metadataJson;
+      if (typeof raw === "string" && raw && (!chatId || !conversationId ||
+          raw.includes("message_id") || raw.includes("\\"))) {
+        const meta = safeParseJson(raw);
         if (meta && typeof meta === "object") {
-          const cid = meta.conversation_id || meta.chat_id || meta.id;
-          if (typeof cid === "string" && cid) chatId = cid;
+          // Preserve legacy display IDs, but never target a follow-up using a source or file ID.
+          const remote = meta.conversation_id || meta.chat_id;
+          if (!conversationId && typeof remote === "string" && remote) conversationId = remote;
+          const cid = remote || meta.id;
+          if (!chatId && typeof cid === "string" && cid) chatId = cid;
+          if (typeof meta.message_id === "string" && meta.message_id) messageId = meta.message_id;
+          if (typeof meta.user_message_id === "string" && meta.user_message_id) userMessageId = meta.user_message_id;
         }
       }
-      if (ev.kind === StreamEventKind.ThinkingDelta) {
-        thinking += ev.text;
-      } else if (ev.kind === StreamEventKind.ThinkingReplace) {
-        thinking = ev.text;
-      } else if (ev.kind === StreamEventKind.OutputDelta) {
-        text += ev.text;
-      } else if (ev.kind === StreamEventKind.OutputReplace) {
-        text = ev.text;
-      } else if (ev.kind === StreamEventKind.SourceDiscovered) {
+      recordPart(ev, kinds, output, reasoning);
+      if (ev.kind === kinds.SourceDiscovered) {
         sources.push(safeParseJson(ev.metadataJson, ev.metadataJson || ev.text));
-      } else if (ev.kind === StreamEventKind.ArtifactDiscovered) {
+      } else if (ev.kind === kinds.ArtifactDiscovered) {
         artifacts.push(ev);
-      } else if (ev.kind === StreamEventKind.ToolEvent) {
+      } else if (ev.kind === kinds.ToolEvent) {
         toolEvents.push(ev);
       }
     }
 
-    return new Response({ text, thinking, chatId, sources, artifacts, toolEvents, timing, events });
+    const response = new Response({
+      text: join(output), thinking: join(reasoning), chatId, sources, artifacts, toolEvents, timing, events,
+    });
+    if (provider && conversationId) response.#chat = provider.chats.chat(conversationId);
+    if (messageId) response.messageId = messageId;
+    if (userMessageId) response.userMessageId = userMessageId;
+    return response;
   }
 }
 
@@ -103,7 +187,97 @@ class ModelCatalog {
   }
 }
 
+class ResponsesCollection {
+  #drafts = new WeakMap();
+  #completed = [];
+
+  constructor(chat) { this.chat = chat; }
+
+  create(text, options = {}) {
+    const message = new Message(this.chat, text);
+    const op = this.chat._provider.chats._operation(
+      message, { ...options, chatId: this.chat.id }, (response) => this.#completed.push(response)
+    );
+    this.#drafts.set(message, op);
+    return op;
+  }
+
+  // Local completions only. history() remains the explicit remote read.
+  list({ predicate, limit = this.#completed.length } = {}) {
+    count(limit);
+    if (predicate == null) return this.#completed.slice(0, limit);
+    if (typeof predicate !== "function") throw new TypeError("Expected a predicate");
+    const matches = [];
+    const length = this.#completed.length;
+    for (let i = 0; i < length && matches.length < limit; i++) {
+      const response = this.#completed[i];
+      if (response && predicate(response)) matches.push(response);
+    }
+    return matches;
+  }
+
+  get(id) {
+    return this.#completed.find(r => id && (r.messageId === id || r.userMessageId === id)) ?? null;
+  }
+
+  first(predicate) { return this.list({ predicate, limit: 1 })[0] ?? null; }
+  last(predicate) {
+    if (predicate == null) return this.#completed.at(-1) ?? null;
+    if (typeof predicate !== "function") throw new TypeError("Expected a predicate");
+    return this.#completed.findLast(item => predicate(item)) ?? null;
+  }
+  single(predicate) { return single(this.list({ predicate, limit: 2 })); }
+
+  search(query, options = {}) {
+    const match = matcher(query, options);
+    const { predicate, limit } = options;
+    if (predicate != null && typeof predicate !== "function") throw new TypeError("Expected a predicate");
+    return this.list({ limit, predicate: r => (!predicate || predicate(r)) &&
+      (match(r.text) || match(r.messageId) || match(r.userMessageId)) });
+  }
+
+  find(query, options = {}) {
+    if (options.single) return single(this.search(query, { ...options, limit: 2 }));
+    if (options.last) return this.search(query, options).at(-1) ?? null;
+    return this.search(query, { ...options, limit: 1 })[0] ?? null;
+  }
+
+  clear() {
+    this.#completed.length = 0;
+  }
+
+  async history() {
+    const chat = await this.chat._provider.chats.get(this.chat.id);
+    return chat.messages;
+  }
+
+  delete(message) {
+    const op = this.#drafts.get(message);
+    if (!op) return false;
+    if (op.state !== OperationState.Pending) throw new Error("Only unsent drafts can be removed");
+    op.cancel();
+    return this.#drafts.delete(message);
+  }
+
+  edit(target, text, options) {
+    const id = typeof target === "string" ? target : target.userMessageId || target.id;
+    if (!id) throw new TypeError("Editing requires a remote message ID");
+    return this.create(text, { ...options, action: 1, targetMessageId: id });
+  }
+
+  retry(target, options) {
+    const id = typeof target === "string" ? target :
+      target.response?.messageId || target.messageId || target.userMessageId || target.id;
+    if (!id) throw new TypeError("Retry requires a remote message ID");
+    return this.create("", { ...options, action: 2, targetMessageId: id });
+  }
+}
+
 class Chat {
+  addHook(hook) {
+    return require("./events").registerHook(this._hooks ??= new Set(), hook);
+  }
+
   constructor(provider, { id, title = "", projectId = null, raw = null }) {
     this._provider = provider;
     this.id = id;
@@ -112,11 +286,31 @@ class Chat {
     this.raw = raw;
   }
 
-  static fromJson(provider, rawJson) {
+  get messages() {
+    return Message.fromHistory(this, this.raw);
+  }
+
+  async refresh() {
+    const chat = await this._provider.chats.get(this.id);
+    this.raw = chat.raw;
+    this.projectId = chat.projectId;
+    this.title = chat.title;
+    return this;
+  }
+
+  get responses() {
+    return this._responses ??= new ResponsesCollection(this);
+  }
+
+  ask(text, options) { return this.responses.create(text, options); }
+
+  message(id, text = "") { return new Message(this, text, id); }
+
+  static fromJson(provider, rawJson, fallbackId = "") {
     const data = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
-    const id = data.id || data.uuid || data.conversationId || data.conversation_id || "";
+    const id = data.id || data.uuid || data.conversationId || data.conversation_id || data.branched_from_conversation_id || fallbackId;
     const title = data.title || data.name || "";
-    const projectId = data.project_id || data.project_uuid || data.workspaceId || null;
+    const projectId = data.project_id || data.project_uuid || data.workspaceId || data.gizmo_id || data.conversation_template_id || null;
     return new Chat(provider, { id: String(id), title: String(title), projectId, raw: data });
   }
 
@@ -177,9 +371,10 @@ class Project {
 
   static fromJson(provider, rawJson) {
     const data = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
-    const id = data.id || data.uuid || data.workspaceId || "";
-    const name = data.name || data.title || "";
-    const instructions = data.instructions || data.prompt_template || data.customInstructions || "";
+    const id = data.gizmo?.id || data.id || data.uuid || data.workspaceId || "";
+    const name = data.gizmo?.display?.name || data.gizmo?.name || data.name || data.title || "";
+    const instructions = data.gizmo?.instructions || data.instructions || data.prompt_template ||
+      data.customPersonality || data.customInstructions || "";
     return new Project(provider, {
       id: String(id),
       name: String(name),
@@ -187,6 +382,28 @@ class Project {
       raw: data,
     });
   }
+
+  get resources() { return parseAttachmentList(this.raw); }
+
+  async refresh() {
+    const project = await this._provider.projects.get(this.id);
+    this.name = project.name;
+    this.instructions = project.instructions;
+    this.raw = project.raw;
+    return this;
+  }
+
+  get chats() {
+    return this._chats ??= collection((options) => this.listChats(options));
+  }
+
+  ask(text, options = {}) {
+    return this._provider.chats.ask(text, { ...options, projectId: this.id });
+  }
+
+  rename(name) { return this.update({ name }); }
+
+  setInstructions(instructions) { return this.update({ instructions }); }
 
   listChats(options = {}) {
     return this._provider.projects.listChats(this.id, options);
@@ -208,7 +425,7 @@ class Project {
 function parseAttachment(raw) {
   const data = typeof raw === "string" ? safeParseJson(raw, {}) : raw || {};
   return {
-    id: String(data.id || data.uuid || data.file_id || ""),
+    id: String(data.id || data.uuid || data.file_id || data.assetId || data.path || data.fileName || ""),
     name: String(data.name || data.file_name || data.fileName || ""),
     mimeType: String(data.mime_type || data.mimeType || ""),
     raw: data,
@@ -216,17 +433,22 @@ function parseAttachment(raw) {
 }
 
 function parseAttachmentList(rawJson) {
-  const parsed = safeParseJson(rawJson, {});
-  const list = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed?.files)
-      ? parsed.files
-      : Array.isArray(parsed?.docs)
-        ? parsed.docs
-        : Array.isArray(parsed?.items)
-          ? parsed.items
-          : [];
-  return list.map(parseAttachment);
+  const parsed = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson;
+  const groups = [parsed?.docs, parsed?.files].filter(v => Array.isArray(v) && v.length);
+  if (!groups.length) groups.push(Array.isArray(parsed) ? parsed : parsed?.items);
+  const seen = new Set();
+  const result = [];
+  for (const group of groups) {
+    if (!Array.isArray(group)) continue;
+    for (const raw of group) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const entry = parseAttachment(raw);
+      if (entry.id && seen.has(entry.id)) continue;
+      if (entry.id) seen.add(entry.id);
+      result.push(entry);
+    }
+  }
+  return result;
 }
 
 function parseAudioLimits(rawJson) {
@@ -257,11 +479,11 @@ function parseResearchSession(rawJson) {
   const parsed = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
   return {
     sessionId: String(parsed?.session_id || parsed?.sessionId || parsed?.id || ""),
-    chatId: String(parsed?.chat_id || parsed?.chatId || ""),
+    chatId: String(parsed?.chat_id || parsed?.chatId || parsed?.conversation_id || ""),
     status: parsed?.status ?? null,
     plan: parsed?.plan ?? null,
     progress: parsed?.progress ?? null,
-    report: parsed?.report ?? parsed?.text ?? null,
+    report: parsed?.report ?? parsed?.text ?? parsed?.markdown ?? null,
     raw: parsed,
   };
 }
