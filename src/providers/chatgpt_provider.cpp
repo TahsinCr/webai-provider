@@ -261,12 +261,14 @@ wp_status_t ChatGPTProviderEngine::list_models(
     std::string &out_json,
     wp_error_t *err
 ) {
-    return catalog_.load(force_refresh, "chatgpt", out_json, err, [&](HttpRespGuard &resp, wp_error_t *error) {
+    wp_status_t rc = catalog_.load(force_refresh, "chatgpt", out_json, err, [&](HttpRespGuard &resp, wp_error_t *error) {
         return http_send_raw(
             transport_.handle, "GET", "/backend-api/models", auth_headers(false),
             cookies_, {}, true, nullptr, resp, nullptr, error
         );
     });
+    if (rc == WP_OK) out_json = normalize_models_json(out_json);
+    return rc;
 }
 
 wp_status_t ChatGPTProviderEngine::list_chats(
@@ -285,7 +287,7 @@ wp_status_t ChatGPTProviderEngine::list_chats(
         transport_.handle, "GET", path, auth_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
     );
     if (rc != WP_OK) return rc;
-    out_json.assign(resp.text());
+    out_json = normalize_page_json(resp.text(), false);
     return WP_OK;
 }
 
@@ -414,7 +416,7 @@ wp_status_t ChatGPTProviderEngine::list_projects(
         transport_.handle, "GET", path, auth_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
     );
     if (rc != WP_OK) return rc;
-    out_json.assign(resp.text());
+    out_json = normalize_page_json(resp.text(), true);
     return WP_OK;
 }
 
@@ -1731,7 +1733,7 @@ wp_status_t ChatGPTProviderEngine::list_project_chats(
         err
     );
     if (rc != WP_OK) return rc;
-    out_json.assign(resp.text());
+    out_json = normalize_page_json(resp.text(), false);
     return WP_OK;
 }
 

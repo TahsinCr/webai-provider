@@ -3,7 +3,7 @@ use webaiprovider::*;
 
 #[test]
 fn version_cancellation_and_error_contracts() {
-    assert_eq!(abi_version(), 1 << 16);
+    assert_eq!(abi_version(), 2 << 16);
     assert_eq!(unsafe { sys::wp_abi_version() }, abi_version());
     assert_eq!(version_string(), "3.2.0");
     let parent = CancelToken::new().unwrap();

@@ -3,8 +3,10 @@
 #include <cstring>
 #include <memory>
 
+#include "audio/audio_pcm.hpp"
 #include "audio/speech_engines.hpp"
 #include "error.hpp"
+#include "json/json.hpp"
 
 struct wp_audio_stream {
     std::unique_ptr<wp::core::audio::AudioStreamSession> session;
@@ -712,6 +714,74 @@ wp_status_t wp_projects_attachments_delete(
         std::string_view(attachment_id.data, attachment_id.len),
         err
     );
+}
+
+wp_status_t wp_audio_inspect(
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_str_view_t filename,
+    wp_audio_format_t format_hint,
+    uint32_t sample_rate_hz,
+    uint16_t channels,
+    wp_owned_str_t *out_info_json,
+    wp_error_t *err
+) {
+    if (out_info_json == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "out_info_json must not be null");
+    }
+    out_info_json->data = nullptr;
+    out_info_json->len = 0;
+
+    std::string_view fname =
+        (filename.data != nullptr && filename.len > 0)
+            ? std::string_view(filename.data, filename.len)
+            : std::string_view{};
+    bool has_hint = (format_hint != WP_AUDIO_UNKNOWN);
+    wp_audio_format_t effective_hint = has_hint ? format_hint : WP_AUDIO_PCM16;
+
+    auto info = wp::core::audio::inspect_audio_bytes(
+        audio_bytes,
+        audio_len,
+        fname,
+        effective_hint,
+        has_hint,
+        sample_rate_hz,
+        channels,
+        err
+    );
+    if (!info.has_value()) {
+        return (err && err->status != WP_OK) ? err->status : WP_ERR_AUDIO_VALIDATION;
+    }
+
+    wp::core::json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "format", wp::core::audio::audio_format_name(info->format));
+    jb.obj_add_i64(root, "size_bytes", static_cast<std::int64_t>(info->size_bytes));
+    if (info->sample_rate_hz > 0) {
+        jb.obj_add_i64(root, "sample_rate_hz", static_cast<std::int64_t>(info->sample_rate_hz));
+    } else {
+        jb.obj_add_null(root, "sample_rate_hz");
+    }
+    if (info->channels > 0) {
+        jb.obj_add_i64(root, "channels", static_cast<std::int64_t>(info->channels));
+    } else {
+        jb.obj_add_null(root, "channels");
+    }
+    if (info->sample_width > 0) {
+        jb.obj_add_i64(root, "sample_width", static_cast<std::int64_t>(info->sample_width));
+    } else {
+        jb.obj_add_null(root, "sample_width");
+    }
+    if (info->duration_seconds.has_value()) {
+        jb.obj_add_val(root, "duration_seconds", yyjson_mut_real(jb.doc(), *info->duration_seconds));
+    } else {
+        jb.obj_add_null(root, "duration_seconds");
+    }
+    auto dumped = jb.dump();
+    if (!dumped) {
+        return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to serialize audio info");
+    }
+    return wp::core::Allocator::system().make_owned_str(*dumped, out_info_json, err);
 }
 
 wp_status_t wp_audio_limits(

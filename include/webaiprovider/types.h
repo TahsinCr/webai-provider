@@ -133,6 +133,13 @@ typedef enum wp_message_action {
     WP_ACTION_RETRY = 2
 } wp_message_action_t;
 
+typedef enum wp_match_mode {
+    WP_MATCH_CONTAINS = 0,
+    WP_MATCH_EXACT = 1,
+    WP_MATCH_STARTS_WITH = 2,
+    WP_MATCH_ENDS_WITH = 3
+} wp_match_mode_t;
+
 typedef struct wp_attachment_input {
     wp_str_view_t path;
     wp_str_view_t name;

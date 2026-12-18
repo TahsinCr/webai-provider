@@ -39,6 +39,10 @@ set(WP_CORE_CXX_SOURCES
     src/runtime.cpp
     src/account.cpp
     src/client.cpp
+    src/details.cpp
+    src/models_resolver.cpp
+    src/store.cpp
+    src/pager.cpp
     src/sentinel_bridge.cpp
     src/sentinel/sentinel_vm.cpp
     src/audio/audio_pcm.cpp
@@ -113,7 +117,7 @@ if(WP_BUILD_SHARED)
     set_target_properties(webaiprovider_shared PROPERTIES
         OUTPUT_NAME webaiprovider
         VERSION ${PROJECT_VERSION}
-        SOVERSION 1
+        SOVERSION 2
     )
     target_include_directories(webaiprovider_shared
         PUBLIC
@@ -206,6 +210,14 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     target_compile_options(test_audio PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_audio PRIVATE webaiprovider_static)
     add_test(NAME core_audio COMMAND test_audio)
+
+    add_executable(test_core_engines tests/test_core_engines.cpp)
+    target_include_directories(test_core_engines PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(test_core_engines PRIVATE WP_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    wp_apply_target_flags(test_core_engines)
+    target_compile_options(test_core_engines PRIVATE ${WP_TEST_UNDEF_NDEBUG})
+    target_link_libraries(test_core_engines PRIVATE webaiprovider_static)
+    add_test(NAME core_engines COMMAND test_core_engines)
 endif()
 
 if(WP_BUILD_ADDONS)
@@ -259,7 +271,7 @@ if(WP_BUILD_ADDONS)
         set_target_properties(webaiprovider_browser_auth_shared PROPERTIES
             OUTPUT_NAME webaiprovider_browser_auth
             VERSION ${PROJECT_VERSION}
-            SOVERSION 1
+            SOVERSION 2
         )
         target_include_directories(webaiprovider_browser_auth_shared
             PUBLIC

@@ -846,7 +846,11 @@ wp_status_t GeminiProviderEngine::list_chats(
     jb.arr_append_null(inner);
     jb.arr_append_i64(inner, 1);
     jb.arr_append(arr, inner);
-    return call_batchexecute("MaZiqc", jb.dump().value_or("[]"), "/app", true, out_json, err);
+    std::string raw;
+    wp_status_t rc = call_batchexecute("MaZiqc", jb.dump().value_or("[]"), "/app", true, raw, err);
+    if (rc != WP_OK) return rc;
+    out_json = normalize_page_json(raw, false);
+    return WP_OK;
 }
 
 wp_status_t GeminiProviderEngine::get_chat(

@@ -118,6 +118,9 @@ std::optional<wp::core::json::JsonDoc> http_send_json(
     wp_error_t *err
 );
 
+std::string normalize_page_json(std::string_view raw, bool is_projects = false);
+std::string normalize_models_json(std::string_view raw);
+
 class ModelCatalog {
 public:
     using Fetch = std::function<wp_status_t(HttpRespGuard &, wp_error_t *)>;

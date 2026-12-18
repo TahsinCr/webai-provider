@@ -26,7 +26,7 @@ extern "C" {
 
 #[test]
 fn abi_primitives_decoders_and_policies() {
-    assert_eq!(abi_version(), 1 << 16);
+    assert_eq!(abi_version(), 2 << 16);
     assert_eq!(
         unsafe { webaiprovider::sys::wp_abi_version() },
         abi_version()

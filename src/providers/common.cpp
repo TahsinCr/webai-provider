@@ -482,4 +482,208 @@ void StreamEventEmitter::emit_terminal_failure(bool cancelled) {
     dispatch(WP_EVENT_STATUS_TERMINAL);
 }
 
+namespace {
+
+std::string_view pick_obj_str(yyjson_val *obj, std::initializer_list<const char *> keys) {
+    if (!yyjson_is_obj(obj)) return {};
+    for (const char *k : keys) {
+        if (auto s = json::JsonDoc::as_str(yyjson_obj_get(obj, k)); s && !s->empty()) return *s;
+    }
+    return {};
+}
+
+void copy_obj_fields(yyjson_mut_doc *doc, yyjson_mut_val *dst, yyjson_val *src) {
+    if (!yyjson_is_obj(src)) return;
+    yyjson_val *k = nullptr;
+    yyjson_obj_iter it = yyjson_obj_iter_with(src);
+    while ((k = yyjson_obj_iter_next(&it)) != nullptr) {
+        auto ks = json::JsonDoc::as_str(k);
+        if (!ks) continue;
+        yyjson_mut_val *cp = yyjson_val_mut_copy(doc, yyjson_obj_iter_get_val(k));
+        yyjson_mut_val *kc = yyjson_mut_strncpy(doc, ks->data(), ks->size());
+        if (cp && kc) {
+            yyjson_mut_obj_add(dst, kc, cp);
+        }
+    }
+}
+
+}  // namespace
+
+std::string normalize_page_json(std::string_view raw, bool is_projects) {
+    auto doc = json::JsonDoc::parse(raw, nullptr);
+    if (!doc.has_value() || doc->root() == nullptr) return std::string(raw);
+    yyjson_val *root = doc->root();
+
+    std::string_view cursor_sv;
+    yyjson_val *items_arr = nullptr;
+    bool jspb_rows = false;
+
+    if (yyjson_is_obj(root)) {
+        cursor_sv = pick_obj_str(root, {"cursor", "next_cursor", "nextCursor"});
+        for (const char *k : {"items", "conversations", "chats", "projects", "workspaces", "results", "data"}) {
+            if (yyjson_val *arr = yyjson_obj_get(root, k); yyjson_is_arr(arr)) {
+                items_arr = arr;
+                break;
+            }
+        }
+        if (!items_arr) return std::string(raw);
+    } else if (yyjson_is_arr(root)) {
+        bool has_obj = false;
+        size_t idx = 0, max = 0;
+        yyjson_val *el = nullptr;
+        yyjson_arr_foreach(root, idx, max, el) {
+            if (yyjson_is_obj(el)) {
+                has_obj = true;
+                break;
+            }
+        }
+        if (has_obj) {
+            items_arr = root;
+        } else {
+            jspb_rows = true;
+            cursor_sv = json::JsonDoc::as_str(yyjson_arr_get(root, 1)).value_or(std::string_view{});
+            yyjson_val *r2 = yyjson_arr_get(root, 2);
+            if (yyjson_is_arr(r2)) {
+                items_arr = r2;
+            } else if (yyjson_val *r0 = yyjson_arr_get(root, 0); yyjson_is_arr(r0)) {
+                yyjson_val *r00 = yyjson_arr_get(r0, 0);
+                yyjson_val *r01 = yyjson_arr_get(r0, 1);
+                if (r00 && yyjson_is_null(r00) && yyjson_is_arr(r01)) {
+                    items_arr = r01;
+                } else {
+                    items_arr = r0;
+                }
+            }
+        }
+    } else {
+        return std::string(raw);
+    }
+
+    json::JsonBuilder jb;
+    auto *out_root = jb.make_root_obj();
+    auto *out_items = jb.new_arr();
+    jb.obj_add_val(out_root, "items", out_items);
+    if (!cursor_sv.empty()) jb.obj_add_str(out_root, "cursor", cursor_sv);
+    else jb.obj_add_null(out_root, "cursor");
+
+    if (yyjson_is_arr(items_arr)) {
+        size_t idx = 0, max = 0;
+        yyjson_val *entry = nullptr;
+        yyjson_arr_foreach(items_arr, idx, max, entry) {
+            if (jspb_rows) {
+                if (!yyjson_is_arr(entry)) continue;
+                auto id = json::JsonDoc::as_str(yyjson_arr_get(entry, 0));
+                if (!id || id->empty()) continue;
+                auto title = json::JsonDoc::as_str(yyjson_arr_get(entry, 1)).value_or(std::string_view{});
+                auto *obj = jb.new_obj();
+                jb.obj_add_str(obj, "id", *id);
+                jb.obj_add_str(obj, is_projects ? "name" : "title", title);
+                if (!is_projects) jb.obj_add_str(obj, "name", title);
+                if (yyjson_mut_val *rcp = yyjson_val_mut_copy(jb.doc(), entry)) {
+                    jb.obj_add_val(obj, "raw", rcp);
+                }
+                jb.arr_append(out_items, obj);
+                continue;
+            }
+            if (!yyjson_is_obj(entry)) continue;
+            auto *obj = jb.new_obj();
+            copy_obj_fields(jb.doc(), obj, entry);
+
+            yyjson_val *g1 = yyjson_obj_get(entry, "gizmo");
+            yyjson_val *g2 = yyjson_is_obj(g1) ? yyjson_obj_get(g1, "gizmo") : nullptr;
+            yyjson_val *disp1 = yyjson_is_obj(g1) ? yyjson_obj_get(g1, "display") : nullptr;
+            yyjson_val *disp2 = yyjson_is_obj(g2) ? yyjson_obj_get(g2, "display") : nullptr;
+            yyjson_val *top_disp = yyjson_obj_get(entry, "display");
+
+            if (pick_obj_str(entry, {"id"}).empty()) {
+                std::string_view id = pick_obj_str(
+                    entry, {"uuid", "conversationId", "conversation_id", "workspaceId", "project_id"}
+                );
+                if (id.empty() && g2) id = pick_obj_str(g2, {"id"});
+                if (id.empty() && g1) id = pick_obj_str(g1, {"id"});
+                if (!id.empty()) jb.obj_add_str(obj, "id", id);
+            }
+
+            std::string_view title = pick_obj_str(entry, {"title", "name"});
+            if (title.empty() && disp2) title = pick_obj_str(disp2, {"name", "title"});
+            if (title.empty() && disp1) title = pick_obj_str(disp1, {"name", "title"});
+            if (title.empty() && top_disp) title = pick_obj_str(top_disp, {"name", "title"});
+            if (!title.empty()) {
+                if (!yyjson_obj_get(entry, "title")) jb.obj_add_str(obj, "title", title);
+                if (is_projects && !yyjson_obj_get(entry, "name")) jb.obj_add_str(obj, "name", title);
+            }
+
+            if (!is_projects && !yyjson_obj_get(entry, "project_id")) {
+                std::string_view pid = pick_obj_str(
+                    entry, {"project_uuid", "workspaceId", "gizmo_id", "conversation_template_id"}
+                );
+                if (!pid.empty()) jb.obj_add_str(obj, "project_id", pid);
+            }
+            jb.arr_append(out_items, obj);
+        }
+    }
+
+    return jb.dump().value_or(std::string(raw));
+}
+
+std::string normalize_models_json(std::string_view raw) {
+    auto doc = json::JsonDoc::parse(raw, nullptr);
+    if (!doc.has_value() || doc->root() == nullptr) return std::string(raw);
+    yyjson_val *root = doc->root();
+
+    yyjson_val *arr = nullptr;
+    std::string_view def_id;
+    if (yyjson_is_arr(root)) {
+        arr = root;
+    } else if (yyjson_is_obj(root)) {
+        def_id = pick_obj_str(root, {"default_model", "default"});
+        arr = yyjson_obj_get(root, "models");
+        if (!yyjson_is_arr(arr)) arr = yyjson_obj_get(root, "items");
+        if (!yyjson_is_arr(arr)) return std::string(raw);
+    } else {
+        return std::string(raw);
+    }
+
+    json::JsonBuilder jb;
+    auto *out_root = jb.make_root_obj();
+    if (yyjson_is_obj(root)) {
+        yyjson_val *k = nullptr;
+        yyjson_obj_iter it = yyjson_obj_iter_with(root);
+        while ((k = yyjson_obj_iter_next(&it)) != nullptr) {
+            auto ks = json::JsonDoc::as_str(k);
+            if (!ks || *ks == "models" || *ks == "items") continue;
+            yyjson_mut_val *cp = yyjson_val_mut_copy(jb.doc(), yyjson_obj_iter_get_val(k));
+            yyjson_mut_val *kc = yyjson_mut_strncpy(jb.doc(), ks->data(), ks->size());
+            if (cp && kc) yyjson_mut_obj_add(out_root, kc, cp);
+        }
+    }
+
+    auto *out_models = jb.new_arr();
+    std::string first_id;
+    size_t idx = 0, max = 0;
+    yyjson_val *entry = nullptr;
+    yyjson_arr_foreach(arr, idx, max, entry) {
+        if (!yyjson_is_obj(entry)) continue;
+        std::string_view mid = pick_obj_str(entry, {"id", "slug", "model", "name"});
+        if (mid.empty()) continue;
+        if (first_id.empty()) first_id.assign(mid);
+        std::string_view mtitle = pick_obj_str(entry, {"title", "name"});
+        if (mtitle.empty()) mtitle = mid;
+
+        auto *mo = jb.new_obj();
+        copy_obj_fields(jb.doc(), mo, entry);
+        if (!yyjson_obj_get(entry, "id")) jb.obj_add_str(mo, "id", mid);
+        if (!yyjson_obj_get(entry, "title")) jb.obj_add_str(mo, "title", mtitle);
+        if (!yyjson_obj_get(entry, "name")) jb.obj_add_str(mo, "name", mtitle);
+        jb.arr_append(out_models, mo);
+    }
+
+    if (def_id.empty() && !first_id.empty()) def_id = first_id;
+    if (!def_id.empty() && (!yyjson_is_obj(root) || !yyjson_obj_get(root, "default_model"))) {
+        jb.obj_add_str(out_root, "default_model", def_id);
+    }
+    jb.obj_add_val(out_root, "models", out_models);
+    return jb.dump().value_or(std::string(raw));
+}
+
 }  // namespace wp::core::providers

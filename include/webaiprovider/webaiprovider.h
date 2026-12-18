@@ -5,7 +5,11 @@
 #include <stdint.h>
 
 #include "abi.h"
+#include "details.h"
 #include "errors.h"
+#include "models.h"
+#include "pager.h"
+#include "store.h"
 #include "transport.h"
 #include "types.h"
 
@@ -264,6 +268,16 @@ WP_API wp_status_t wp_projects_attachments_delete(
     wp_client_t *client,
     wp_str_view_t project_id,
     wp_str_view_t attachment_id,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_inspect(
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_str_view_t filename,
+    wp_audio_format_t format_hint,
+    uint32_t sample_rate_hz,
+    uint16_t channels,
+    wp_owned_str_t *out_info_json,
     wp_error_t *err
 );
 WP_API wp_status_t wp_audio_limits(

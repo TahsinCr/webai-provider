@@ -82,7 +82,7 @@ static wp_str_view_t sv(const char *s) {
 }
 
 static void test_abi_and_allocator(void) {
-    assert(wp_abi_version() == ((1u << 16) | (0u << 8) | 0u));
+    assert(wp_abi_version() == ((2u << 16) | (0u << 8) | 0u));
     assert(strcmp(wp_version_string(), WP_VERSION_STRING) == 0);
     assert(strcmp(wp_status_code_name(WP_ERR_RATE_LIMITED), "rate_limited") == 0);
     assert(strcmp(wp_status_code_name(WP_ERR_CHAT_RATE_LIMIT), "chat_rate_limit") == 0);

@@ -12,7 +12,7 @@ const dest = resolve(process.argv[2] || "target/npm-local");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const binary = join(root, "build", "Release", "webaiprovider_native.node");
 const addon = createRequire(import.meta.url)(binary);
-if (addon.versionString() !== manifest.version || addon.abiVersion() !== 65536 ||
+if (addon.versionString() !== manifest.version || addon.abiVersion() !== 131072 ||
     typeof addon.streamAckBatch !== "function") {
   throw new Error("Rebuild the matching Node addon before packing");
 }

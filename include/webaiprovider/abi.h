@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define WP_ABI_VERSION_MAJOR 1u
+#define WP_ABI_VERSION_MAJOR 2u
 #define WP_ABI_VERSION_MINOR 0u
 #define WP_ABI_VERSION_PATCH 0u
 
