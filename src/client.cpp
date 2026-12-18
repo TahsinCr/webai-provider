@@ -2063,6 +2063,26 @@ wp_status_t wp_research_poll_async(
     );
 }
 
+wp_status_t wp_research_cancel_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t session_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!session_id.data || session_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "session_id is required");
+    }
+    std::string sid = sv_to_owned(session_id);
+    return submit_status_async(
+        client, reactor, WP_CAP_DEEP_RESEARCH, on_done, userdata, err,
+        [sid = std::move(sid)](wp::core::providers::ProviderEngine *e, wp_error_t *er) {
+            return e->research_cancel_async(sid, er);
+        }
+    );
+}
+
 wp_status_t wp_audio_open_stream_async(
     wp_client_t *client,
     wp_reactor_t *reactor,

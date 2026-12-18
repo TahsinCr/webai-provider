@@ -715,6 +715,14 @@ WP_API wp_status_t wp_research_poll_async(
     void *userdata,
     wp_error_t *err
 );
+WP_API wp_status_t wp_research_cancel_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t session_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
 
 WP_API wp_status_t wp_audio_open_stream_async(
     wp_client_t *client,

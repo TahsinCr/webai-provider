@@ -794,6 +794,18 @@ static void test_c99_async_abi_guards(void) {
     assert(wp_models_list_async(cli, NULL, 0, noop_async_str_cb, NULL, &err) == WP_ERR_INVALID_STATE);
     wp_error_reset(&err);
 
+    assert(
+        wp_research_cancel_async(NULL, reactor, sv("s1"), noop_async_status_cb, NULL, &err) ==
+        WP_ERR_INVALID_ARG
+    );
+    wp_error_reset(&err);
+
+    assert(
+        wp_research_cancel_async(cli, reactor, sv("s1"), noop_async_status_cb, NULL, &err) ==
+        WP_ERR_INVALID_STATE
+    );
+    wp_error_reset(&err);
+
     assert(wp_client_attach_reactor(cli, NULL, &err) == WP_OK);
     assert(wp_client_reactor(cli) == NULL);
 
