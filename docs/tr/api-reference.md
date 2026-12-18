@@ -1,6 +1,6 @@
 [← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md) · [Sonraki: 09 · Yerel Çekirdek Mimarisi →](native-core.md)
 
-# 08 · Çok Dilli API Başvuru Kartı (v3.1.0)
+# 08 · Çok Dilli API Başvuru Kartı (v3.2.0)
 
 Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart gruplamayla listelenir (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
 
@@ -26,7 +26,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- **Sürüm:** `WP_VERSION_STRING` (`"3.1.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Sürüm:** `WP_VERSION_STRING` (`"3.2.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
 - **Görünüm ve Sahipli Tamponlar:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
 - **Bellek Ayırıcı:** `wp_allocator_t` *(özel `alloc`, `realloc`, `free`, `userdata`)*
 - **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`
@@ -178,6 +178,182 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 [Yukarı dön](#konu-dizini)
 
 ---
+
+## Paylaşılan mesaj işlemleri ve koleksiyonlar
+
+Örnekler açık bir istemci veya sağlayıcı kullanır. İlk kullanımda tek bir gönderim yapılır. Bir metin ya da düşünce parçası değiştiğinde diğer parçalar korunur. Aynı kanaldaki boş olmayan parçalar ilk görülme sırasıyla ve satır sonuyla birleştirilir.
+
+```rust
+use webaiprovider::{AsyncClient, Client, Result, StreamEventKind};
+
+fn blocking(client: &Client) -> Result<()> {
+    let chat = client.chats().chat("chat-id");
+    let op = chat.send("Summarize").operation()?;
+    let response = op.stream(|event| println!("{:?}", event.kind))?;
+    assert!(std::sync::Arc::ptr_eq(&response, &op.wait()?));
+    Ok(())
+}
+
+async fn asynchronous(client: &AsyncClient) -> Result<()> {
+    let project = client.projects().project("project-id");
+    let op = project.ask("Summarize")?;
+    let first = op.wait_for_timeout(
+        StreamEventKind::OutputDelta, std::time::Duration::from_secs(30)
+    ).await?;
+    let response = op.wait().await?;
+    println!("{first:?} {}", response.text);
+    Ok(())
+}
+```
+
+```js
+async function summarize(provider) {
+  const chat = await provider.chats.find("Notes", { exact: true, limit: 1 });
+  if (!chat) return null;
+  const operation = chat.ask("Summarize").addHook({
+    onFinally(state) { console.log(state); }
+  });
+  try {
+    for await (const event of operation) console.log(event.kind);
+    return await operation.wait();
+  } finally {
+    operation.cancel();
+  }
+}
+```
+
+- Rust'ta `chat.ask(text)?` ve `chat.send(text).operation()?` aynı işlem türünü döndürür. Senkron `stream` ilk çağrıyı yapan iş parçacığında çalışır. Asenkron kullanımda `stream().next().await`, `wait_for(kind).await` ve `wait().await` aynı gönderimi paylaşır. `chat.responses()?` ile alınan geçmişte `messages` her iki rolü, `list()` yalnızca asistan yanıtlarını içerir. `get(id)` ile seçilen mesajı `edit` veya `retry` ile kullanabilirsiniz.
+- Node.js'te `chat.ask(text)` veya `chat.responses.create(text)` ile başlayan işlemde `waitFor(kind, { after, timeoutMs, signal })` belirli bir olayı bekler. `after` sıfır tabanlıdır ve belirtilen olay atlanır. `chat.messages` mevcut geçmişi, `chat.responses.history()` güncel uzak geçmişi getirir. `responses.list()` yerel yanıtları verir. `delete(message)` gönderilmemiş taslağı siler ve `clear()` biten işlemleri yerel geçmişten kaldırır.
+- Rust'ta `client.chats().list(100)?` ve `client.projects().list(100)?` belirtilen sınıra kadar sayfaları izler. `client.projects().project(id)` ile sohbetlere ve eklere ulaşabilirsiniz. Node.js'te `provider.chats`, `provider.projects` ve `project.chats` için `list()` tek sayfa döndürür. `iterate`, `all`, `first`, `last`, `single`, `find` ve `search` sayfaları izler. Varsayılan sınır 50 sonuçtur.
+- Asenkron bir bekleyiciden ayrılmak diğerlerini durdurmaz. Gönderimi durdurmak için `cancel()` çağırın. Son Rust asenkron işlem tanıtıcısı bırakıldığında veya Node.js sağlayıcısı kapandığında devam eden işlemler iptal edilir. Olaylar yeniden okunmak üzere bellekte tutulur.
+
+Sıralı metin, düşünce ve araç parçalarına Rust'ta `response.parts()`, Node.js'te `response.parts` üzerinden erişebilirsiniz. Rust'ta `response.retry(&chat)?` ve `response.branch(&chat)?` sohbet tanıtıcısını alır. Node.js'te sohbet kimliği varsa `response.retry()` ve `response.branch()` doğrudan kullanılabilir.
+
+### Kancalar, zaman aşımı ve akış
+
+İlk beklemeden önce Rust'ta `OperationHook` uygulayan bir nesneyi `op.add_hook(hook)?` ile ekleyin. Node.js'te `op.addHook({ before, onEvent, onSuccess, onError, onCancelled, onFinally })` asenkron işlevleri sırayla bekler. Rust geri çağrıları gönderimi yapan iş parçacığında çalışır. `before` hatası gönderimi önler. Sonraki hatalar `hook_errors()` veya `hookErrors` ile okunabilir. İşlem kendi geri çağrısından beklenemez.
+
+Rust'ta `op.wait_for(scope, kind, timeout)` ödünç alınan istemciyi korumak için `std::thread::scope` içinde bir iş parçacığı başlatır. Zaman aşımı yalnızca o beklemeyi bitirir. Kapsamdan çıkış gönderimin bitmesini bekler. Gönderimi bırakacaksanız `op.cancel()` çağırın. Asenkron karşılığı `op.wait_for_timeout(kind, duration).await` kullanır. Bu bekleyici tamamlanana veya bırakılana kadar bir iş parçacığı kullanır.
+
+Asenkron Rust'ta `send(text).stream_bounded(nonzero_capacity)` okunmamış olay sayısını sınırlar. Kuyruk dolduğunda üretici bekler. Akışı okuyun, iptal edin veya bırakın. Mevcut `stream()` sınırsızdır. Node 3.2.0 sohbet ve toplu ses çözümleme akışlarında yerel ve JavaScript kuyruklarının toplamı 64 okunmamış olaya ulaştığında üretici bekler. Her 16 okumada 16 yer açılır. Bekleyen üretici libuv iş parçacığı havuzunu meşgul etmez.
+
+### Koleksiyonlar, dosyalar ve araştırma
+
+- Rust `chats().list_with_projects(limit)` sayfaları sırayla okur. Node.js `chats.allWithProjects({ limit, projectLimit, pageSize, concurrency, signal })` aynı anda en çok dört proje listesi işler. Üst düzey sıra korunur ve aynı kimliğe ait proje bilgileri birleştirilir. Varsayılan proje sınırı `max(4, limit)` olur. Tekrarlanan imleç veya 500 sayfanın aşılması hata verir. Başlamış yerel liste çağrısı tamamlanır.
+- Rust'ta `source_details()` ve `artifact_details()`, Node.js'te `sourceDetails` ve `artifactDetails` olaylardan ayrıntıları çıkarır. `read_bytes()` ve `read_text()` ya da `readBytes()` ve `readText()` yalnızca satır içi içeriği okur. `save(path)` mevcut dosyaların üzerine yazmaz. Uzak dosyalar ayrıca indirilir.
+- `response.research_session()` veya `response.research` araştırma durumunu verir. Rust'ta `research().wait(session, interval, timeout, token)`, Node.js'te `research.wait(session, { intervalMs, timeoutMs, signal })` yalnızca planlanan veya çalışan oturumu sorgular. Onay beklenirken, duraklatıldığında veya son durumda bekleme biter. Onay ve uzaktan iptal ayrı çağrılardır. Rust süreyi istekler arasında denetler. Node.js süre dolduğunda aktif isteğe iptal sinyali gönderir.
+
+### Yerel sorgular ve satır içi başvurular
+
+Node'da `chat.responses`, tamamlanan yerel yanıtları metin veya ileti kimliğine göre arar. `list({ predicate, limit })`, `get(id)`, `first`, `last`, `single`, `find` ve `search` kullanılabilir. Uzaktaki iletiler için ayrıca `history()` çağırın. Yanıt, sohbet ve proje aramalarında `exact`, `startsWith` ve `endsWith` seçeneklerinden en fazla birini seçin. `find` için `last` sorgu sınırı içindeki son eşleşmeyi getirir. `single` birden fazla eşleşmede hata verir. Rust'ta `Responses::search` asistan iletilerini geçmiş sırasıyla döndürür. `single(predicate)` birden fazla eşleşmede hata verir. Unicode küçük harf dönüşümü bazı dillerde Python'un `casefold` sonucundan farklı olabilir.
+
+```rust
+use webaiprovider::{MatchMode, Responses};
+
+fn recent(history: &Responses) -> Option<&str> {
+    history.search("report", MatchMode::StartsWith)
+        .next_back().map(|message| message.text.as_str())
+}
+```
+
+```js
+function recent(chat) {
+  return chat.responses.find("report", { startsWith: true, last: true });
+}
+```
+
+Python'un genel kaynak okuyucusu yapılandırılmış atıfları işler. Markdown dosyaları için açık bir kural gerekir. Rust ve Node ayrıca birleştirilmiş son metindeki satır içi bağlantıları ve görselleri tarar. Önce yapılandırılmış kayıtlar, sonra metindeki benzersiz bağlantılar sırasıyla gelir. İç içe etiketler, kaçış karakterleri, dengeli parantezler, açılı ayraçlar içindeki boşluksuz hedefler ve isteğe bağlı başlıklar desteklenir. Tek satırlık kod parçaları ve çitle çevrili kod blokları atlanır. Başvuru tanımları, çok satırlı bağlantılar ve HTML çözümlenmez. Hedeflerde en çok 16 iç içe parantez desteklenir. Etiketler temizlenir ve 200 karakterle sınırlanır. Boş etiketlerde adres veya kodlaması çözülmüş sandbox dosya adı kullanılır. Bağlantılar açılmaz.
+
+### 3.2.0 geçişi ve kapsamı
+
+Node eklentisini aynı sürümdeki çekirdekle yeniden derleyin. C ABI sürümü 1.0.0 olarak kaldı. Mevcut doğrudan gönderimlerin dönüş tipleri değişmedi. İlk kullanımda gönderim için `ask` kullanın. Akış sınırı **olay sayısına** uygulanır. Tek bir büyük olay yine çok bellek kullanabilir. Node her sınırlı akış için bir yerel iş parçacığı kullanır. Akışı tüketin veya `return()`, iptal sinyali ya da istemciyi kapatma yoluyla sonlandırın. Geri çağrılı gönderimler ayrı çalışır. Canlı `audio.openStream()` girdinin tamamının olaylar okunmadan yazılmasına izin verir. `finish()` bekleyen yazıcının kilitlenmesini önlemek için varsayılan kuyruk sınırsızdır. Canlı olayları yazma sırasında eşzamanlı tüketin. Ses verisi zaten hazırsa sınırlı akış için `provider.audio.transcribeStream()` kullanın. Paylaşılan işlemler yeniden okuma için geçmişi saklar.
+
+Node tarafında sağlayıcı ve sohbet kancaları işlem kancalarından önce çalışır. Her kayıt bir abonelikten çıkış işlevi döndürür. Rust işlem oluşturulurken istemci kancalarının o anki listesini alır. Kaydın geçerli kalması için dönen nesneyi saklayın. Asenkron istemcide aynı kayıt için `async_client.sync_client()` kullanın. Olay dinleyicileri doğrudan gönderimleri de görür. Yaşam döngüsü kancaları ilk kullanımda başlayan işlemlerde çalışır.
+
+```js
+async function preparedReply(provider) {
+  const off = provider.addHook({
+    before(message, ctx) { ctx.prompt = message.text.trim(); }
+  });
+  const logPart = event => console.log(event.partId);
+  provider.on("output.delta", logPart);
+  try {
+    return await provider.chats.ask(" Özet ").wait();
+  } finally {
+    provider.off("output.delta", logPart);
+    off();
+  }
+}
+```
+
+```rust
+use webaiprovider::{Client, OperationContext, OperationHook, Result};
+
+struct Prepare;
+impl OperationHook for Prepare {
+    fn before_send(&self, ctx: &mut OperationContext) -> Result<()> {
+        ctx.prompt = ctx.prompt.trim().to_owned();
+        Ok(())
+    }
+}
+
+fn prepared_reply(client: &Client) -> Result<()> {
+    let _hook = client.add_hook(Prepare);
+    let _events = client.on_event(|ev| println!("{:?}", ev.kind));
+    let op = client.chats().ask(" Özet ")?;
+    println!("{}", op.wait()?.text);
+    Ok(())
+}
+```
+
+| Özellik | Kapsam |
+| --- | --- |
+| Değiştirilebilir istek | İki SDK da kancaların düzenlediği metni, modeli ve çaba düzeyini gönderir. Özel üstveri yerelde kalır. Bağlam hesap bilgisi içermez. Rust'ta hazırlanan istek `op.context()` ile okunur. |
+| Geçmiş ve projeler | Etkin konuşma dalı, düz mesajlar, analiz ve sonuç kanallı iç içe diziler, satır biçiminde sayfalar ve dosya bilgileri desteklenir. `project.resources` ve `ProjectInfo::resources()` belge ve dosyaları kimliğe göre birleştirir. Node'da `project.refresh()` veriyi yeniler. Tanınmayan biçimler için ham sonuç kullanılabilir. |
+| Atıflar ve dosyalar | İç içe atıflar, dosya kimlikleri ve basit satır içi Markdown bağlantıları desteklenir. HTTP(S) bağlantıları kaynak, `sandbox:/mnt/data/` başvuruları dosya olarak gösterilir. Ayrıntı listeleri en fazla 128 öğe döndürür. Üstveri taraması sınırlıdır ve ham olaylar korunur. Bağlantıları kullanmadan önce doğrulayın. SDK otomatik indirme yapmaz. |
+| Kaynak olayları | İki SDK da başarılı işlemler için `chat.prepared`, `chat.updated`, `chat.deleted`, `chat.branched`, `chat.moved`, `project.created`, `project.updated`, `project.deleted`, `project.attachment.added` ve `project.attachment.removed` olaylarını yayımlar. Gönderimler ayrıca `chat.send.started` ve bir son durum olayı üretir. |
+| Genel dosya başvuruları | `response.fileReferences` ve `response.file_references()` iç içe olay üstverisinde HTTP(S) adresi, ileti kimliği, ad, ortam türü ve bayt sayısını arar. Yinelenen adresleri eler. Sınırlar 7 derinlik düzeyi, 2.048 düğüm ve 128 dosyadır. Sağlayıcıya özgü çözümleyiciler ve tam Markdown ayrıştırması bu görünümün kapsamı dışındadır. |
+
+### Kaynağa göre abonelikler ve çift yönlü ses
+
+Node abonelikten çıkış işlevi döndürür. Rust'ta dönen nesneyi abonelik süresince saklayın. İki SDK da özel koşulları ve uygulama olayları için `publish` çağrısını destekler. Kaynak kimliği sohbeti veya projeyi belirtir. İlişkili kimlik yeni dalı, hedef projeyi veya dosyayı gösterir. Koşullar kısa ve eşzamanlı olmalıdır. Node dinleyicileri sırayla çağırır, dönen Promise nesnelerini beklemez. Hatalar için filtreye `onError` ekleyebilirsiniz. Rust gönderim başlarken akış dinleyicilerinin listesini alır, dinleyici paniklerini yalıtır ve gönderici iş parçacığında çalışır. Bu iş parçacığını bekletmeyin. Olaylar SDK'nın yaptığı işlemlerle sınırlıdır. Başka istemcilerin uzaktan yaptığı değişiklikler gözlenmez.
+
+Node hazırlık kancası `{ ...ctx, prompt: "yeni" }` veya bu değeri döndüren bir Promise döndürebilir. Rust kancasında `*ctx = OperationContext { prompt: "yeni".into(), ..Default::default() }` kullanabilirsiniz. Sonraki kancalar yeni değerleri görür. Sohbet ve iptal belirteci ilk işleme bağlı kalır.
+
+Çift yönlü sesin varsayılan modu `finish()` sonrasında okuma için olayları saklar. Hemen tüketmek için `delivery: "callback"` ve eşzamanlı bir işleyici seçin. SDK 64 olaylık yerel kuyruktan aktardığı her olayı işleyici dönünce bırakır. Bu modda JS tekrar kuyruğu ve ek okuyucu iş parçacığı yoktur. Yineleyici kullanımı açıkça hata verir. Her yazmanın tamamlanmasını bekleyin. `finish()` kabul edilen olayların teslimini bekler. İşleyici hata fırlatır veya Promise döndürürse alt belirteç iptal edilir ve hata yazma ya da bitirme sırasında iletilir. Açık iptal öncesi kabul edilen olaylar teslim edilebilir. Olay boyutu ve işleyicinin sakladığı veriler uygulamanın sorumluluğundadır.
+
+```js
+async function transcribe(provider, chunks, consumeNow) {
+  const stream = await provider.audio.openStream({}, {
+    delivery: "callback",
+    onEvent(event) { consumeNow(event.text); }
+  });
+  try {
+    for await (const chunk of chunks) await stream.push(chunk);
+    return await stream.finish();
+  } finally {
+    await stream[Symbol.asyncDispose]();
+  }
+}
+
+function watchProject(provider, projectId) {
+  return provider.events.subscribe({
+    resourceId: projectId,
+    predicate: ev => ev.name.startsWith("project.")
+  }, ev => console.log(ev.name, ev.relatedId));
+}
+```
+
+```rust
+use webaiprovider::{Client, Subscription};
+
+fn watch_project(client: &Client, id: String) -> Subscription {
+    client.events().subscribe(
+        move |ev| ev.resource_id == id && ev.name.starts_with("project."),
+        |ev| println!("{} {:?}", ev.name, ev.related_id)
+    )
+}
+```
 
 ## Python Koleksiyon ve Zengin Mesaj Modelleri
 

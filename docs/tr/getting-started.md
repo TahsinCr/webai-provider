@@ -82,6 +82,10 @@ cargo test
 
 ### Node.js (`webai-provider` ve `@webai-provider/browser-auth`)
 
+3.2.0 sürümünde `cmake --install build/release --prefix "$PWD/target/local"` çekirdeğin başlıklarını ve kitaplıklarını yerel dizine kurar. `WP_CORE_LIB_DIR` için kurulan statik kitaplığın dizinini kullanın. Node eklentisi için Node ve libuv başlıkları gerekir. Derleme sonrasında `npm run test:offline` ile hesap kullanmadan SDK sözleşmelerini doğrulayın.
+
+npm 12 ile çevrimdışı kurulum için derlemeden sonra depo kökünde `npm run pack:local` çalıştırın. `target/npm-local/` altında oluşan platforma özel paketi Linux x64 tüketici projesinde `npm install --offline /tam/yol/webai-provider-3.2.0-linux-x64.tgz` komutuyla kurun. Bu yerel paket derlenmiş eklentiyi içerir, aynı sistem kitaplıklarını gerektirir ve kurulum betiği çalıştırmaz. Normal kaynak paketi ve CI paketlerinin davranışı değişmez.
+
 **Node.js 18+** ve `node-gyp` gerekir. Yerel eklentiler saf C99 Node-API (`wp_napi.c`) köprüsünü `libwebaiprovider` üzerine derler:
 
 Önce yerel kütüphaneleri derleyin. Depoda çalışırken `npm install` mevcut CMake `release` derlemesini kullanır. npm üzerinden kurulumda önce `WP_CORE_LIB_DIR` değerini aynı sürüme ait statik kütüphanelerin bulunduğu dizinin tam yoluna ayarlayın. Bağlayıcıları yeniden derlemek için `npm run build` kullanın. Doğrudan `node-gyp rebuild` çalıştırmak CMake çıktılarıyla birlikte `build/` dizinini siler.

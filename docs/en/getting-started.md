@@ -83,6 +83,10 @@ cargo test
 
 ### Node.js (`webai-provider` & `@webai-provider/browser-auth`)
 
+In 3.2.0, `cmake --install build/release --prefix "$PWD/target/local"` installs core headers and libraries locally. Point `WP_CORE_LIB_DIR` at the installed static library directory. The Node addon requires Node and libuv headers. After building, use `npm run test:offline` to verify SDK contracts without an account.
+
+For an offline installation with npm 12, run `npm run pack:local` from the checkout after building. Install the resulting host-specific tarball from `target/npm-local/` in your consuming project with `npm install --offline /absolute/path/to/webai-provider-3.2.0-linux-x64.tgz` on Linux x64. This private package includes the local addon, needs the same system libraries and runs no install scripts. Ordinary source packages and CI prebuilds retain their existing behavior.
+
 Requires **Node.js 18+** and `node-gyp`. Native addons compile pure C99 Node-API (`wp_napi.c`) bindings against `libwebaiprovider` (and `libwebaiprovider_browser_auth` for the add-on):
 
 Build the native libraries first. In a checkout, `npm install` reuses the CMake release build. When installing from npm, set `WP_CORE_LIB_DIR` to the absolute path of the matching static libraries before installing. To recompile the bindings, use `npm run build`. Running `node-gyp rebuild` directly deletes the entire `build/` directory, including the CMake output.

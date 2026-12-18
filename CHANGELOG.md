@@ -12,6 +12,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Added typed history and project resources, cross-project queries, inline artifacts, citation details and research polling. The English and Turkish API guides describe supported shapes and limits.
 - Added scoped SDK event subscriptions, replacement send contexts and generic HTTP(S) file references. Duplex audio can deliver events to a synchronous callback without retaining them for replay.
 - Added local response search and matching modes. Rust and Node preserve citation order, handle nested grounding chunks and read balanced inline Markdown links while skipping code spans and fenced blocks.
+- Added `npm run pack:local` to produce a host-specific private tarball that installs without lifecycle scripts.
 - CMake installs core headers and libraries. The public native ABI remains 1.0.0.
 
 ### Fixed

@@ -1,6 +1,6 @@
 [← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md) · [Next: 09 · Native Core Architecture →](native-core.md)
 
-# 08 · Multi-Language API Reference (v3.1.0)
+# 08 · Multi-Language API Reference (v3.2.0)
 
 Complete API reference organized by functional domain. Within every domain, interfaces are grouped consistently (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), followed by the optional **`browser-auth`** add-ons.
 
@@ -26,7 +26,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 
 ### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- **Versioning:** `WP_VERSION_STRING` (`"3.1.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Versioning:** `WP_VERSION_STRING` (`"3.2.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
 - **Views & Owned Buffers:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
 - **Allocator:** `wp_allocator_t` *(custom `alloc`, `realloc`, `free`, `userdata`)*
 - **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`
@@ -225,7 +225,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - **Sync:** `Client::from_cookies`, `verify_account()`, `ChatSendOptions<'a>` + `ChatSendBuilder` (`model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `project_id`, `attachment`, `attachments`), `client.chats()` (`prepare`, `send`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
 - **Async (runtime-agnostic):** `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()`:
   - `stream(prompt, &AsyncChatSendOptions) -> ChatStream` (`next().await`, `collect_text().await`, `finish().await`, `try_next()`, `cancel()`, `timing()`, auto-cancels on `Drop`)
-  - `prepare`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`
+  - `prepare`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`
 
 ### 4. Node.js (`webai-provider`)
 
@@ -237,6 +237,186 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 [Back to top](#contents)
 
 ---
+
+## Shared messages and resource queries
+
+The examples take an open client or provider. Each operation sends once, on first use. Replacing one output or thinking part leaves its siblings in first-seen order. Nonempty parts in each channel are joined with a newline. The original events and timing remain available.
+
+```rust
+use webaiprovider::{AsyncClient, Client, Result, StreamEventKind};
+
+fn blocking(client: &Client) -> Result<()> {
+    let chat = client.chats().chat("chat-id");
+    let op = chat.send("Summarize").operation()?;
+    let response = op.stream(|event| println!("{:?}", event.kind))?;
+    assert!(std::sync::Arc::ptr_eq(&response, &op.wait()?));
+    Ok(())
+}
+
+async fn asynchronous(client: &AsyncClient) -> Result<()> {
+    let project = client.projects().project("project-id");
+    let op = project.ask("Summarize")?;
+    let first = op.wait_for_timeout(
+        StreamEventKind::OutputDelta, std::time::Duration::from_secs(30)
+    ).await?;
+    let response = op.wait().await?;
+    println!("{first:?} {}", response.text);
+    Ok(())
+}
+```
+
+```js
+async function summarize(provider) {
+  const chat = await provider.chats.find("Notes", { exact: true, limit: 1 });
+  if (!chat) return null;
+  const operation = chat.ask("Summarize").addHook({
+    onFinally(state) { console.log(state); }
+  });
+  try {
+    for await (const event of operation) console.log(event.kind);
+    return await operation.wait();
+  } finally {
+    operation.cancel();
+  }
+}
+```
+
+| Python concept | Rust | Node.js |
+| --- | --- | --- |
+| `Chat.ask` and `MessageOperation` | `chat.ask(text)?` or `send(text).operation()?`. Blocking `stream(callback)` runs on the first caller's thread. `AsyncMessageOperation` provides `stream().next().await` and `wait_for(kind).await`. | `chat.ask(text, options)` or `chat.responses.create(text, options)`. Use `start()`, `wait()`, `stream()` or `waitFor(kind, { after, timeoutMs, signal })`. The offset is an exclusive zero-based event index. |
+| Message history and actions | `chat.responses()?` returns a snapshot. `messages` includes both roles. `list()` iterates assistant replies. Use `get(id)`, then `message.edit(&chat, text)?` or `retry(&chat)?`. Async variants use `edit_async` and `retry_async`. | `chat.messages` reads the current snapshot. `chat.responses.history()` fetches fresh history. A bound message supports `edit` and `retry` with a remote ID. `responses.list()` contains completed local operations. `delete(message)` discards an unsent draft. `clear()` releases finished operations from local history. |
+| Chat and project collections | `client.chats().list(100)?` and `client.projects().list(100)?` follow cursors up to the limit. Use standard iterator queries on the returned vectors. Async methods accept the same arguments. | `provider.chats`, `provider.projects` and `project.chats` keep one-page `list()` and add `iterate`, `all`, `first`, `last`, `single`, `find` and `search`. Defaults are 50 matches and 50 rows per page. `single` reads up to two matches and rejects ambiguity. |
+| Project resources | `client.projects().project(id)` binds `get`, `rename`, `set_instructions`, `chats(limit)`, `ask`, `attachments`, `upload`, `delete_attachment` and `delete`. | A project exposes `ask`, `rename`, `setInstructions`, `chats`, `attachments`, `update` and `delete`. |
+
+Use `response.parts()` in Rust or `response.parts` in Node.js to read text, thinking and tool parts in order. Rust `response.retry(&chat)?` and `response.branch(&chat)?` take a chat handle. Their async counterparts are `retry_async` and `branch_async`. Node.js binds `response.retry()` and `response.branch()` when a chat ID is available. Edit and retry also remain available on chat handles and send builders.
+
+A missing stage yields `None` or `null` after success. Errors propagate to waiters and cursors after buffered events. Dropping one async waiter or closing one iterator leaves other observers running. Use `cancel()` to stop the shared send. The last Rust async owner cancels unfinished work. Node's `provider.close()` cancels its running operations. Shared operations retain the event history for replay. Use the existing low-level stream APIs for incremental consumption without replay.
+
+### Operation hooks, stage deadlines and streaming
+
+Register callbacks before the first waiter. Rust accepts `op.add_hook(hook)?` for a type implementing `OperationHook`. Node.js accepts `op.addHook({ before, onEvent, onSuccess, onError, onCancelled, onFinally })` and awaits asynchronous callbacks in order. Rust uses the corresponding snake_case methods on the sending thread. A failing before hook prevents dispatch. Later hook failures are recorded in `hook_errors()` or `hookErrors`. Waiting on an operation inside its own callback fails immediately. Keep hooks short and avoid capturing a strong reference to an unstarted Rust operation.
+
+A blocking Rust stage wait needs a thread scope so the borrowed client stays alive. `op.wait_for(scope, kind, timeout)` starts one scoped worker. The timeout only ends that wait. Exiting the scope joins the worker, so call `op.cancel()` if abandoning an unfinished send. Regular `wait()` and `stream(callback)` still use the caller's thread on first use. The async variant is `op.wait_for_timeout(kind, duration).await`. Timed async waits occupy a worker until completion, timeout or detachment.
+
+Rust `send(text).stream_bounded(nonzero_capacity)` on an async handle limits unread events by pausing the producer. Drain, cancel or drop the stream to release it. The existing `stream()` remains unbounded. Node 3.2.0 chat and batch transcription iterators pause the producer at 64 unread events across the native and JS queues. Reading 16 events returns 16 slots. The worker never occupies the shared libuv pool while waiting for a reader.
+
+### Collections, artifacts and research
+
+- Rust `chats().list_with_projects(limit)` traverses pages serially. Node `chats.allWithProjects({ limit, projectLimit, pageSize, concurrency, signal })` processes up to four project lists concurrently. Both keep top-level order, merge duplicate IDs with project data and default to scanning at most `max(4, limit)` projects. Node defaults to 50 chat results. Repeated cursors and page counts above 500 in the aggregate query raise errors. Stopping traversal prevents later requests. An in-flight native list call runs to completion.
+- Read normalized `source_details()` and `artifact_details()` in Rust or `sourceDetails` and `artifactDetails` in Node. The original event arrays remain intact. `read_bytes()` and `read_text()` in Rust and `readBytes()` and `readText()` in Node use inline content only. `save(path)` requires an explicit, unused path. Remote resources require a separate chat download.
+- Use `response.research_session()` or `response.research` to obtain a snapshot. Rust `research().wait(session, interval, timeout, token)` and Node `research.wait(session, { intervalMs, timeoutMs, signal })` poll only planning and running sessions. They return at approval, pause or terminal status. Approval and remote cancellation remain explicit calls. Rust checks deadlines between requests and uses the existing transport timeout for an active request. Node signals the active request when the deadline expires.
+
+### Local queries and inline references
+
+Node `chat.responses` searches completed local replies by text or message ID. Use `list({ predicate, limit })`, `get(id)`, `first`, `last`, `single`, `find` or `search`. Call `history()` separately for remote messages. For response, chat and project searches choose at most one of `exact`, `startsWith` or `endsWith`. With `find`, `last` selects the last match within the query limit, and `single` checks for ambiguity. Rust `Responses::search` yields assistant messages in history order. `single(predicate)` rejects ambiguous results. Matching uses Unicode lowercase, which can differ from Python case folding.
+
+```rust
+use webaiprovider::{MatchMode, Responses};
+
+fn recent(history: &Responses) -> Option<&str> {
+    history.search("report", MatchMode::StartsWith)
+        .next_back().map(|message| message.text.as_str())
+}
+```
+
+```js
+function recent(chat) {
+  return chat.responses.find("report", { startsWith: true, last: true });
+}
+```
+
+Python's generic source reader processes structured citations. Its Markdown file reader requires an explicit rule. Rust and Node also scan the final assembled output for inline links and images. Structured references take precedence, then unique links follow text order. Supported cases include nested labels, escaped punctuation, balanced parentheses, angle-delimited targets without spaces and optional titles. Single-line inline code and fenced code blocks are skipped. The scanner does not resolve reference definitions, multiline links or HTML. It accepts up to 16 nested parentheses in a target. Labels are cleaned and limited to 200 characters. A link without a label uses the URL or decoded sandbox filename. No link is opened.
+
+### 3.2.0 migration and scope
+
+Rebuild the Node addon and link the matching core. The C ABI stays at 1.0.0 and existing immediate sends keep their original return types. Use `ask` for a lazy send. An iterator limits unread **events**, so a single large payload may still be expensive. Each bounded Node iterator owns one native thread per running stream. Finish iteration or use `return()`, an abort signal or client close. Callback sends use a separate path. The live duplex `audio.openStream()` permits writing all input before reading events. Its default queue remains unbounded to avoid blocking a writer waiting for `finish()`. Drain live events concurrently. For complete audio buffers use `provider.audio.transcribeStream()` to get a bounded iterator. Shared operations keep replay history until released.
+
+Provider and chat hooks in Node run before operation hooks. Each registration returns an unsubscribe function. Rust captures client hooks when the operation is created. Keep the returned guard alive while creating operations that should receive the hook. Use `async_client.sync_client()` for the same client-wide registration. Event listeners observe chat sends, including immediate sends. Lifecycle hooks apply to lazy operations.
+
+```js
+async function preparedReply(provider) {
+  const off = provider.addHook({
+    before(message, ctx) { ctx.prompt = message.text.trim(); }
+  });
+  const logPart = event => console.log(event.partId);
+  provider.on("output.delta", logPart);
+  try {
+    return await provider.chats.ask(" Summary ").wait();
+  } finally {
+    provider.off("output.delta", logPart);
+    off();
+  }
+}
+```
+
+```rust
+use webaiprovider::{Client, OperationContext, OperationHook, Result};
+
+struct Prepare;
+impl OperationHook for Prepare {
+    fn before_send(&self, ctx: &mut OperationContext) -> Result<()> {
+        ctx.prompt = ctx.prompt.trim().to_owned();
+        Ok(())
+    }
+}
+
+fn prepared_reply(client: &Client) -> Result<()> {
+    let _hook = client.add_hook(Prepare);
+    let _events = client.on_event(|ev| println!("{:?}", ev.kind));
+    let op = client.chats().ask(" Summary ")?;
+    println!("{}", op.wait()?.text);
+    Ok(())
+}
+```
+
+| Capability | Coverage |
+| --- | --- |
+| Mutable request | Both SDKs use the final prompt, model and effort. Custom metadata stays local. The context exposes no account data. Rust keeps the prepared request in `op.context()`. |
+| History and projects | Both read active conversation branches, flat messages, nested turn arrays with analysis and final channels, row-based pages and file metadata. `project.resources` and `ProjectInfo::resources()` merge docs and files by ID. Node `project.refresh()` reloads the snapshot. Use the raw result for unrecognized formats. |
+| Citations and files | Both support nested citations, file IDs and simple inline Markdown links. HTTP(S) links become sources and `sandbox:/mnt/data/` references become artifacts. The normalized views limit each result to 128 items and bound metadata traversal. Raw events remain available. Treat links as untrusted references. No automatic retrieval occurs. |
+| Resource events | Both SDKs publish successful `chat.prepared`, `chat.updated`, `chat.deleted`, `chat.branched`, `chat.moved`, `project.created`, `project.updated`, `project.deleted`, `project.attachment.added` and `project.attachment.removed` events. Chat sends also publish `chat.send.started` and a terminal event. |
+| Generic file references | `response.fileReferences` and `response.file_references()` inspect nested event metadata for HTTP(S) targets, owner IDs, names, media types and byte counts. They deduplicate URLs and stop at depth 7, 2,048 visited nodes or 128 files. Provider-specific target resolvers and full Markdown parsing are outside this view. |
+
+### Scoped subscriptions and duplex audio
+
+Node returns an unsubscribe function. Rust returns a guard. Keep it alive for as long as you need the subscription. Both support custom predicates and `publish` for application events. A resource ID scopes a chat or project, and the related ID identifies the branch, destination project or file. Use short synchronous predicates. Node invokes listeners in order without awaiting their promises and accepts `onError` in the filter. Rust isolates listener panics, takes a stream subscriber snapshot at dispatch and invokes the listeners on the sender thread. Avoid blocking that thread. These envelopes cover SDK actions with known identifiers. They cannot observe remote changes made by other clients.
+
+Node preparation hooks can return `{ ...ctx, prompt: "new" }` or an equivalent promise. Rust hooks may assign `*ctx = OperationContext { prompt: "new".into(), ..Default::default() }`. Later hooks see the replacement. The chat binding and cancellation token stay attached to the original operation.
+
+The default duplex mode retains events for iteration after `finish()`. To consume immediately, select `delivery: "callback"` with a synchronous handler. Each event crosses the existing 64-slot native queue, then the SDK releases it. This mode has no JS replay queue or extra reader thread. Iteration fails explicitly. Await writes in order. `finish()` drains accepted events. A throwing or promise-returning handler cancels the child token and surfaces the error on a write or finish. Explicit cancellation may deliver the accepted prefix. Payload size and any data kept by the handler remain the application's responsibility.
+
+```js
+async function transcribe(provider, chunks, consumeNow) {
+  const stream = await provider.audio.openStream({}, {
+    delivery: "callback",
+    onEvent(event) { consumeNow(event.text); }
+  });
+  try {
+    for await (const chunk of chunks) await stream.push(chunk);
+    return await stream.finish();
+  } finally {
+    await stream[Symbol.asyncDispose]();
+  }
+}
+
+function watchProject(provider, projectId) {
+  return provider.events.subscribe({
+    resourceId: projectId,
+    predicate: ev => ev.name.startsWith("project.")
+  }, ev => console.log(ev.name, ev.relatedId));
+}
+```
+
+```rust
+use webaiprovider::{Client, Subscription};
+
+fn watch_project(client: &Client, id: String) -> Subscription {
+    client.events().subscribe(
+        move |ev| ev.resource_id == id && ev.name.starts_with("project."),
+        |ev| println!("{} {:?}", ev.name, ev.related_id)
+    )
+}
+```
 
 ## Python Collection & Rich Message Models
 
