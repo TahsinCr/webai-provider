@@ -55,6 +55,7 @@ private:
 
 // SSRF IP validation & DNS pinning resolver with bounded TTL cache.
 bool is_ip_literal(std::string_view hostname) noexcept;
+bool has_ipv6_connectivity() noexcept;
 wp_status_t validate_ip_address(
     std::string_view ip_str,
     std::string_view hostname,

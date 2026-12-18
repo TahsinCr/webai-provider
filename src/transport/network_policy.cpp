@@ -1,8 +1,10 @@
 #include "transport/network_policy.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -14,6 +16,7 @@
 #  include <netdb.h>
 #  include <netinet/in.h>
 #  include <sys/socket.h>
+#  include <unistd.h>
 #endif
 
 #include "concurrency/bounded_cache.hpp"
@@ -414,6 +417,46 @@ wp_status_t validate_ip_address(
     return set_error(err, WP_ERR_INVALID_ARG, "Invalid network address");
 }
 
+bool has_ipv6_connectivity() noexcept {
+    static std::atomic<std::int64_t> cached_until_ns{0};
+    static std::atomic<bool> cached_value{false};
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()
+    )
+                            .count();
+    if (now_ns < cached_until_ns.load(std::memory_order_acquire)) {
+        return cached_value.load(std::memory_order_acquire);
+    }
+
+    bool ok = false;
+#ifdef _WIN32
+    SOCKET sock = ::socket(AF_INET6, SOCK_DGRAM, 0);
+    if (sock != INVALID_SOCKET) {
+        sockaddr_in6 addr{};
+        addr.sin6_family = AF_INET6;
+        addr.sin6_port = htons(53);
+        if (::inet_pton(AF_INET6, "2001:4860:4860::8888", &addr.sin6_addr) == 1) {
+            ok = (::connect(sock, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0);
+        }
+        ::closesocket(sock);
+    }
+#else
+    int sock = ::socket(AF_INET6, SOCK_DGRAM, 0);
+    if (sock >= 0) {
+        sockaddr_in6 addr{};
+        addr.sin6_family = AF_INET6;
+        addr.sin6_port = htons(53);
+        if (::inet_pton(AF_INET6, "2001:4860:4860::8888", &addr.sin6_addr) == 1) {
+            ok = (::connect(sock, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0);
+        }
+        ::close(sock);
+    }
+#endif
+    cached_value.store(ok, std::memory_order_release);
+    cached_until_ns.store(now_ns + 60'000'000'000LL, std::memory_order_release);
+    return ok;
+}
+
 wp_status_t resolve_and_pin_host(
     std::string_view hostname,
     std::uint16_t port,
@@ -434,7 +477,10 @@ wp_status_t resolve_and_pin_host(
         return rc;
     }
 
-    const std::string key = dns_cache_key(clean_host, port, use_ipv6);
+    const bool is_local = (lowercase_ascii(clean_host) == "localhost");
+    const bool effective_ipv6 = use_ipv6 && (is_local || has_ipv6_connectivity());
+
+    const std::string key = dns_cache_key(clean_host, port, effective_ipv6);
     if (auto cached = dns_cache().get(key)) {
         for (const std::string &ip : *cached) {
             if (validate_ip_address(ip, clean_host, allow_private_ips, err) != WP_OK) {
@@ -446,8 +492,13 @@ wp_status_t resolve_and_pin_host(
     }
 
     struct addrinfo hints{};
-    hints.ai_family = use_ipv6 ? AF_UNSPEC : AF_INET;
+    hints.ai_family = effective_ipv6 ? AF_UNSPEC : AF_INET;
     hints.ai_socktype = SOCK_STREAM;
+#ifdef AI_ADDRCONFIG
+    if (effective_ipv6) {
+        hints.ai_flags = AI_ADDRCONFIG;
+    }
+#endif
 
     struct addrinfo *res = nullptr;
     std::string port_str = std::to_string(port);

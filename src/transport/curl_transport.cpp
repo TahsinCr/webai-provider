@@ -380,7 +380,8 @@ wp_status_t execute_curl_transfer(
             curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
             curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 0L);
         }
-        if (!transport->config.allow_ipv6) {
+        if (!transport->config.allow_ipv6 ||
+            (!is_ip_literal(host) && host != "localhost" && !has_ipv6_connectivity())) {
             curl_easy_setopt(easy, CURLOPT_IPRESOLVE, static_cast<long>(CURL_IPRESOLVE_V4));
         }
         if (!transport->proxy_url.empty()) {
@@ -414,12 +415,20 @@ wp_status_t execute_curl_transfer(
 
         HeaderSlistGuard hdr_slist;
         bool has_expect = false;
+        bool has_ua = false;
         for (const auto &[k, v] : req_headers) {
             if (iequals_ascii(k, "expect")) has_expect = true;
+            if (iequals_ascii(k, "user-agent")) has_ua = true;
             hdr_slist.append(k + ": " + v);
         }
         if (!has_expect) {
             hdr_slist.append("Expect:");
+        }
+        if (!has_ua && transport->impersonate_profile.empty()) {
+            hdr_slist.append(
+                "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+            );
         }
         if (hdr_slist.head != nullptr) {
             curl_easy_setopt(easy, CURLOPT_HTTPHEADER, hdr_slist.head);
