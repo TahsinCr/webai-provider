@@ -329,9 +329,7 @@ def main() -> int:
         print("\nLive API checks incomplete because cleanup is pending.", file=sys.stderr)
         return 2
     if any(item.has_skips for item in outcomes):
-        print(
-            "\nLive API checks completed with skipped scenarios (partial verification only)."
-        )
+        print("\nLive API checks completed with skipped scenarios (partial verification only).")
         return 0
     print("\nAll live scenarios passed without skips.")
     return 0
