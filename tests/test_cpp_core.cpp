@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -97,7 +99,7 @@ void test_cpp_raii_wrapper() {
     wp_client_options_init(&cli_opts);
     cli_opts.custom_transport = &vtable;
 
-    auto cli_res = wp::Client::create(rt, acc, &cli_opts);
+    auto cli_res = wp::ChatGPTWebAIProvider::create(rt, acc, &cli_opts);
     assert(cli_res.has_value());
     auto cli = std::move(cli_res).value();
     assert(cli.lifecycle_state() == WP_LIFECYCLE_CREATED);
@@ -105,9 +107,184 @@ void test_cpp_raii_wrapper() {
     assert(cli.open().has_value());
     assert(mock_calls == 1);
     assert(cli.lifecycle_state() == WP_LIFECYCLE_OPEN);
-    assert(cli.audio().limits().value().find("chatgpt") != std::string::npos);
+    assert(cli.audio().limits_json().value().find("chatgpt") != std::string::npos);
     assert(cli.close().has_value());
     assert(cli.lifecycle_state() == WP_LIFECYCLE_CLOSED);
+
+    // Generic WebAIProvider + concrete provider mismatch guard
+    auto gen_res = wp::WebAIProvider<>::create(rt, acc, &cli_opts);
+    assert(gen_res.has_value());
+    auto mismatch = wp::ClaudeWebAIProvider::create(rt, acc, &cli_opts);
+    assert(!mismatch.has_value() && mismatch.error().status == WP_ERR_INVALID_ARG);
+}
+
+template <typename P>
+concept CanBranch = requires(wp::Chat<P> c) { c.branch("m1"); };
+template <typename P>
+concept CanMoveTo = requires(wp::Chat<P> c) { c.move_to("p1"); };
+template <typename P>
+concept HasMemoryShareCreate = requires(wp::ProjectsCollection<P> ps) {
+    ps.create("n", "i", false);
+};
+template <typename P>
+concept HasNotebooks = requires(wp::WebAIProvider<P> p) { p.notebooks(); };
+template <typename P>
+concept HasResearch = requires(wp::WebAIProvider<P> p) { p.research(); };
+
+static_assert(CanBranch<wp::ChatGPT>);
+static_assert(!CanBranch<wp::Claude>);
+static_assert(CanBranch<wp::Gemini>);
+static_assert(!CanBranch<wp::Grok>);
+static_assert(CanBranch<wp::GenericProvider>);
+
+static_assert(CanMoveTo<wp::ChatGPT>);
+static_assert(CanMoveTo<wp::Claude>);
+static_assert(!CanMoveTo<wp::Gemini>);
+static_assert(CanMoveTo<wp::Grok>);
+
+static_assert(HasMemoryShareCreate<wp::ChatGPT>);
+static_assert(!HasMemoryShareCreate<wp::Claude>);
+static_assert(!HasMemoryShareCreate<wp::Gemini>);
+static_assert(!HasMemoryShareCreate<wp::Grok>);
+
+static_assert(!HasNotebooks<wp::ChatGPT>);
+static_assert(HasNotebooks<wp::Gemini>);
+static_assert(HasResearch<wp::ChatGPT>);
+static_assert(!HasResearch<wp::Claude>);
+static_assert(HasResearch<wp::Gemini>);
+static_assert(!HasResearch<wp::Grok>);
+
+void test_event_bus() {
+    wp::EventBus bus(wp::ErrorPolicy::Isolate);
+    int all_hits = 0;
+    int chat_hits = 0;
+    int once_hits = 0;
+    int err_hits = 0;
+    bus.set_error_handler([&](const wp::EventEnvelope &, std::exception_ptr) { ++err_hits; });
+
+    wp::ScopedSubscription scoped(bus.subscribe("*", [&](const wp::EventEnvelope &) { ++all_hits; }));
+    auto sub_chat = bus.subscribe("chat.*", [&](const wp::EventEnvelope &) { ++chat_hits; });
+    auto sub_throw = bus.subscribe("chat.renamed", [&](const wp::EventEnvelope &) {
+        throw std::runtime_error("isolated boom");
+    });
+    auto sub_once = bus.once("chat.renamed", [&](const wp::EventEnvelope &) { ++once_hits; });
+    assert(bus.subscriber_count() == 4);
+
+    // Reentrant subscribe/unsubscribe during publish must not deadlock.
+    auto sub_reentrant = bus.subscribe("reentrant.test", [&](const wp::EventEnvelope &) {
+        auto tmp = bus.subscribe("other", [](const wp::EventEnvelope &) {});
+        tmp.unsubscribe();
+    });
+
+    auto env = bus.make_envelope("chat.renamed", "chatgpt", "acc-1", "chat-1", "op-1");
+    assert(env.sequence >= 1 && env.timestamp_ms > 0);
+    assert(bus.publish(env) == 4);
+    assert(all_hits == 1 && chat_hits == 1 && once_hits == 1 && err_hits == 1);
+    assert(!sub_once.active());
+
+    assert(bus.publish(bus.make_envelope("chat.deleted", "chatgpt")) == 2);
+    assert(all_hits == 2 && chat_hits == 2 && once_hits == 1);
+
+    assert(bus.publish(bus.make_envelope("reentrant.test", "chatgpt")) == 2);
+    sub_reentrant.unsubscribe();
+    sub_throw.unsubscribe();
+    sub_chat.unsubscribe();
+    scoped.reset();
+    assert(bus.subscriber_count() == 0);
+
+    // Concurrent publish/subscribe stress under ASan
+    std::atomic<int> mt_hits{0};
+    auto s1 = bus.subscribe("mt.*", [&](const wp::EventEnvelope &) { mt_hits.fetch_add(1); });
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&]() {
+            for (int i = 0; i < 20; ++i) {
+                auto tmp = bus.subscribe("mt.ping", [](const wp::EventEnvelope &) {});
+                bus.publish(bus.make_envelope("mt.ping", "grok"));
+                tmp.unsubscribe();
+            }
+        });
+    }
+    for (auto &th : threads) th.join();
+    assert(mt_hits.load() == 80);
+    s1.unsubscribe();
+
+    bus.clear();
+    bus.close();
+    assert(bus.is_closed());
+    assert(bus.publish(bus.make_envelope("chat.renamed", "chatgpt")) == 0);
+
+    wp::EventBus raise_bus(wp::ErrorPolicy::Raise);
+    (void)raise_bus.subscribe("boom", [](const wp::EventEnvelope &) {
+        throw std::runtime_error("propagated");
+    });
+    bool threw = false;
+    try {
+        raise_bus.publish(raise_bus.make_envelope("boom", "grok"));
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    assert(threw);
+}
+
+void test_static_models_and_sdk_helpers() {
+    static_assert(wp::ChatGPTModels::GPT_6_2_THINKING.id == "gpt-6-2-thinking");
+    static_assert(wp::GPT62ThinkingEfforts::HIGH.id == "extended");
+    static_assert(wp::ClaudeModels::SONNET_5.default_effort_id == "medium:auto");
+    static_assert(wp::GeminiModels::HYDROGEN.efforts.size() == 3);
+    static_assert(wp::GrokModels::GROK_3.id == "fast");
+
+    assert(wp::ChatGPTModels::all().size() == 9);
+    assert(wp::ClaudeModels::all().size() == 13);
+    assert(wp::GeminiModels::all().size() == 3);
+    assert(wp::GrokModels::all().size() == 4);
+
+    assert(wp::ChatGPTModels::find("gpt-6-2-thinking", WP_MATCH_EXACT, true).value().has_value());
+    assert(!wp::ChatGPTModels::find("gpt-6", WP_MATCH_CONTAINS, true).has_value());
+    assert(wp::ClaudeModels::search("opus").size() == 6);
+
+    auto rt = wp::Runtime::create().value();
+    auto mem_store = wp::CredentialStore::memory(rt).value();
+    assert(mem_store.save("acc-1", R"({"ok":true})").has_value());
+    assert(mem_store.load("acc-1").value().find("ok") != std::string::npos);
+    assert(mem_store.list_keys().value().size() == 1);
+    assert(mem_store.remove("acc-1").has_value());
+    assert(mem_store.list_keys().value().empty());
+
+    const std::filesystem::path store_path =
+        std::filesystem::temp_directory_path() /
+        ("wp_cpp_store_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::error_code ec;
+    std::filesystem::remove(store_path, ec);
+    {
+        auto fstore = wp::CredentialStore::file(rt, store_path.string()).value();
+        assert(fstore.save("acc-file", R"({"provider":"grok"})").has_value());
+        assert(fstore.load("acc-file").value().find("grok") != std::string::npos);
+    }
+    std::filesystem::remove(store_path, ec);
+
+    auto links = wp::Details::scan_markdown_links("See [Docs](https://example.com) and `skip`").value();
+    assert(links.size() == 1 && links[0].url == "https://example.com");
+
+    // 44-byte WAV header + 4 bytes (2 PCM16 mono samples @ 16kHz)
+    std::vector<std::uint8_t> wav(48, 0);
+    std::memcpy(wav.data(), "RIFF", 4);
+    wav[4] = 40;
+    std::memcpy(wav.data() + 8, "WAVEfmt ", 8);
+    wav[16] = 16;  // PCM chunk size
+    wav[20] = 1;   // PCM format
+    wav[22] = 1;   // 1 channel
+    wav[24] = 0x80; wav[25] = 0x3E;  // 16000 Hz
+    wav[28] = 0x00; wav[29] = 0x7D;  // byte rate 32000
+    wav[32] = 2;   // block align
+    wav[34] = 16;  // bits per sample
+    std::memcpy(wav.data() + 36, "data", 4);
+    wav[40] = 4;   // 4 bytes PCM data
+    auto insp = wp::Audio::inspect(wav, "sample.wav").value();
+    assert(insp.format == "wav");
+    assert(insp.sample_rate_hz == 16000);
+    assert(insp.channels == 1);
 }
 
 void test_state_machines() {
@@ -716,6 +893,8 @@ int main() {
     test_frame_decoder_edge_cases();
     test_contract_fixtures();
     test_timing_and_cookie_fingerprints();
+    test_event_bus();
+    test_static_models_and_sdk_helpers();
     std::cout << "All C++20 core tests passed." << std::endl;
     return 0;
 }

@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cctype>
@@ -245,6 +246,10 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
             return {200, "application/json", R"({"items":[{"id":"proj-1","title":"Workspace"}]})"};
         }
         if (req.method == "POST" && req.path == "/backend-api/projects") {
+            if (req.body.find("\"name\":\"Private Project\"") != std::string::npos) {
+                assert(req.body.find("\"memory_scope\":\"project_only\"") != std::string::npos);
+                return {200, "application/json", R"({"resource":{"id":"proj-priv","name":"Private Project"}})"};
+            }
             assert(req.body.find("\"memory_scope\":\"global\"") != std::string::npos);
             return {200, "application/json", R"({"resource":{"id":"proj-new","name":"Created Project"}})"};
         }
@@ -358,7 +363,11 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
                    .value();
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
-    auto cli = wp::Client::create(rt, acc, &opts).value();
+    auto cli = wp::ChatGPTWebAIProvider::create(rt, acc, &opts).value();
+    std::vector<std::string> observed_events;
+    auto sub = cli.events().subscribe([&](const wp::EventEnvelope &env) {
+        observed_events.push_back(env.event);
+    });
     assert(cli.has_capability(WP_CAP_CHAT));
     assert(cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.has_capability(WP_CAP_WEB_SEARCH));
@@ -367,30 +376,38 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(cli.has_capability(WP_CAP_TRANSCRIBE));
     assert(cli.open().has_value());
 
-    // Cache + SingleFlight
-    auto m1 = cli.models().list(false).value();
+    // Cache + SingleFlight + ModelCatalog queries
+    auto m1 = cli.models().list_json(false).value();
     assert(m1.find("gpt-5") != std::string::npos);
     assert(models_hits.load() == 1);
-    auto m2 = cli.models().list(false).value();
+    auto m2 = cli.models().list_json(false).value();
     assert(m2 == m1);
     assert(models_hits.load() == 1);
-    auto m3 = cli.models().list(true).value();
+    auto mlist = cli.models().list(false).value();
+    assert(!mlist.empty() && mlist[0].id == "gpt-5");
+    assert(cli.models().find("gpt-5").value().has_value());
+    assert(cli.models().resolve(wp::ChatGPTModels::GPT_6_2_THINKING).value().model_id == "gpt-6-2-thinking");
+    auto m3 = cli.models().list_json(true).value();
     assert(models_hits.load() == 2);
-    auto failed = cli.models().list(true);
+    auto failed = cli.models().list_json(true);
     assert(!failed.has_value() && failed.error().status == WP_ERR_RATE_LIMITED);
     assert(failed.error().http_status == 429 && failed.error().message_submitted == WP_TRISTATE_FALSE);
-    assert(cli.models().list(false).value() == m3 && models_hits.load() == 3);
+    assert(cli.models().list_json(false).value() == m3 && models_hits.load() == 3);
 
-    // CRUD + Branch + Projects + Audio Limits
-    assert(cli.chats().list_page().value().find("gpt-c1") != std::string::npos);
-    assert(cli.chats().get("gpt-c1").value().find("Chat 1") != std::string::npos);
+    // CRUD + Branch + Projects (including memory_share=false) + Audio Limits + list_with_projects
+    assert(cli.chats().list_page().value().raw_json.find("gpt-c1") != std::string::npos);
+    assert(cli.chats().find("Chat 1").value().has_value());
+    auto with_proj = cli.chats().list_with_projects().value();
+    assert(!with_proj.empty());
+    assert(cli.chats().get("gpt-c1").value().title() == "Chat 1");
     assert(cli.chats().rename("gpt-c1", "Renamed").has_value());
     assert(cli.chats().remove("gpt-c1").has_value());
-    assert(cli.chats().branch("gpt-c1", "msg-99").value().find("msg-99") != std::string::npos);
-    assert(cli.projects().list_page().value().find("proj-1") != std::string::npos);
-    assert(cli.projects().create("Created Project", "Be concise").value().find("proj-new") != std::string::npos);
-    assert(cli.projects().get("proj-new").value().find("Created Project") != std::string::npos);
-    assert(cli.projects().update("proj-new", "Updated Project").value().find("Updated Project") != std::string::npos);
+    assert(cli.chats().branch("gpt-c1", "msg-99").value().raw_json().find("msg-99") != std::string::npos);
+    assert(cli.projects().list_page().value().raw_json.find("proj-1") != std::string::npos);
+    assert(cli.projects().create("Created Project", "Be concise").value().id() == "proj-new");
+    assert(cli.projects().create("Private Project", "Secret", false).value().id() == "proj-priv");
+    assert(cli.projects().get("proj-new").value().name() == "Created Project");
+    assert(cli.projects().update("proj-new", "Updated Project").value().name() == "Updated Project");
     assert(cli.chats().move_to_project("gpt-c1", "proj-new").has_value());
     const std::string att_data = "hello-attachment";
     assert(
@@ -413,11 +430,21 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(dl.has_value());
     assert(std::string(dl.value().bytes.begin(), dl.value().bytes.end()) == "downloaded-payload");
     assert(dl.value().mime_type.find("text/plain") != std::string::npos);
-    assert(cli.audio().limits().value().find("24000") != std::string::npos);
+    auto audio_lim = cli.audio().limits().value();
+    assert(audio_lim.default_sample_rate == 24000);
+    assert(cli.audio().limits_json().value().find("24000") != std::string::npos);
     assert(cli.verify_account().value().find("tok-gpt") != std::string::npos);
     assert(cli.chats().prepare("gpt-c1").value().find("gpt-c1") != std::string::npos);
     assert(cli.projects().list_chats("proj-1").value().find("Proj Chat") != std::string::npos);
     assert(cli.projects().options().value().find("instructions") != std::string::npos);
+
+    // Typed blocking ask() via OperationEngine
+    auto ask_resp = cli.ask("Hello ChatGPT via ask", {}, "gpt-5").value();
+    assert(ask_resp.done);
+    assert(ask_resp.thinking == "Let me inspect the query.");
+    assert(ask_resp.text == "Hello native world!");
+    assert(!ask_resp.parts.empty());
+    assert(!ask_resp.sources.empty());
 
     // Research start / approve / poll
     auto rstart = cli.research().start("Deep topic").value();
@@ -428,19 +455,19 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     // Attachment + project_id + image tool via send_with_options
     {
         const std::string inline_bytes = "hello-inline";
-        wp_attachment_input_t att{};
-        att.name = wp_str_view_t{"hello.txt", 9};
-        att.mime_type = wp_str_view_t{"text/plain", 10};
-        att.data = reinterpret_cast<const std::uint8_t *>(inline_bytes.data());
-        att.data_len = inline_bytes.size();
+        wp::AttachmentInput att;
+        att.name = "hello.txt";
+        att.mime_type = "text/plain";
+        att.data.assign(
+            reinterpret_cast<const std::uint8_t *>(inline_bytes.data()),
+            reinterpret_cast<const std::uint8_t *>(inline_bytes.data()) + inline_bytes.size()
+        );
 
-        wp_chat_send_options_t sopts{};
-        wp_chat_send_options_init(&sopts);
-        sopts.prompt = wp_str_view_t{"Draw diagram", 12};
-        sopts.tool = WP_TOOL_IMAGE_GENERATION;
-        sopts.project_id = wp_str_view_t{"proj-1", 6};
-        sopts.attachments = &att;
-        sopts.attachment_count = 1;
+        wp::SendOptions sopts;
+        sopts.prompt = "Draw diagram";
+        sopts.with_tool(wp::ImageGenerationTool{});
+        sopts.project_id = "proj-1";
+        sopts.attachments.push_back(std::move(att));
         assert(cli.chats().send_with_options(sopts, [](const wp::StreamEvent &) { return true; }).has_value());
     }
 
@@ -556,6 +583,15 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(e_rl.error().status == WP_ERR_RATE_LIMITED);
 
     assert(cli.close().has_value());
+    sub.unsubscribe();
+    auto has_ev = [&](std::string_view ev) {
+        return std::find(observed_events.begin(), observed_events.end(), ev) != observed_events.end();
+    };
+    assert(has_ev("provider.opened"));
+    assert(has_ev("chat.renamed"));
+    assert(has_ev("project.created"));
+    assert(has_ev("response.completed"));
+    assert(has_ev("provider.closed"));
 }
 
 void test_claude_provider(const wp::Runtime &rt) {
@@ -643,17 +679,17 @@ void test_claude_provider(const wp::Runtime &rt) {
                    .value();
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
-    auto cli = wp::Client::create(rt, acc, &opts).value();
+    auto cli = wp::ClaudeWebAIProvider::create(rt, acc, &opts).value();
     assert(cli.has_capability(WP_CAP_WEB_SEARCH));
     assert(!cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.open().has_value());
 
-    assert(cli.models().list(false).value().find("claude-sonnet-4-6") != std::string::npos);
+    assert(cli.models().list_json(false).value().find("claude-sonnet-4-6") != std::string::npos);
     assert(cli.models().list(false).has_value());
     assert(models_hits.load() == 1);
 
     use_selector_config.store(true);
-    auto sel = cli.models().list(true).value();
+    auto sel = cli.models().list_json(true).value();
     assert(sel.find("\"default_model\":\"claude-sonnet-4-6\"") != std::string::npos);
     assert(sel.find("\"id\":\"claude-sonnet-4-6\"") != std::string::npos);
     assert(sel.find("\"id\":\"low:auto\"") != std::string::npos);
@@ -661,12 +697,12 @@ void test_claude_provider(const wp::Runtime &rt) {
     assert(sel.find("claude-disabled") == std::string::npos);
     assert(sel.find("claude-inactive") == std::string::npos);
 
-    assert(cli.chats().list_page().value().find("cl-c1") != std::string::npos);
-    assert(cli.chats().get("cl-c1").value().find("Claude Chat") != std::string::npos);
+    assert(cli.chats().list_page().value().raw_json.find("cl-c1") != std::string::npos);
+    assert(cli.chats().get("cl-c1").value().raw_json().find("Claude Chat") != std::string::npos);
     assert(cli.chats().rename("cl-c1", "Updated Claude").has_value());
     assert(cli.chats().remove("cl-c1").has_value());
-    assert(cli.projects().list_page().value().find("cl-proj-1") != std::string::npos);
-    assert(cli.audio().limits().value().find("claude") != std::string::npos);
+    assert(cli.projects().list_page().value().raw_json.find("cl-proj-1") != std::string::npos);
+    assert(cli.audio().limits_json().value().find("claude") != std::string::npos);
 
     std::string thinking;
     std::string output;
@@ -712,8 +748,13 @@ void test_claude_provider(const wp::Runtime &rt) {
     auto e_crl = cli.chats().send_stream("Long chat", [](const wp::StreamEvent &) { return true; }, "cl-c1");
     assert(!e_crl.has_value() && e_crl.error().status == WP_ERR_CHAT_RATE_LIMIT);
 
-    auto e_br = cli.chats().branch("cl-c1", "m-1");
-    assert(!e_br.has_value() && e_br.error().status == WP_ERR_FEATURE_UNAVAILABLE);
+    {
+        auto gen_cli = wp::WebAIProvider<>::create(rt, acc, &opts).value();
+        assert(gen_cli.open().has_value());
+        auto e_br = gen_cli.chats().branch("cl-c1", "m-1");
+        assert(!e_br.has_value() && e_br.error().status == WP_ERR_FEATURE_UNAVAILABLE);
+        assert(gen_cli.close().has_value());
+    }
 
     assert(cli.close().has_value());
 }
@@ -800,13 +841,13 @@ void test_gemini_provider(const wp::Runtime &rt) {
     // Missing SNlM0e bootstrap token must surface WP_ERR_ACCOUNT_PAUSED.
     fail_app_token.store(true);
     {
-        auto bad_cli = wp::Client::create(rt, acc, &opts).value();
+        auto bad_cli = wp::GeminiWebAIProvider::create(rt, acc, &opts).value();
         auto bad_open = bad_cli.open();
         assert(!bad_open.has_value() && bad_open.error().status == WP_ERR_ACCOUNT_PAUSED);
     }
     fail_app_token.store(false);
 
-    auto cli = wp::Client::create(rt, acc, &opts).value();
+    auto cli = wp::GeminiWebAIProvider::create(rt, acc, &opts).value();
     assert(cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.has_capability(WP_CAP_DEEP_RESEARCH));
     assert(cli.has_capability(WP_CAP_IMAGE_GENERATION));
@@ -814,13 +855,14 @@ void test_gemini_provider(const wp::Runtime &rt) {
     assert(cli.has_capability(WP_CAP_TRANSCRIBE));
     assert(cli.open().has_value());
 
-    assert(cli.models().list(false).value().find("gemini-2.5-flash") != std::string::npos);
-    assert(cli.chats().list_page().value().find("Gem Chat") != std::string::npos);
-    assert(cli.chats().get("c1").value().find("Hello") != std::string::npos);
+    assert(cli.models().list_json(false).value().find("gemini-2.5-flash") != std::string::npos);
+    assert(cli.chats().list_page().value().raw_json.find("Gem Chat") != std::string::npos);
+    assert(cli.chats().get("c1").value().raw_json().find("Hello") != std::string::npos);
     assert(cli.chats().rename("c1", "Renamed Gem").has_value());
     assert(cli.chats().remove("c1").has_value());
-    assert(cli.projects().list_page().value().find("nb-1") != std::string::npos);
-    assert(cli.audio().limits().value().find("gemini") != std::string::npos);
+    assert(cli.projects().list_page().value().raw_json.find("nb-1") != std::string::npos);
+    assert(cli.notebooks().list().value().find("nb-1") != std::string::npos);
+    assert(cli.audio().limits_json().value().find("gemini") != std::string::npos);
 
     std::string thinking;
     std::string output;
@@ -876,7 +918,7 @@ void test_gemini_provider(const wp::Runtime &rt) {
         stream_mode = "normal";
         last_selector_hdr.clear();
     }
-    auto real_models = cli.models().list(true).value();
+    auto real_models = cli.models().list_json(true).value();
     assert(real_models.find("\"default_model\":\"gemini-auto\"") != std::string::npos);
     assert(real_models.find("\"id\":\"gemini-hydrogen\"") != std::string::npos);
     assert(real_models.find("\"extended\"") != std::string::npos);
@@ -976,20 +1018,20 @@ void test_grok_provider(const wp::Runtime &rt) {
                    .value();
     std::string origin = srv.base_url();
     wp_client_options_t opts = make_loopback_opts(origin);
-    auto cli = wp::Client::create(rt, acc, &opts).value();
+    auto cli = wp::GrokWebAIProvider::create(rt, acc, &opts).value();
     assert(cli.has_capability(WP_CAP_WEB_SEARCH));
     assert(cli.has_capability(WP_CAP_IMAGE_GENERATION));
     assert(!cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.open().has_value());
 
-    assert(cli.models().list(false).value().find("grok-3") != std::string::npos);
-    assert(cli.chats().list_page().value().find("grk-1") != std::string::npos);
-    assert(cli.chats().get("grk-1").value().find("Grok Chat") != std::string::npos);
+    assert(cli.models().list_json(false).value().find("grok-3") != std::string::npos);
+    assert(cli.chats().list_page().value().raw_json.find("grk-1") != std::string::npos);
+    assert(cli.chats().get("grk-1").value().raw_json().find("Grok Chat") != std::string::npos);
     assert(cli.chats().rename("grk-1", "Renamed Grok").has_value());
     assert(cli.chats().remove("grk-1").has_value());
-    assert(cli.projects().list_page().value().find("ws-1") != std::string::npos);
-    assert(cli.projects().update("ws-1", "Renamed Grok WS", "Be brief").value().find("Renamed Grok WS") != std::string::npos);
-    assert(cli.audio().limits().value().find("grok") != std::string::npos);
+    assert(cli.projects().list_page().value().raw_json.find("ws-1") != std::string::npos);
+    assert(cli.projects().update("ws-1", "Renamed Grok WS", "Be brief").value().raw_json().find("Renamed Grok WS") != std::string::npos);
+    assert(cli.audio().limits_json().value().find("grok") != std::string::npos);
 
     std::string thinking;
     std::string output;
@@ -1089,7 +1131,7 @@ void test_shared_reactor_async_and_operation(const wp::Runtime &rt) {
                        .value();
         std::string origin = srv.base_url();
         wp_client_options_t opts = make_loopback_opts(origin);
-        auto cli = wp::Client::create(rt, acc, &opts).value();
+        auto cli = wp::GrokWebAIProvider::create(rt, acc, &opts).value();
 
         assert(wp_client_attach_reactor(cli.raw(), reactor, &err) == WP_OK);
         assert(wp_client_reactor(cli.raw()) == reactor);
