@@ -8,30 +8,22 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
-- Rust and Node.js support lazy, shared chat operations with independent observers, stage deadlines, cancellation, ordered hooks and replay. Existing immediate send methods keep their return types.
-- Added typed history and project resources, cross-project queries, inline artifacts, citation details and research polling. The English and Turkish API guides describe supported shapes and limits.
-- Added scoped SDK event subscriptions, replacement send contexts and generic HTTP(S) file references. Duplex audio can deliver events to a synchronous callback without retaining them for replay.
-- Added local response search and matching modes. Rust and Node preserve citation order, handle nested grounding chunks and read balanced inline Markdown links while skipping code spans and fenced blocks.
-- Added `npm run pack:local` to produce a host-specific private tarball that installs without lifecycle scripts.
-- CMake installs core headers and libraries. The public native ABI remains 1.0.0.
-
-### Fixed
-
-- Fixed live provider protocols in C++ core: updated ChatGPT project creation/file upload/branching endpoints, Claude `effort:thinking_mode` + inline docs + normalized `model_selector_config` catalog in `list_models` for all 4 SDKs, Gemini `otAQ7b` model catalog + `StreamGenerate` selector headers/`body[79]`/`body[80]` + per-origin keep-alive transport reuse, and Grok `/rest/modes` + `/rest/models` + `PUT /rest/workspaces`.
-- Fixed Sentinel VM shortest float formatting, live register map (`load_reg_map`), and `try_call_raw` JSON parse error handling.
-- Gated `AAAA` DNS lookups (`AF_INET` / `AI_ADDRCONFIG`) and `CURL_IPRESOLVE_V4` on a 60s-cached IPv6 reachability probe to eliminate cold-open stalls on IPv4-only networks.
-- Added Linux KWallet fallback with a 2-second child timeout and `RTLD_NODELETE` `libsecret` loading in `browser-auth`.
-- Aligned root `pyproject.toml` `browser-auth` extra to `>=3.2.0` alongside package version requirements and corrected Rust chat method lists in both API guides.
-- Python now preserves attachment bytes, normalizes model and project lists, and reads nested chat turns and streamed source and file metadata.
-- Replacing an output or thinking part preserves adjacent parts in both SDKs.
-- Node.js chat and batch transcription iterators pause the native producer at 64 unread events. Returning an iterator interrupts a pending read. Rust callers can select a bounded async stream explicitly. Shared operations retain history for replay.
+- Expanded C99 ABI (`2.0.0`) with shared core engines (`details.h`, `models.h`, `store.h`, `pager.h`, and `wp_audio_inspect`) for Markdown link scanning, source/artifact/file-reference extraction, model search/selection resolution, atomic `0600` credential storage, bounded cross-project pagination, and WAV/PCM16 inspection.
+- Added CMake install targets for core headers and libraries plus `npm run pack:local` host-tarball packaging.
+- Added lazy shared operations, stage deadlines, scoped SDK events, bounded stream backpressure, inline citation/artifact extraction, local response queries, and callback-mode live audio in Rust and Node.js.
 
 ### Changed
 
-- Simplified `bindings/python/webaiprovider/` by wiring `WebAIProvider`, `AsyncWebAIProvider`, and `AudioCollection`/`AsyncAudioCollection` directly to `webaiprovider._core` via `_native.py` (replacing `_native_adapter.py` and the Python `transport/` abstraction), adding a dedicated open lock in `_NativeClient` and lazy `asyncio`/`queue` imports so synchronous callers never pull `asyncio` modules through our code.
-- Collapsed per-provider subpackages (`providers/{chatgpt,claude,gemini,grok}/`) into four synchronous modules (`chatgpt.py`, `claude.py`, `gemini.py`, `grok.py`) plus a strictly separated `providers/async_providers.py` module, keeping `__all__` exports, static `ModelRef`/`EffortRef` catalogs, and the public Python OOP API intact.
-- Deduplicated shared sync/async boilerplate across `BaseWebAIProvider`, `_BaseAudioMixin`/`_BaseTranscriptionSession`, `_BaseChatsCollection`/`_BaseChat`, `_BaseProjectsCollection`/`_BaseProjectAttachments`, and `_BaseMessageOperation`/`_BaseResponsesCollection` without changing public signatures or typing contracts.
-- Removed `flowcoord`, `flowpipeline`, and `orjson` runtime dependencies from `pyproject.toml`, keeping `flowevent>=2.0.0,<3` for `EventBus`/`AsyncEventBus` alongside stdlib `json`, `StepPipeline`/`AsyncStepPipeline`, and `_AsyncSingleFlight`, and removed obsolete legacy helpers (`core/cache.py`, `core/json.py`, `core/file_stat.py`, `resources/project/mutations.py`).
+- Normalized chat, project, and model catalog responses across ChatGPT, Claude, Gemini, and Grok directly in C++ into a canonical schema shared by all bindings.
+- Rewired Python directly onto `webaiprovider._core` (`_native.py`), separated sync and async provider implementations cleanly, and dropped `flowcoord`, `flowpipeline`, and `orjson` runtime dependencies.
+- Relocated the live API verification suite to `tools/live_tests/` and audio fixtures to `fixtures/audio/`.
+
+### Fixed
+
+- Updated live protocol implementations in C++ across ChatGPT (`/backend-api/projects`, file uploads/branching), Claude (`model_selector_config`, `effort:thinking_mode`, inline docs), Gemini (`otAQ7b` model catalog, `StreamGenerate` selector headers/`body[79]`/`body[80]`, per-origin transport reuse), and Grok (`/rest/modes`, `/rest/models`, `PUT /rest/workspaces`).
+- Fixed Sentinel VM float formatting, `load_reg_map`, and `try_call_raw` JSON parse error handling.
+- Gated `AAAA` DNS lookups (`AF_INET` / `AI_ADDRCONFIG`) and `CURL_IPRESOLVE_V4` on a 60s IPv6 reachability probe, and added Linux KWallet fallback with a 2-second child timeout and `RTLD_NODELETE` `libsecret` loading in `browser-auth`.
+- Aligned package version requirements across C++, Python, Rust, and Node.js manifests to `3.2.0`.
 
 ## [3.1.0] - 2026-12-17
 
