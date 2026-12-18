@@ -31,7 +31,7 @@ Changelog = "https://github.com/TahsinCr/webai-provider/blob/main/CHANGELOG.md"
 Issues = "https://github.com/TahsinCr/webai-provider/issues"
 
 [project.optional-dependencies]
-browser-auth = ["webaiprovider-browser-auth>=3.1.0"]
+browser-auth = ["webaiprovider-browser-auth>=3.2.0"]
 dev = ["build>=1,<2", "ruff>=0.11,<1", "twine>=6,<7"]
 
 [tool.ruff]

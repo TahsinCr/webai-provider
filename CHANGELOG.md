@@ -17,7 +17,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
-- Aligned package version requirements with 3.2.0 and corrected the Rust chat method lists in both API guides.
+- Fixed live provider protocols in C++ core: updated ChatGPT project creation/file upload/branching endpoints, Claude `effort:thinking_mode` + inline docs + normalized `model_selector_config` catalog in `list_models` for all 4 SDKs, Gemini `otAQ7b` model catalog + `StreamGenerate` selector headers/`body[79]`/`body[80]` + per-origin keep-alive transport reuse, and Grok `/rest/modes` + `/rest/models` + `PUT /rest/workspaces`.
+- Fixed Sentinel VM shortest float formatting, live register map (`load_reg_map`), and `try_call_raw` JSON parse error handling.
+- Gated `AAAA` DNS lookups (`AF_INET` / `AI_ADDRCONFIG`) and `CURL_IPRESOLVE_V4` on a 60s-cached IPv6 reachability probe to eliminate cold-open stalls on IPv4-only networks.
+- Added Linux KWallet fallback with a 2-second child timeout and `RTLD_NODELETE` `libsecret` loading in `browser-auth`.
+- Aligned root `pyproject.toml` `browser-auth` extra to `>=3.2.0` alongside package version requirements and corrected Rust chat method lists in both API guides.
 - Python now preserves attachment bytes, normalizes model and project lists, and reads nested chat turns and streamed source and file metadata.
 - Replacing an output or thinking part preserves adjacent parts in both SDKs.
 - Node.js chat and batch transcription iterators pause the native producer at 64 unread events. Returning an iterator interrupts a pending read. Rust callers can select a bounded async stream explicitly. Shared operations retain history for replay.
