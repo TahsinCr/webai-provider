@@ -420,6 +420,50 @@ class NativeCoreExtensionTests(unittest.TestCase):
         self.assertEqual(len(queried), 1)
         self.assertEqual(queried[0]["id"], "1")
 
+    def test_audio_rename_and_native_inspect(self) -> None:
+        import io
+        import wave
+
+        import webaiprovider
+        from webaiprovider.errors import AudioValidationError
+        from webaiprovider.resources.audio import (
+            AsyncAudio,
+            Audio,
+            AudioFormat,
+        )
+        from webaiprovider.resources.audio.audio import inspect_audio_bytes
+
+        self.assertIs(webaiprovider.Audio, Audio)
+        self.assertIs(webaiprovider.AsyncAudio, AsyncAudio)
+        self.assertFalse(hasattr(webaiprovider, "AudioCollection"))
+        self.assertFalse(hasattr(webaiprovider, "AsyncAudioCollection"))
+
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as writer:
+            writer.setnchannels(1)
+            writer.setsampwidth(2)
+            writer.setframerate(16000)
+            writer.writeframes(b"\x00\x00" * 1600)
+        wav_info = inspect_audio_bytes(wav_buf.getvalue(), filename="clip.wav")
+        self.assertEqual(wav_info.format, AudioFormat.WAV)
+        self.assertEqual(wav_info.sample_rate, 16000)
+        self.assertEqual(wav_info.channels, 1)
+        self.assertEqual(wav_info.sample_width, 2)
+        self.assertAlmostEqual(wav_info.duration_seconds or 0.0, 0.1, places=3)
+
+        pcm_info = inspect_audio_bytes(
+            b"\x00\x00" * 800,
+            filename="clip.pcm",
+            format=AudioFormat.PCM16,
+            sample_rate=16000,
+            channels=1,
+        )
+        self.assertEqual(pcm_info.format, AudioFormat.PCM16)
+        self.assertAlmostEqual(pcm_info.duration_seconds or 0.0, 0.05, places=3)
+
+        with self.assertRaises(AudioValidationError):
+            inspect_audio_bytes(b"RIFF\x00\x00\x00\x00WAVEjunk", filename="bad.wav")
+
     def test_a2_zero_thread_concurrency_and_operation_and_memory_share(self) -> None:
         assert _core is not None
         from webaiprovider._async_reactor import get_asyncio_reactor, stream_operation_async

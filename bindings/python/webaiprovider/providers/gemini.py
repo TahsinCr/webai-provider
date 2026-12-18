@@ -13,7 +13,7 @@ from ..errors import (
     WebAIProviderError,
 )
 from ..provider import WebAIProvider
-from ..resources.audio.collections import AsyncAudioCollection, AudioCollection
+from ..resources.audio.audio import AsyncAudio, Audio
 from ..resources.chat.chat import AsyncBranchableChat, BranchableChat
 from ..resources.chat.collections import ChatsCollection
 from ..resources.message.attachment import Attachment
@@ -168,14 +168,14 @@ class GeminiSource(Source):
     __slots__ = ()
 
 
-class GeminiAudio(AudioCollection):
+class GeminiAudio(Audio):
     """Gemini blocking dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:
         super().__init__(provider, "gemini")
 
 
-class AsyncGeminiAudio(AsyncAudioCollection):
+class AsyncGeminiAudio(AsyncAudio):
     """Gemini async dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:

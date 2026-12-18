@@ -42,7 +42,7 @@ from .core.state import (
 )
 from .core.timing import _STREAM_PAUSED, _stream_deadline, _StreamPause
 from .errors import AccountPaused, FeatureUnavailable, WebAIProviderError
-from .resources.audio.collections import AudioCollection
+from .resources.audio.audio import Audio
 from .resources.chat.chat import Chat
 from .resources.chat.collections import ChatsCollection
 from .resources.chat.types import Conversation
@@ -150,12 +150,12 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     def _make_projects(self) -> _ProjectsT:
         return cast("_ProjectsT", ProjectsCollection(self, Project))
 
-    def _make_audio(self) -> AudioCollection:
-        return AudioCollection(self)
+    def _make_audio(self) -> Audio:
+        return Audio(self)
 
     @property
-    def audio(self) -> AudioCollection:
-        return cast("AudioCollection", self._audio)
+    def audio(self) -> Audio:
+        return cast("Audio", self._audio)
 
     def _ensure_native_client(self, *, opened: bool = False) -> Any:
         return self._native.ensure_client(opened=opened)

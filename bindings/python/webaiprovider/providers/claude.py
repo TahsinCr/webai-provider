@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from ..base import BaseWebAIProvider, Capability, WebAIProviderType
 from ..errors import CompatibilityError, RequestNotSentError, StreamError, WebAIProviderError
 from ..provider import WebAIProvider
-from ..resources.audio.collections import AsyncAudioCollection, AudioCollection
+from ..resources.audio.audio import AsyncAudio, Audio
 from ..resources.chat.chat import AsyncMovableChat, MovableChat
 from ..resources.chat.collections import ChatsCollection
 from ..resources.message.attachment import Attachment
@@ -240,14 +240,14 @@ class ClaudeSource(Source):
     __slots__ = ()
 
 
-class ClaudeAudio(AudioCollection):
+class ClaudeAudio(Audio):
     """Claude blocking dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:
         super().__init__(provider, "claude")
 
 
-class AsyncClaudeAudio(AsyncAudioCollection):
+class AsyncClaudeAudio(AsyncAudio):
     """Claude async dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:

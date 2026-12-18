@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import stat
@@ -150,6 +149,8 @@ def read_session(path: Any) -> dict:
 
 
 async def async_read_session(path: Any) -> dict:
+    import asyncio
+
     if isinstance(path, MemoryCredentialStore):
         return path.load()
     return await asyncio.to_thread(read_session, path)
@@ -167,6 +168,8 @@ def save_session(
 async def async_save_session(
     path: Any, value: dict, *, ensure_ascii: bool = False, newline: bool = False
 ) -> None:
+    import asyncio
+
     kwargs = {"ensure_ascii": ensure_ascii, "newline": newline} if ensure_ascii or newline else {}
     worker = asyncio.create_task(asyncio.to_thread(save_session, path, value, **kwargs))
     try:

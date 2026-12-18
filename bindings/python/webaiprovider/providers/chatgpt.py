@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from ..base import BaseWebAIProvider, Capability, WebAIProviderType
 from ..errors import AuthenticationError, WebAIProviderError
 from ..provider import WebAIProvider
-from ..resources.audio.collections import AsyncAudioCollection, AudioCollection
+from ..resources.audio.audio import AsyncAudio, Audio
 from ..resources.chat.chat import (
     AsyncBranchableChat,
     AsyncMovableChat,
@@ -167,14 +167,14 @@ class ChatGPTProjectsCollection(ProjectsCollection[ChatGPTProject]):
         return self._create_project(title, instruction, memory_share=memory_share)
 
 
-class ChatGPTAudio(AudioCollection):
+class ChatGPTAudio(Audio):
     """ChatGPT blocking dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:
         super().__init__(provider, "chatgpt")
 
 
-class AsyncChatGPTAudio(AsyncAudioCollection):
+class AsyncChatGPTAudio(AsyncAudio):
     """ChatGPT async dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:

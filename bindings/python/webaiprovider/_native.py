@@ -1236,7 +1236,7 @@ class _NativeClient:
         client: Any, project_id: str, kind: str, **values: Any
     ) -> ProjectData:
         if kind == "file" or "file" in values or "path" in values:
-            from .resources.audio.collections import read_audio_bytes
+            from .resources.audio.audio import read_audio_bytes
 
             data, filename = read_audio_bytes(values.get("file") or values.get("path"))
             mime = str(values.get("mime_type") or "")
@@ -1264,7 +1264,7 @@ class _NativeClient:
         client: Any, reactor: Any, project_id: str, kind: str, **values: Any
     ) -> ProjectData:
         if kind == "file" or "file" in values or "path" in values:
-            from .resources.audio.collections import read_audio_bytes
+            from .resources.audio.audio import read_audio_bytes
 
             data, filename = read_audio_bytes(values.get("file") or values.get("path"))
             mime = str(values.get("mime_type") or "")

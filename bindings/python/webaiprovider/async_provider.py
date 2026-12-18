@@ -40,7 +40,7 @@ from .core.state import (
     StateMachine,
 )
 from .errors import AccountPaused, FeatureUnavailable, WebAIProviderError
-from .resources.audio.collections import AsyncAudioCollection
+from .resources.audio.audio import AsyncAudio
 from .resources.chat.chat import AsyncChat
 from .resources.chat.collections import AsyncChatsCollection
 from .resources.chat.types import Conversation
@@ -149,12 +149,12 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
     def _make_projects(self) -> _ProjectsT:
         return cast("_ProjectsT", AsyncProjectsCollection(self, AsyncProject))
 
-    def _make_audio(self) -> AsyncAudioCollection:
-        return AsyncAudioCollection(self)
+    def _make_audio(self) -> AsyncAudio:
+        return AsyncAudio(self)
 
     @property
-    def audio(self) -> AsyncAudioCollection:
-        return cast("AsyncAudioCollection", self._audio)
+    def audio(self) -> AsyncAudio:
+        return cast("AsyncAudio", self._audio)
 
     def _ensure_native_client(self, *, opened: bool = False) -> Any:
         return self._native.ensure_client(opened=opened)

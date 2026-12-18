@@ -51,9 +51,9 @@ from .providers.claude import AsyncClaudeChat, ClaudeChat, ClaudeModels, ClaudeW
 from .providers.gemini import AsyncGeminiChat, GeminiChat, GeminiModels, GeminiWebAIProvider
 from .providers.grok import AsyncGrokChat, GrokChat, GrokModels, GrokWebAIProvider
 from .resources.audio import (
-    AsyncAudioCollection,
+    AsyncAudio,
     AsyncTranscriptionSession,
-    AudioCollection,
+    Audio,
     AudioFormat,
     AudioInfo,
     AudioLimits,
@@ -203,8 +203,8 @@ __all__ = [
     "AsyncProjectAttachments",
     "ResponsesCollection",
     "AsyncResponsesCollection",
-    "AudioCollection",
-    "AsyncAudioCollection",
+    "Audio",
+    "AsyncAudio",
     "AudioFormat",
     "AudioInfo",
     "AudioLimits",

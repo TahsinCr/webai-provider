@@ -1,10 +1,12 @@
-"""Audio inspection, validation, and streaming speech-to-text resource collections."""
+"""Audio inspection, validation, and streaming speech-to-text interfaces."""
 
-from .collections import (
-    AsyncAudioCollection,
+from .audio import (
+    AsyncAudio,
     AsyncTranscriptionSession,
-    AudioCollection,
+    Audio,
     TranscriptionSession,
+    chunk_bytes,
+    extract_wav_pcm16,
     inspect_audio_source,
     run_async_transcribe,
     run_sync_transcribe,
@@ -24,9 +26,9 @@ from .types import (
 )
 
 __all__ = [
-    "AsyncAudioCollection",
+    "AsyncAudio",
     "AsyncTranscriptionSession",
-    "AudioCollection",
+    "Audio",
     "AudioFormat",
     "AudioInfo",
     "AudioLimits",
@@ -35,6 +37,8 @@ __all__ = [
     "TranscriptionEventType",
     "TranscriptionResult",
     "TranscriptionSession",
+    "chunk_bytes",
+    "extract_wav_pcm16",
     "inspect_audio_source",
     "run_async_transcribe",
     "run_sync_transcribe",

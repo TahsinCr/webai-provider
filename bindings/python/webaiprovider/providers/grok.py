@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from ..base import BaseWebAIProvider, Capability, WebAIProviderType
 from ..provider import WebAIProvider
-from ..resources.audio.collections import AsyncAudioCollection, AudioCollection
+from ..resources.audio.audio import AsyncAudio, Audio
 from ..resources.chat.chat import AsyncMovableChat, MovableChat
 from ..resources.chat.collections import ChatsCollection
 from ..resources.message.attachment import Attachment
@@ -94,14 +94,14 @@ class GrokSource(Source):
     __slots__ = ()
 
 
-class GrokAudio(AudioCollection):
+class GrokAudio(Audio):
     """Grok blocking dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:
         super().__init__(provider, "grok")
 
 
-class AsyncGrokAudio(AsyncAudioCollection):
+class AsyncGrokAudio(AsyncAudio):
     """Grok async dictation audio resource backed by ``libwebaiprovider``."""
 
     def __init__(self, provider: Any) -> None:

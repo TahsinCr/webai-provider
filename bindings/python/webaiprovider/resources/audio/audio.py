@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import math
 import os
 import stat
-import struct
 import threading
 import wave
 from collections import deque
@@ -45,6 +45,22 @@ _EXT_TO_FORMAT: dict[str, AudioFormat] = {
     ".mp4": AudioFormat.MP4_AAC,
     ".aac": AudioFormat.MP4_AAC,
 }
+
+
+def _format_to_native_code(core: Any, fmt: AudioFormat | str | None) -> int:
+    if fmt is None:
+        return int(core.WP_AUDIO_UNKNOWN)
+    parsed = AudioFormat.parse(fmt)
+    return int(
+        {
+            AudioFormat.PCM16: core.WP_AUDIO_PCM16,
+            AudioFormat.WAV: core.WP_AUDIO_WAV,
+            AudioFormat.OPUS: core.WP_AUDIO_OPUS,
+            AudioFormat.WEBM_OPUS: core.WP_AUDIO_WEBM_OPUS,
+            AudioFormat.OGG_VORBIS: core.WP_AUDIO_OGG_VORBIS,
+            AudioFormat.MP4_AAC: core.WP_AUDIO_MP4_AAC,
+        }[parsed]
+    )
 
 
 def read_audio_bytes(
@@ -138,23 +154,6 @@ def validate_positive_finite(
     return num
 
 
-def _read_wav_metadata(data: bytes) -> tuple[int, int, int, int]:
-    try:
-        with wave.open(io.BytesIO(data), "rb") as reader:
-            channels = reader.getnchannels()
-            sample_width = reader.getsampwidth()
-            sample_rate = reader.getframerate()
-            nframes = reader.getnframes()
-            comptype = reader.getcomptype()
-    except (wave.Error, EOFError, struct.error) as error:
-        raise AudioValidationError(f"Invalid WAV audio: {error}") from None
-    if comptype != "NONE":
-        raise AudioValidationError(f"Compressed WAV codecs ({comptype}) are not supported")
-    if channels <= 0 or sample_rate <= 0 or nframes <= 0 or sample_width not in (1, 2, 3, 4):
-        raise AudioValidationError("WAV audio header is invalid or empty")
-    return channels, sample_width, sample_rate, nframes
-
-
 def inspect_audio_bytes(
     data: bytes,
     *,
@@ -168,36 +167,40 @@ def inspect_audio_bytes(
     for val, label in ((sample_rate, "sample_rate"), (channels, "channels")):
         if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val <= 0):
             raise AudioValidationError(f"{label} must be a positive integer")
-    detected = detect_audio_format(data, filename=filename, hint=format)
-    if detected is AudioFormat.WAV:
-        wav_ch, sample_width, wav_rate, nframes = _read_wav_metadata(data)
-        return AudioInfo(
-            format=AudioFormat.WAV,
-            size_bytes=len(data),
-            sample_rate=wav_rate,
-            channels=wav_ch,
-            sample_width=sample_width,
-            duration_seconds=nframes / wav_rate,
+
+    from ..._native import require_core
+    from ..._native_bridge import translate_core_error
+
+    core = require_core()
+    try:
+        fmt_hint = _format_to_native_code(core, format)
+    except ValueError as error:
+        raise AudioValidationError(str(error)) from None
+
+    try:
+        raw_json = core.audio_inspect(
+            data,
+            filename=filename or "",
+            format_hint=fmt_hint,
+            sample_rate_hz=sample_rate or 0,
+            channels=channels or 0,
         )
-    if detected is AudioFormat.PCM16:
-        if len(data) < 2 or len(data) % 2 != 0:
-            raise AudioValidationError("PCM16 audio must contain an even non-zero number of bytes")
-        resolved_ch = channels or 1
-        frame_bytes = resolved_ch * 2
-        duration = (len(data) / (sample_rate * frame_bytes)) if sample_rate else None
-        return AudioInfo(
-            format=AudioFormat.PCM16,
-            size_bytes=len(data),
-            sample_rate=sample_rate,
-            channels=resolved_ch,
-            sample_width=2,
-            duration_seconds=duration,
-        )
+    except core.CoreError as exc:
+        raise translate_core_error(exc) from None
+
+    meta = json.loads(raw_json)
+    fmt = AudioFormat.parse(str(meta.get("format") or "pcm16"))
+    raw_sr = meta.get("sample_rate_hz")
+    raw_ch = meta.get("channels")
+    raw_sw = meta.get("sample_width")
+    raw_dur = meta.get("duration_seconds")
     return AudioInfo(
-        format=detected,
-        size_bytes=len(data),
-        sample_rate=sample_rate,
-        channels=channels,
+        format=fmt,
+        size_bytes=int(meta.get("size_bytes", len(data))),
+        sample_rate=int(raw_sr) if raw_sr else None,
+        channels=int(raw_ch) if raw_ch else None,
+        sample_width=int(raw_sw) if raw_sw else None,
+        duration_seconds=float(raw_dur) if raw_dur is not None else None,
     )
 
 
@@ -387,11 +390,12 @@ class _BaseTranscriptionSession:
 
 
 class AsyncTranscriptionSession(_BaseTranscriptionSession):
-    """Stateful async live speech-to-text streaming session."""
+    """Stateful async live speech-to-text streaming session over the A2 reactor."""
 
     def __init__(self, provider: Any = None, **options: Any) -> None:
         super().__init__(provider, **options)
         self._queue: asyncio.Queue[TranscriptionEvent | None] | None = None
+        self._reactor: Any = None
 
     def _ensure_queue(self) -> asyncio.Queue[TranscriptionEvent | None]:
         if self._queue is None:
@@ -414,55 +418,81 @@ class AsyncTranscriptionSession(_BaseTranscriptionSession):
         from ..._native import call_native, parse_transcription_event
 
         loop = asyncio.get_running_loop()
-        q = asyncio.Queue()
+        loop_thread_id = threading.get_ident()
+        q: asyncio.Queue[TranscriptionEvent | None] = asyncio.Queue()
         self._queue = q
 
         def on_event(raw_ev: dict[str, Any]) -> None:
             ev = parse_transcription_event(raw_ev)
             with self._lock:
                 self._all_events.append(ev)
-            loop.call_soon_threadsafe(q.put_nowait, ev)
+            if (
+                self._reactor is not None
+                and not self._reactor.is_shared
+                and threading.get_ident() == loop_thread_id
+            ):
+                q.put_nowait(ev)
+            else:
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(q.put_nowait, ev)
 
         kwargs = self._begin_open(on_event)
-        client = await asyncio.to_thread(self._provider._ensure_native_client, opened=True)
-        self._stream = await asyncio.to_thread(call_native, client.audio_open_stream, **kwargs)
+        client, reactor = await self._provider._ensure_native_client_async(opened=True)
+        self._reactor = reactor
+        if reactor is not None:
+            self._stream = await reactor.call_value(client.audio_open_stream_async, **kwargs)
+        else:
+            self._stream = await asyncio.to_thread(call_native, client.audio_open_stream, **kwargs)
 
     async def send(self, chunk: bytes) -> None:
         """Push the next raw audio frame to the transcription stream."""
         stream = self._require_open_stream()
-        if chunk:
+        if not chunk:
+            return
+        payload = bytes(chunk)
+        if self._reactor is not None:
+            await self._reactor.call_status(stream.push_async, payload)
+        else:
             import asyncio
 
             from ..._native import call_native
 
-            await asyncio.to_thread(call_native, stream.push, bytes(chunk))
+            await asyncio.to_thread(call_native, stream.push, payload)
 
     async def finish(self) -> TranscriptionResult:
         """Signal end-of-audio, drain final events, and return the result."""
-        import asyncio
-
         stream = self._require_open_stream()
-        from ..._native import call_native
-
         q = self._ensure_queue()
         try:
-            raw = await asyncio.to_thread(call_native, stream.finish)
+            if self._reactor is not None:
+                raw = await self._reactor.call_value(stream.finish_async)
+            else:
+                import asyncio
+
+                from ..._native import call_native
+
+                raw = await asyncio.to_thread(call_native, stream.finish)
             return self._build_result(raw)
         finally:
             q.put_nowait(None)
-            await asyncio.to_thread(self._close_stream)
+            self._close_stream()
 
     async def cancel(self) -> None:
         """Abort the active session immediately and release transport resources."""
         if self._closed:
             return
-        import asyncio
-
         self._closed = True
         if self._cancel_token is not None:
             with contextlib.suppress(Exception):
                 self._cancel_token.cancel()
-        await asyncio.to_thread(self._cancel_and_close_stream)
+        if self._reactor is not None and self._stream is not None:
+            with contextlib.suppress(Exception):
+                await self._reactor.call_status(self._stream.cancel_async)
+            self._close_stream()
+        else:
+            import asyncio
+
+            await asyncio.to_thread(self._cancel_and_close_stream)
         self._ensure_queue().put_nowait(None)
 
     async def events(self) -> AsyncIterator[TranscriptionEvent]:
@@ -633,7 +663,7 @@ class TranscriptionSession(_BaseTranscriptionSession):
 
 
 class _BaseAudioMixin:
-    """Shared inspect/validate/limits/prepare behavior for sync and async audio collections."""
+    """Shared inspect/validate/limits/prepare behavior for sync and async audio interfaces."""
 
     _limits: AudioLimits = _UNSUPPORTED_LIMITS
     _provider: Any
@@ -725,8 +755,8 @@ class _BaseAudioMixin:
         )[1]
 
 
-class AsyncAudioCollection(_BaseAudioMixin):
-    """Asynchronous audio transcription resource exposed as ``provider.audio``."""
+class AsyncAudio(_BaseAudioMixin):
+    """Asynchronous audio transcription interface exposed as ``provider.audio``."""
 
     def __init__(
         self, provider: AsyncWebAIProvider[Any, Any], provider_name: str | None = None
@@ -747,13 +777,16 @@ class AsyncAudioCollection(_BaseAudioMixin):
         """Transcribe a complete audio buffer, file path, or binary stream."""
         del timeout, options
         data, kwargs = self._prepare_transcribe(audio, format, sample_rate, channels, language)
-        import asyncio
-
         from ..._native import call_native, parse_transcription_result
 
         async with self._provider._activity():
-            client = await asyncio.to_thread(self._provider._ensure_native_client, opened=True)
-            raw = await asyncio.to_thread(call_native, client.audio_transcribe, data, **kwargs)
+            client, reactor = await self._provider._ensure_native_client_async(opened=True)
+            if reactor is not None:
+                raw = await reactor.call_value(client.audio_transcribe_async, data, **kwargs)
+            else:
+                import asyncio
+
+                raw = await asyncio.to_thread(call_native, client.audio_transcribe, data, **kwargs)
         return parse_transcription_result(self._provider_name, raw, ())
 
     async def transcribe_stream(
@@ -795,8 +828,8 @@ class AsyncAudioCollection(_BaseAudioMixin):
         return AsyncTranscriptionSession(self._provider, **kwargs)
 
 
-class AudioCollection(_BaseAudioMixin):
-    """Blocking audio transcription resource exposed as ``provider.audio``."""
+class Audio(_BaseAudioMixin):
+    """Blocking audio transcription interface exposed as ``provider.audio``."""
 
     def __init__(self, provider: WebAIProvider[Any, Any], provider_name: str | None = None) -> None:
         super().__init__(provider, provider_name)
@@ -861,11 +894,19 @@ class AudioCollection(_BaseAudioMixin):
 
 
 __all__ = [
-    "AsyncAudioCollection",
+    "AsyncAudio",
     "AsyncTranscriptionSession",
-    "AudioCollection",
+    "Audio",
     "TranscriptionSession",
+    "chunk_bytes",
+    "extract_wav_pcm16",
+    "inspect_audio_bytes",
     "inspect_audio_source",
+    "read_audio_bytes",
+    "run_async_transcribe",
+    "run_sync_transcribe",
+    "stream_async_session",
+    "stream_sync_session",
     "validate_audio_source",
     "validate_stream_parameters",
 ]

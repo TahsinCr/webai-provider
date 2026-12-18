@@ -276,6 +276,7 @@ class AccountsTests(unittest.TestCase):
             "from webaiprovider import WebAIAccount, WebAIProvider, ChatGPTWebAIProvider; "
             "p = WebAIProvider(WebAIAccount.from_cookies('chatgpt', {'a': 'b'})); "
             "assert 'webaiprovider.async_provider' not in sys.modules; "
+            "assert 'webaiprovider._async_reactor' not in sys.modules; "
             "assert 'webaiprovider.providers.async_providers' not in sys.modules; "
             "p.close()"
         )
