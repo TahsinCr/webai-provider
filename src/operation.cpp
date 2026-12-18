@@ -564,7 +564,10 @@ wp_status_t OperationEngine::push_event(
         StoredStreamEvent stored;
         stored.seq = next_seq_++;
         stored.kind = event->kind;
-        stored.operation_state = state_;
+        stored.operation_state =
+            (event->kind == WP_EVENT_STATUS_TERMINAL && is_terminal_op_state(event->operation_state))
+                ? event->operation_state
+                : state_;
         stored.part_id = sv_to_str(event->part_id);
         stored.text = sv_to_str(event->text);
         stored.metadata_json = sv_to_str(event->metadata_json);

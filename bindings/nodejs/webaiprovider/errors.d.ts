@@ -37,6 +37,7 @@ export class RemoteNotFound extends WebAIProviderError {}
 export class AmbiguousMatchError extends WebAIProviderError {}
 export class UnsupportedOperationError extends WebAIProviderError {}
 export class OperationCancelledError extends WebAIProviderError {}
+export class TimeoutError extends WebAIProviderError {}
 export class ConfigurationError extends WebAIProviderError {}
 export class ContentError extends WebAIProviderError {}
 export class AudioValidationError extends ContentError {}

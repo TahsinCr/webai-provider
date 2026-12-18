@@ -39,6 +39,7 @@ class RemoteNotFound extends WebAIProviderError {}
 class AmbiguousMatchError extends WebAIProviderError {}
 class UnsupportedOperationError extends WebAIProviderError {}
 class OperationCancelledError extends WebAIProviderError {}
+class TimeoutError extends WebAIProviderError {}
 class ConfigurationError extends WebAIProviderError {}
 class ContentError extends WebAIProviderError {}
 class AudioValidationError extends ContentError {}
@@ -60,6 +61,7 @@ const STATUS_CLASS_MAP = {
   7: OperationCancelledError,
   8: UnsupportedOperationError,
   9: AmbiguousMatchError,
+  10: TimeoutError,
   101: RequestNotSentError,
   102: StreamError,
   103: FrameDecodeError,
@@ -119,6 +121,7 @@ module.exports = {
   AmbiguousMatchError,
   UnsupportedOperationError,
   OperationCancelledError,
+  TimeoutError,
   ConfigurationError,
   ContentError,
   AudioValidationError,
