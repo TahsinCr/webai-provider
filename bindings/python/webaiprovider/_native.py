@@ -998,6 +998,8 @@ class _NativeClient:
         self.provider_name = WebAIProviderType.parse(provider_type).value
         self._lock = threading.Lock()
         self._open_lock = threading.Lock()
+        self._async_open_locks: Any = None
+        self._attached_reactor: Any = None
         self._native_account: Any = None
         self._native_client: Any = None
 
@@ -1008,7 +1010,7 @@ class _NativeClient:
             raise AccountPaused("Reverify your session once through the Accounts section")
         return cookies
 
-    def ensure_client(self, *, opened: bool = False) -> Any:
+    def ensure_client_unopened(self) -> Any:
         core = require_core()
         with self._lock:
             if self._native_client is None:
@@ -1026,7 +1028,11 @@ class _NativeClient:
                     self._native_client = core.Client(rt, self._native_account)
                 except core.CoreError as exc:
                     raise translate_core_error(exc) from None
-            client = self._native_client
+            return self._native_client
+
+    def ensure_client(self, *, opened: bool = False) -> Any:
+        core = require_core()
+        client = self.ensure_client_unopened()
         if opened:
             with self._open_lock:
                 if (
@@ -1036,14 +1042,62 @@ class _NativeClient:
                     call_native(client.open)
         return client
 
+    async def ensure_client_async(self, *, opened: bool = False) -> tuple[Any, Any]:
+        import asyncio
+        from weakref import WeakKeyDictionary
+
+        from ._async_reactor import get_asyncio_reactor
+
+        core = require_core()
+        reactor = get_asyncio_reactor()
+        client = self.ensure_client_unopened()
+        call_native(client.attach_reactor, reactor.raw)
+        with self._lock:
+            self._attached_reactor = reactor
+        if opened:
+            loop = asyncio.get_running_loop()
+            with self._lock:
+                if self._async_open_locks is None:
+                    self._async_open_locks = WeakKeyDictionary()
+                open_lock = self._async_open_locks.get(loop)
+                if open_lock is None:
+                    open_lock = asyncio.Lock()
+                    self._async_open_locks[loop] = open_lock
+            async with open_lock:
+                if (
+                    client is self._native_client
+                    and client.lifecycle_state() != core.WP_LIFECYCLE_OPEN
+                ):
+                    await reactor.call_status(client.open_async)
+        return client, reactor
+
     def close(self) -> None:
         with self._lock:
             client = self._native_client
             self._native_client = None
             self._native_account = None
+            self._attached_reactor = None
         if client is not None:
             with contextlib.suppress(Exception):
                 client.close()
+
+    async def close_async(self) -> None:
+        with self._lock:
+            client = self._native_client
+            reactor = self._attached_reactor
+            self._native_client = None
+            self._native_account = None
+            self._attached_reactor = None
+        if client is None:
+            return
+        if reactor is not None and not reactor.closed and not reactor.loop.is_closed():
+            try:
+                await reactor.call_status(client.close_async)
+                return
+            except Exception:
+                pass
+        with contextlib.suppress(Exception):
+            client.close()
 
     def session_status(self) -> SessionStatus:
         has_saved = session_exists(self._account.store())
@@ -1122,9 +1176,25 @@ class _NativeClient:
         self, ensure_fn: Callable[..., Any], request: ProviderRequest
     ) -> AsyncIterator[ProviderStreamEvent]:
         import asyncio
+        import inspect
 
         core = require_core()
-        client = await asyncio.to_thread(ensure_fn, opened=True)
+        result = ensure_fn(opened=True)
+        resolved = (
+            await result if inspect.isawaitable(result) else await asyncio.to_thread(lambda: result)
+        )
+        if isinstance(resolved, tuple) and len(resolved) == 2:
+            client, reactor = resolved
+        else:
+            client, reactor = resolved, None
+
+        if reactor is not None:
+            from ._async_reactor import stream_operation_async
+
+            async for item in stream_operation_async(client, reactor, request):
+                yield item
+            return
+
         loop = asyncio.get_running_loop()
         cancel_token = core.CancelToken()
         translator = _StreamTranslatorState()
@@ -1190,6 +1260,34 @@ class _NativeClient:
         return parse_project(call_native(client.projects_get, project_id))
 
     @staticmethod
+    async def upload_project_resource_async(
+        client: Any, reactor: Any, project_id: str, kind: str, **values: Any
+    ) -> ProjectData:
+        if kind == "file" or "file" in values or "path" in values:
+            from .resources.audio.collections import read_audio_bytes
+
+            data, filename = read_audio_bytes(values.get("file") or values.get("path"))
+            mime = str(values.get("mime_type") or "")
+            await reactor.call_value(
+                client.projects_attachments_upload_async,
+                project_id,
+                filename or "attachment.bin",
+                data,
+                mime_type=mime,
+            )
+        elif "text" in values or "content" in values:
+            content = str(values.get("text") or values.get("content") or "")
+            title = str(values.get("title") or values.get("name") or "note.txt")
+            await reactor.call_value(
+                client.projects_attachments_upload_async,
+                project_id,
+                title,
+                content.encode("utf-8"),
+                mime_type="text/plain",
+            )
+        return parse_project(await reactor.call_value(client.projects_get_async, project_id))
+
+    @staticmethod
     def upload_file_descriptor(path: Any) -> dict[str, Any]:
         p = Path(path)
         return {"path": str(p), "name": p.name}
@@ -1232,13 +1330,26 @@ async def async_wait_research(
     timeout: float | None,
 ) -> Any:
     import asyncio
+    import inspect
 
-    client = await asyncio.to_thread(ensure_fn, opened=True)
+    result = ensure_fn(opened=True)
+    if inspect.isawaitable(result):
+        resolved = await result
+    else:
+        resolved = result
+    if isinstance(resolved, tuple) and len(resolved) == 2:
+        client, reactor = resolved
+    else:
+        client, reactor = resolved, None
+
     sid, cid = resolve_research_ids(chat, state)
     deadline = (time.monotonic() + timeout) if timeout else None
     delay = 0.25
     while True:
-        raw = await asyncio.to_thread(call_native, client.research_poll, sid, chat_id=cid)
+        if reactor is not None:
+            raw = await reactor.call_value(client.research_poll_async, sid, chat_id=cid)
+        else:
+            raw = await asyncio.to_thread(call_native, client.research_poll, sid, chat_id=cid)
         outcome = research_poll_outcome(provider, chat, response, state, raw)
         if outcome is not None:
             return outcome

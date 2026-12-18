@@ -39,7 +39,7 @@ static PyObject *py_from_str_view(wp_str_view_t view) {
     );
 }
 
-static PyObject *raise_wp_error(wp_status_t fallback_status, wp_error_t *err) {
+static PyObject *build_wp_error_obj(wp_status_t fallback_status, const wp_error_t *err) {
     wp_status_t st = (err && err->status != WP_OK) ? err->status : fallback_status;
     const char *code_c = (err && err->code[0] != '\0') ? err->code : wp_status_code_name(st);
     const char *prov_c = (err && err->provider[0] != '\0') ? err->provider : "";
@@ -48,15 +48,11 @@ static PyObject *raise_wp_error(wp_status_t fallback_status, wp_error_t *err) {
         (err && err->message && err->message_len > 0) ? (Py_ssize_t)err->message_len : (Py_ssize_t)strlen(msg_c);
 
     PyObject *msg_obj = PyUnicode_FromStringAndSize(msg_c, msg_len);
-    if (!msg_obj) {
-        if (err) wp_error_reset(err);
-        return NULL;
-    }
+    if (!msg_obj) return NULL;
 
     PyObject *exc = PyObject_CallOneArg(g_core_error, msg_obj);
     if (!exc) {
         Py_DECREF(msg_obj);
-        if (err) wp_error_reset(err);
         return NULL;
     }
 
@@ -95,7 +91,13 @@ static PyObject *raise_wp_error(wp_status_t fallback_status, wp_error_t *err) {
     Py_XDECREF(fatal_obj);
     Py_DECREF(msg_obj);
 
+    return exc;
+}
+
+static PyObject *raise_wp_error(wp_status_t fallback_status, wp_error_t *err) {
+    PyObject *exc = build_wp_error_obj(fallback_status, err);
     if (err) wp_error_reset(err);
+    if (!exc) return NULL;
     PyErr_SetObject(g_core_error, exc);
     Py_DECREF(exc);
     return NULL;
@@ -963,12 +965,511 @@ static PyTypeObject PyAccountType = {
     .tp_new = PyType_GenericNew,
 };
 
+/* --- Reactor type --- */
+
+typedef struct {
+    PyObject *watch_cb;
+    PyObject *timer_cb;
+    PyObject *wakeup_cb;
+} PyReactorBridgeCtx;
+
+typedef struct {
+    PyObject_HEAD
+    wp_reactor_t *handle;
+    PyObject *runtime_ref;
+    int is_shared;
+} PyReactorObject;
+
+static PyTypeObject PyReactorType;
+
+static wp_status_t py_reactor_watch_socket(
+    void *ctx,
+    wp_socket_t sock,
+    uint32_t events_mask,
+    void **socket_userdata,
+    wp_error_t *err
+) {
+    (void)socket_userdata;
+    (void)err;
+    PyReactorBridgeCtx *bctx = (PyReactorBridgeCtx *)ctx;
+    if (!bctx || !bctx->watch_cb || !Py_IsInitialized()) return WP_OK;
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *s_obj = PyLong_FromLongLong((long long)sock);
+    PyObject *m_obj = PyLong_FromUnsignedLong((unsigned long)events_mask);
+    PyObject *res = (s_obj && m_obj)
+                        ? PyObject_CallFunctionObjArgs(bctx->watch_cb, s_obj, m_obj, NULL)
+                        : NULL;
+    Py_XDECREF(s_obj);
+    Py_XDECREF(m_obj);
+    wp_status_t rc = WP_OK;
+    if (!res) {
+        PyErr_Clear();
+        rc = WP_ERR_PROVIDER;
+    } else {
+        Py_DECREF(res);
+    }
+    PyGILState_Release(gstate);
+    return rc;
+}
+
+static wp_status_t py_reactor_set_timer(void *ctx, int64_t timeout_ms, wp_error_t *err) {
+    (void)err;
+    PyReactorBridgeCtx *bctx = (PyReactorBridgeCtx *)ctx;
+    if (!bctx || !bctx->timer_cb || !Py_IsInitialized()) return WP_OK;
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *t_obj = PyLong_FromLongLong((long long)timeout_ms);
+    PyObject *res = t_obj ? PyObject_CallOneArg(bctx->timer_cb, t_obj) : NULL;
+    Py_XDECREF(t_obj);
+    wp_status_t rc = WP_OK;
+    if (!res) {
+        PyErr_Clear();
+        rc = WP_ERR_PROVIDER;
+    } else {
+        Py_DECREF(res);
+    }
+    PyGILState_Release(gstate);
+    return rc;
+}
+
+static void py_reactor_wakeup(void *ctx) {
+    PyReactorBridgeCtx *bctx = (PyReactorBridgeCtx *)ctx;
+    if (!bctx || !bctx->wakeup_cb || bctx->wakeup_cb == Py_None || !Py_IsInitialized()) return;
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *res = PyObject_CallNoArgs(bctx->wakeup_cb);
+    if (!res) {
+        PyErr_Clear();
+    } else {
+        Py_DECREF(res);
+    }
+    PyGILState_Release(gstate);
+}
+
+static void py_reactor_destroy_ctx(void *ctx) {
+    PyReactorBridgeCtx *bctx = (PyReactorBridgeCtx *)ctx;
+    if (!bctx) return;
+    if (Py_IsInitialized()) {
+        PyGILState_STATE gstate = PyGILState_Ensure();
+        Py_XDECREF(bctx->watch_cb);
+        Py_XDECREF(bctx->timer_cb);
+        Py_XDECREF(bctx->wakeup_cb);
+        PyGILState_Release(gstate);
+    }
+    free(bctx);
+}
+
+static void PyReactor_dealloc(PyReactorObject *self) {
+    if (self->handle) {
+        wp_reactor_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_reactor_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_CLEAR(self->runtime_ref);
+    Py_TYPE(self)->tp_free((PyObject *)self);
+}
+
+static PyObject *PyReactor_create_external(PyObject *cls, PyObject *args, PyObject *kwds) {
+    (void)cls;
+    static char *kwlist[] = {"runtime", "watch_socket", "set_timer", "wakeup", NULL};
+    PyObject *rt_obj = NULL;
+    PyObject *watch_cb = NULL;
+    PyObject *timer_cb = NULL;
+    PyObject *wakeup_cb = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "OOO|O", kwlist, &rt_obj, &watch_cb, &timer_cb, &wakeup_cb)) {
+        return NULL;
+    }
+    if (!PyObject_TypeCheck(rt_obj, &PyRuntimeType)) {
+        PyErr_SetString(PyExc_TypeError, "runtime must be a _core.Runtime");
+        return NULL;
+    }
+    if (!PyCallable_Check(watch_cb) || !PyCallable_Check(timer_cb)) {
+        PyErr_SetString(PyExc_TypeError, "watch_socket and set_timer must be callable");
+        return NULL;
+    }
+    if (wakeup_cb != Py_None && !PyCallable_Check(wakeup_cb)) {
+        PyErr_SetString(PyExc_TypeError, "wakeup must be callable or None");
+        return NULL;
+    }
+
+    PyReactorBridgeCtx *bctx = (PyReactorBridgeCtx *)calloc(1, sizeof(PyReactorBridgeCtx));
+    if (!bctx) return PyErr_NoMemory();
+    Py_INCREF(watch_cb);
+    Py_INCREF(timer_cb);
+    bctx->watch_cb = watch_cb;
+    bctx->timer_cb = timer_cb;
+    if (wakeup_cb != Py_None) {
+        Py_INCREF(wakeup_cb);
+        bctx->wakeup_cb = wakeup_cb;
+    }
+
+    wp_reactor_vtable_t vt;
+    wp_reactor_vtable_init(&vt);
+    vt.ctx = bctx;
+    vt.watch_socket = py_reactor_watch_socket;
+    vt.set_timer = py_reactor_set_timer;
+    vt.wakeup = (wakeup_cb != Py_None) ? py_reactor_wakeup : NULL;
+    vt.destroy_ctx = py_reactor_destroy_ctx;
+
+    wp_reactor_t *handle = NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_reactor_create_external(((PyRuntimeObject *)rt_obj)->handle, &vt, &handle, &err);
+    if (rc != WP_OK) {
+        py_reactor_destroy_ctx(bctx);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+
+    PyReactorObject *self = PyObject_New(PyReactorObject, &PyReactorType);
+    if (!self) {
+        Py_BEGIN_ALLOW_THREADS
+        wp_reactor_destroy(handle);
+        Py_END_ALLOW_THREADS
+        return NULL;
+    }
+    self->handle = handle;
+    Py_INCREF(rt_obj);
+    self->runtime_ref = rt_obj;
+    self->is_shared = 0;
+    return (PyObject *)self;
+}
+
+static PyObject *PyReactor_create_shared(PyObject *cls, PyObject *args) {
+    (void)cls;
+    PyObject *rt_obj = NULL;
+    if (!PyArg_ParseTuple(args, "O", &rt_obj)) return NULL;
+    if (!PyObject_TypeCheck(rt_obj, &PyRuntimeType)) {
+        PyErr_SetString(PyExc_TypeError, "runtime must be a _core.Runtime");
+        return NULL;
+    }
+    wp_reactor_t *handle = NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_reactor_create_shared(((PyRuntimeObject *)rt_obj)->handle, &handle, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+
+    PyReactorObject *self = PyObject_New(PyReactorObject, &PyReactorType);
+    if (!self) {
+        Py_BEGIN_ALLOW_THREADS
+        wp_reactor_destroy(handle);
+        Py_END_ALLOW_THREADS
+        return NULL;
+    }
+    self->handle = handle;
+    Py_INCREF(rt_obj);
+    self->runtime_ref = rt_obj;
+    self->is_shared = 1;
+    return (PyObject *)self;
+}
+
+static PyObject *PyReactor_on_socket(PyReactorObject *self, PyObject *args) {
+    long long sock = -1;
+    unsigned int mask = 0;
+    if (!PyArg_ParseTuple(args, "LI", &sock, &mask)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Reactor is closed");
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_reactor_on_socket(self->handle, (wp_socket_t)sock, (uint32_t)mask, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyReactor_on_timer(PyReactorObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Reactor is closed");
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_reactor_on_timer(self->handle, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyReactor_drain_wakeups(PyReactorObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Reactor is closed");
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_reactor_drain_wakeups(self->handle, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyReactor_close(PyReactorObject *self, PyObject *args) {
+    (void)args;
+    if (self->handle) {
+        wp_reactor_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_reactor_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef PyReactor_methods[] = {
+    {"create_external", (PyCFunction)PyReactor_create_external, METH_CLASS | METH_VARARGS | METH_KEYWORDS, "Create external host-loop reactor"},
+    {"create_shared", (PyCFunction)PyReactor_create_shared, METH_CLASS | METH_VARARGS, "Create single shared background reactor"},
+    {"on_socket", (PyCFunction)PyReactor_on_socket, METH_VARARGS, "Notify socket readiness"},
+    {"on_timer", (PyCFunction)PyReactor_on_timer, METH_NOARGS, "Notify timer expiration"},
+    {"drain_wakeups", (PyCFunction)PyReactor_drain_wakeups, METH_NOARGS, "Drain cross-thread wakeups"},
+    {"close", (PyCFunction)PyReactor_close, METH_NOARGS, "Close reactor"},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyTypeObject PyReactorType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "webaiprovider._core.Reactor",
+    .tp_basicsize = sizeof(PyReactorObject),
+    .tp_itemsize = 0,
+    .tp_dealloc = (destructor)PyReactor_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = "Native A2 non-blocking socket/timer reactor",
+    .tp_methods = PyReactor_methods,
+};
+
+static wp_reactor_t *parse_optional_reactor(PyObject *obj, PyObject **out_ref) {
+    if (out_ref) *out_ref = NULL;
+    if (!obj || obj == Py_None) return NULL;
+    if (!PyObject_TypeCheck(obj, &PyReactorType)) {
+        PyErr_SetString(PyExc_TypeError, "reactor must be a _core.Reactor or None");
+        return NULL;
+    }
+    PyReactorObject *r = (PyReactorObject *)obj;
+    if (!r->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Reactor is closed");
+        return NULL;
+    }
+    if (out_ref) *out_ref = obj;
+    return r->handle;
+}
+
+/* --- Store type --- */
+
+typedef struct {
+    PyObject_HEAD
+    wp_store_t *handle;
+    PyObject *runtime_ref;
+} PyStoreObject;
+
+static PyTypeObject PyStoreType;
+
+static void PyStore_dealloc(PyStoreObject *self) {
+    if (self->handle) {
+        wp_store_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_store_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_CLEAR(self->runtime_ref);
+    Py_TYPE(self)->tp_free((PyObject *)self);
+}
+
+static PyObject *PyStore_memory(PyObject *cls, PyObject *args) {
+    (void)cls;
+    PyObject *rt_obj = NULL;
+    if (!PyArg_ParseTuple(args, "O", &rt_obj)) return NULL;
+    if (!PyObject_TypeCheck(rt_obj, &PyRuntimeType)) {
+        PyErr_SetString(PyExc_TypeError, "runtime must be a _core.Runtime");
+        return NULL;
+    }
+    wp_store_t *h = NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_store_create_memory(((PyRuntimeObject *)rt_obj)->handle, &h, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    PyStoreObject *self = PyObject_New(PyStoreObject, &PyStoreType);
+    if (!self) {
+        wp_store_destroy(h);
+        return NULL;
+    }
+    self->handle = h;
+    Py_INCREF(rt_obj);
+    self->runtime_ref = rt_obj;
+    return (PyObject *)self;
+}
+
+static PyObject *PyStore_file(PyObject *cls, PyObject *args) {
+    (void)cls;
+    PyObject *rt_obj = NULL;
+    const char *path = NULL;
+    Py_ssize_t path_len = 0;
+    if (!PyArg_ParseTuple(args, "Os#", &rt_obj, &path, &path_len)) return NULL;
+    if (!PyObject_TypeCheck(rt_obj, &PyRuntimeType)) {
+        PyErr_SetString(PyExc_TypeError, "runtime must be a _core.Runtime");
+        return NULL;
+    }
+    wp_store_t *h = NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_str_view_t pv = str_view_from_c(path, path_len);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_store_create_file(((PyRuntimeObject *)rt_obj)->handle, pv, &h, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    PyStoreObject *self = PyObject_New(PyStoreObject, &PyStoreType);
+    if (!self) {
+        wp_store_destroy(h);
+        return NULL;
+    }
+    self->handle = h;
+    Py_INCREF(rt_obj);
+    self->runtime_ref = rt_obj;
+    return (PyObject *)self;
+}
+
+static PyObject *PyStore_save(PyStoreObject *self, PyObject *args) {
+    const char *key = NULL;
+    Py_ssize_t key_len = 0;
+    const char *payload = NULL;
+    Py_ssize_t payload_len = 0;
+    if (!PyArg_ParseTuple(args, "s#s#", &key, &key_len, &payload, &payload_len)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Store is closed");
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_str_view_t kv = str_view_from_c(key, key_len);
+    wp_str_view_t pv = str_view_from_c(payload, payload_len);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_store_save(self->handle, kv, pv, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyStore_load(PyStoreObject *self, PyObject *args) {
+    const char *key = NULL;
+    Py_ssize_t key_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &key, &key_len)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Store is closed");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_str_view_t kv = str_view_from_c(key, key_len);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_store_load(self->handle, kv, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyStore_delete(PyStoreObject *self, PyObject *args) {
+    const char *key = NULL;
+    Py_ssize_t key_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &key, &key_len)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Store is closed");
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_str_view_t kv = str_view_from_c(key, key_len);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_store_delete(self->handle, kv, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyStore_list_keys(PyStoreObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Store is closed");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_store_list_keys(self->handle, &out, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyStore_close(PyStoreObject *self, PyObject *args) {
+    (void)args;
+    if (self->handle) {
+        wp_store_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_store_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef PyStore_methods[] = {
+    {"memory", (PyCFunction)PyStore_memory, METH_CLASS | METH_VARARGS, "Create in-memory store"},
+    {"file", (PyCFunction)PyStore_file, METH_CLASS | METH_VARARGS, "Create atomic file store"},
+    {"save", (PyCFunction)PyStore_save, METH_VARARGS, "Save key JSON payload"},
+    {"load", (PyCFunction)PyStore_load, METH_VARARGS, "Load key JSON payload"},
+    {"delete", (PyCFunction)PyStore_delete, METH_VARARGS, "Delete key"},
+    {"list_keys", (PyCFunction)PyStore_list_keys, METH_NOARGS, "List stored keys JSON"},
+    {"close", (PyCFunction)PyStore_close, METH_NOARGS, "Close store"},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyTypeObject PyStoreType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "webaiprovider._core.Store",
+    .tp_basicsize = sizeof(PyStoreObject),
+    .tp_itemsize = 0,
+    .tp_dealloc = (destructor)PyStore_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = "Native thread-safe atomic credential store",
+    .tp_methods = PyStore_methods,
+};
+
 /* --- Client type --- */
 
 typedef struct {
     PyObject_HEAD
     PyObject *runtime_ref;
     PyObject *account_ref;
+    PyObject *reactor_ref;
     wp_client_t *handle;
 } PyClientObject;
 
@@ -979,6 +1480,7 @@ static void PyClient_dealloc(PyClientObject *self) {
         Py_END_ALLOW_THREADS
         self->handle = NULL;
     }
+    Py_CLEAR(self->reactor_ref);
     Py_CLEAR(self->account_ref);
     Py_CLEAR(self->runtime_ref);
     Py_TYPE(self)->tp_free((PyObject *)self);
@@ -1032,6 +1534,7 @@ static int PyClient_init(PyClientObject *self, PyObject *args, PyObject *kwds) {
         Py_END_ALLOW_THREADS
         self->handle = NULL;
     }
+    Py_CLEAR(self->reactor_ref);
     Py_CLEAR(self->account_ref);
     Py_CLEAR(self->runtime_ref);
 
@@ -1518,14 +2021,20 @@ static PyObject *PyClient_projects_options(PyClientObject *self, PyObject *args)
 }
 
 static PyObject *PyClient_projects_create(PyClientObject *self, PyObject *args, PyObject *kwds) {
-    static char *kwlist[] = {"name", "instructions", NULL};
+    static char *kwlist[] = {"name", "instructions", "memory_share", NULL};
     const char *name = NULL;
     Py_ssize_t name_len = 0;
     const char *instr = "";
     Py_ssize_t instr_len = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#|s#", kwlist, &name, &name_len, &instr, &instr_len)) {
+    int memory_share = 1;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#p", kwlist, &name, &name_len, &instr, &instr_len, &memory_share)) {
         return NULL;
     }
+
+    wp_project_create_options_t popts;
+    wp_project_create_options_init(&popts);
+    popts.memory_share = memory_share ? 1u : 0u;
 
     wp_owned_str_t out;
     memset(&out, 0, sizeof(out));
@@ -1535,7 +2044,7 @@ static PyObject *PyClient_projects_create(PyClientObject *self, PyObject *args, 
     wp_str_view_t nview = str_view_from_c(name, name_len);
     wp_str_view_t iview = str_view_from_c(instr, instr_len);
     Py_BEGIN_ALLOW_THREADS
-    rc = wp_projects_create(self->handle, nview, iview, &out, &err);
+    rc = wp_projects_create_with_options(self->handle, nview, iview, &popts, &out, &err);
     Py_END_ALLOW_THREADS
     if (rc != WP_OK) {
         wp_owned_str_free(&out);
@@ -1941,10 +2450,272 @@ static PyObject *PyAudioStream_close(PyAudioStreamObject *self, PyObject *args) 
     Py_RETURN_NONE;
 }
 
+/* --- Shared Async Callback Trampolines --- */
+
+typedef struct {
+    PyObject *cb;
+    PyObject *extra_ref;
+    audio_cb_ctx_t *audio_ctx;
+} PyAsyncCbCtx;
+
+static void py_async_cb_ctx_free(PyAsyncCbCtx *ctx) {
+    if (!ctx) return;
+    if (ctx->audio_ctx) {
+        Py_XDECREF(ctx->audio_ctx->cb);
+        free(ctx->audio_ctx);
+        ctx->audio_ctx = NULL;
+    }
+    Py_XDECREF(ctx->extra_ref);
+    Py_XDECREF(ctx->cb);
+    free(ctx);
+}
+
+static PyAsyncCbCtx *py_async_cb_ctx_new(PyObject *cb, PyObject *extra_ref, audio_cb_ctx_t *audio_ctx) {
+    if (!PyCallable_Check(cb)) {
+        PyErr_SetString(PyExc_TypeError, "on_done must be callable");
+        return NULL;
+    }
+    PyAsyncCbCtx *ctx = (PyAsyncCbCtx *)calloc(1, sizeof(PyAsyncCbCtx));
+    if (!ctx) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    Py_INCREF(cb);
+    ctx->cb = cb;
+    if (extra_ref) {
+        Py_INCREF(extra_ref);
+        ctx->extra_ref = extra_ref;
+    }
+    ctx->audio_ctx = audio_ctx;
+    return ctx;
+}
+
+static void py_async_status_trampoline(wp_status_t status, const wp_error_t *err, void *ud) {
+    PyAsyncCbCtx *ctx = (PyAsyncCbCtx *)ud;
+    if (!ctx) return;
+    if (!Py_IsInitialized()) {
+        free(ctx);
+        return;
+    }
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *err_obj = (status == WP_OK) ? (Py_INCREF(Py_None), Py_None) : build_wp_error_obj(status, err);
+    if (err_obj) {
+        PyObject *res = PyObject_CallOneArg(ctx->cb, err_obj);
+        Py_XDECREF(res);
+        Py_DECREF(err_obj);
+        if (!res) PyErr_Clear();
+    }
+    py_async_cb_ctx_free(ctx);
+    PyGILState_Release(gstate);
+}
+
+static void py_async_str_trampoline(
+    wp_status_t status, wp_str_view_t result, const wp_error_t *err, void *ud
+) {
+    PyAsyncCbCtx *ctx = (PyAsyncCbCtx *)ud;
+    if (!ctx) return;
+    if (!Py_IsInitialized()) {
+        free(ctx);
+        return;
+    }
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *val_obj = NULL;
+    PyObject *err_obj = NULL;
+    if (status == WP_OK) {
+        val_obj = py_from_str_view(result);
+        Py_INCREF(Py_None);
+        err_obj = Py_None;
+    } else {
+        Py_INCREF(Py_None);
+        val_obj = Py_None;
+        err_obj = build_wp_error_obj(status, err);
+    }
+    if (val_obj && err_obj) {
+        PyObject *res = PyObject_CallFunctionObjArgs(ctx->cb, val_obj, err_obj, NULL);
+        Py_XDECREF(res);
+        if (!res) PyErr_Clear();
+    }
+    Py_XDECREF(val_obj);
+    Py_XDECREF(err_obj);
+    py_async_cb_ctx_free(ctx);
+    PyGILState_Release(gstate);
+}
+
+static void py_async_bytes_trampoline(
+    wp_status_t status, wp_bytes_view_t bytes, wp_str_view_t mime, const wp_error_t *err, void *ud
+) {
+    PyAsyncCbCtx *ctx = (PyAsyncCbCtx *)ud;
+    if (!ctx) return;
+    if (!Py_IsInitialized()) {
+        free(ctx);
+        return;
+    }
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *val_obj = NULL;
+    PyObject *err_obj = NULL;
+    if (status == WP_OK) {
+        PyObject *b_obj = PyBytes_FromStringAndSize(
+            (bytes.data && bytes.len > 0) ? (const char *)bytes.data : "",
+            (Py_ssize_t)bytes.len
+        );
+        PyObject *m_obj = py_from_str_view(mime);
+        if (b_obj && m_obj) {
+            val_obj = PyTuple_Pack(2, b_obj, m_obj);
+        }
+        Py_XDECREF(b_obj);
+        Py_XDECREF(m_obj);
+        Py_INCREF(Py_None);
+        err_obj = Py_None;
+    } else {
+        Py_INCREF(Py_None);
+        val_obj = Py_None;
+        err_obj = build_wp_error_obj(status, err);
+    }
+    if (val_obj && err_obj) {
+        PyObject *res = PyObject_CallFunctionObjArgs(ctx->cb, val_obj, err_obj, NULL);
+        Py_XDECREF(res);
+        if (!res) PyErr_Clear();
+    }
+    Py_XDECREF(val_obj);
+    Py_XDECREF(err_obj);
+    py_async_cb_ctx_free(ctx);
+    PyGILState_Release(gstate);
+}
+
+static void py_async_audio_stream_trampoline(
+    wp_status_t status, wp_audio_stream_t *stream, const wp_error_t *err, void *ud
+) {
+    PyAsyncCbCtx *ctx = (PyAsyncCbCtx *)ud;
+    if (!ctx) return;
+    if (!Py_IsInitialized()) {
+        free(ctx);
+        return;
+    }
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *val_obj = NULL;
+    PyObject *err_obj = NULL;
+    if (status == WP_OK && stream != NULL && ctx->extra_ref != NULL) {
+        PyAudioStreamObject *so = (PyAudioStreamObject *)ctx->extra_ref;
+        so->handle = stream;
+        Py_INCREF(ctx->extra_ref);
+        val_obj = ctx->extra_ref;
+        Py_INCREF(Py_None);
+        err_obj = Py_None;
+    } else {
+        Py_INCREF(Py_None);
+        val_obj = Py_None;
+        err_obj = build_wp_error_obj(status == WP_OK ? WP_ERR_PROVIDER : status, err);
+    }
+    if (val_obj && err_obj) {
+        PyObject *res = PyObject_CallFunctionObjArgs(ctx->cb, val_obj, err_obj, NULL);
+        Py_XDECREF(res);
+        if (!res) PyErr_Clear();
+    }
+    Py_XDECREF(val_obj);
+    Py_XDECREF(err_obj);
+    py_async_cb_ctx_free(ctx);
+    PyGILState_Release(gstate);
+}
+
+static PyObject *PyAudioStream_push_async(PyAudioStreamObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"audio_bytes", "on_done", "reactor", NULL};
+    Py_buffer data_view;
+    memset(&data_view, 0, sizeof(data_view));
+    PyObject *cb = NULL;
+    PyObject *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*O|O", kwlist, &data_view, &cb, &reactor_obj)) {
+        return NULL;
+    }
+    if (!self->handle) {
+        PyBuffer_Release(&data_view);
+        PyErr_SetString(PyExc_RuntimeError, "AudioStream is closed");
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) {
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) {
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    const uint8_t *ptr = (data_view.len > 0) ? (const uint8_t *)data_view.buf : NULL;
+    size_t len = (data_view.len > 0) ? (size_t)data_view.len : 0u;
+    wp_status_t rc = wp_audio_stream_push_async(
+        self->handle, reactor, ptr, len, py_async_status_trampoline, ctx, &err
+    );
+    PyBuffer_Release(&data_view);
+    if (rc != WP_OK) {
+        py_async_cb_ctx_free(ctx);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyAudioStream_finish_async(PyAudioStreamObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "reactor", NULL};
+    PyObject *cb = NULL;
+    PyObject *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kwlist, &cb, &reactor_obj)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "AudioStream is closed");
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_audio_stream_finish_async(
+        self->handle, reactor, py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) {
+        py_async_cb_ctx_free(ctx);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyAudioStream_cancel_async(PyAudioStreamObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "reactor", NULL};
+    PyObject *cb = NULL;
+    PyObject *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kwlist, &cb, &reactor_obj)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "AudioStream is closed");
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_audio_stream_cancel_async(
+        self->handle, reactor, py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) {
+        py_async_cb_ctx_free(ctx);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef PyAudioStream_methods[] = {
     {"push", (PyCFunction)PyAudioStream_push, METH_VARARGS, "Push audio chunk into stream"},
     {"finish", (PyCFunction)PyAudioStream_finish, METH_NOARGS, "Finish audio stream and return result JSON"},
     {"cancel", (PyCFunction)PyAudioStream_cancel, METH_NOARGS, "Cancel active audio stream"},
+    {"push_async", (PyCFunction)PyAudioStream_push_async, METH_VARARGS | METH_KEYWORDS, "Push audio chunk asynchronously"},
+    {"finish_async", (PyCFunction)PyAudioStream_finish_async, METH_VARARGS | METH_KEYWORDS, "Finish audio stream asynchronously"},
+    {"cancel_async", (PyCFunction)PyAudioStream_cancel_async, METH_VARARGS | METH_KEYWORDS, "Cancel audio stream asynchronously"},
     {"close", (PyCFunction)PyAudioStream_close, METH_NOARGS, "Close and release native audio stream"},
     {NULL, NULL, 0, NULL}
 };
@@ -2628,41 +3399,1395 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
     );
 }
 
+/* --- Operation type --- */
+
+typedef struct {
+    PyObject *cb;
+} PyOpNotifyCtx;
+
+typedef struct {
+    PyObject_HEAD
+    wp_operation_t *handle;
+    PyObject *client_ref;
+    PyObject *cancel_ref;
+    PyObject *notify_cbs;
+} PyOperationObject;
+
+static PyTypeObject PyClientType;
+static PyTypeObject PyOperationType;
+
+static void py_op_notify_trampoline(
+    wp_operation_t *op,
+    wp_operation_state_t state,
+    uint64_t latest_seq,
+    void *userdata
+) {
+    (void)op;
+    PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)userdata;
+    if (!nctx || !nctx->cb || !Py_IsInitialized()) return;
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *st_obj = PyLong_FromLong((long)state);
+    PyObject *seq_obj = PyLong_FromUnsignedLongLong((unsigned long long)latest_seq);
+    if (st_obj && seq_obj) {
+        PyObject *res = PyObject_CallFunctionObjArgs(nctx->cb, st_obj, seq_obj, NULL);
+        Py_XDECREF(res);
+        if (!res) PyErr_Clear();
+    }
+    Py_XDECREF(st_obj);
+    Py_XDECREF(seq_obj);
+    PyGILState_Release(gstate);
+}
+
+static void py_op_clear_notifiers(PyOperationObject *self) {
+    if (!self->notify_cbs) return;
+    PyObject *key = NULL;
+    PyObject *val = NULL;
+    Py_ssize_t pos = 0;
+    while (PyDict_Next(self->notify_cbs, &pos, &key, &val)) {
+        uint64_t sub_id = (uint64_t)PyLong_AsUnsignedLongLong(key);
+        PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)PyCapsule_GetPointer(val, "wp_op_notify");
+        if (self->handle && sub_id != 0) {
+            wp_operation_unsubscribe_notify(self->handle, sub_id);
+        }
+        if (nctx) {
+            Py_XDECREF(nctx->cb);
+            free(nctx);
+            PyCapsule_SetPointer(val, NULL);
+        }
+    }
+    PyDict_Clear(self->notify_cbs);
+}
+
+static void PyOperation_dealloc(PyOperationObject *self) {
+    py_op_clear_notifiers(self);
+    if (self->handle) {
+        wp_operation_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_operation_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_CLEAR(self->notify_cbs);
+    Py_CLEAR(self->cancel_ref);
+    Py_CLEAR(self->client_ref);
+    Py_TYPE(self)->tp_free((PyObject *)self);
+}
+
+static PyObject *build_timing_dict(const wp_timing_snapshot_t *timing) {
+    return Py_BuildValue(
+        "{s:d,s:d,s:d,s:d,s:d,s:d,s:d,s:K,s:K}",
+        "dns_ms", timing->dns_ms,
+        "tcp_connect_ms", timing->tcp_connect_ms,
+        "tls_connect_ms", timing->tls_connect_ms,
+        "ready_ms", timing->ready_ms,
+        "first_byte_ms", timing->first_byte_ms,
+        "response_wait_ms", timing->response_wait_ms,
+        "total_ms", timing->total_ms,
+        "connections_reused", (unsigned long long)timing->connections_reused,
+        "connections_opened", (unsigned long long)timing->connections_opened
+    );
+}
+
+static int parse_attachments_seq(
+    PyObject *attachments_obj,
+    wp_attachment_input_t **out_arr,
+    py_attachment_pin_t **out_pins,
+    Py_ssize_t *out_count
+) {
+    *out_arr = NULL;
+    *out_pins = NULL;
+    *out_count = 0;
+    if (!attachments_obj || attachments_obj == Py_None) return 0;
+
+    PyObject *seq = PySequence_Fast(attachments_obj, "attachments must be a sequence");
+    if (!seq) return -1;
+    Py_ssize_t att_count = PySequence_Fast_GET_SIZE(seq);
+    if (att_count <= 0) {
+        Py_DECREF(seq);
+        return 0;
+    }
+
+    wp_attachment_input_t *att_arr =
+        (wp_attachment_input_t *)calloc((size_t)att_count, sizeof(wp_attachment_input_t));
+    py_attachment_pin_t *att_pins =
+        (py_attachment_pin_t *)calloc((size_t)att_count, sizeof(py_attachment_pin_t));
+    if (!att_arr || !att_pins) {
+        free(att_arr);
+        free(att_pins);
+        Py_DECREF(seq);
+        PyErr_NoMemory();
+        return -1;
+    }
+
+    PyObject **items = PySequence_Fast_ITEMS(seq);
+    for (Py_ssize_t i = 0; i < att_count; ++i) {
+        PyObject *item = items[i];
+        if (PyUnicode_Check(item)) {
+            PyObject *utf8 = PyUnicode_AsUTF8String(item);
+            if (!utf8) {
+                free(att_arr);
+                release_attachment_pins(att_pins, i);
+                Py_DECREF(seq);
+                return -1;
+            }
+            char *pbuf = NULL;
+            Py_ssize_t plen = 0;
+            if (PyBytes_AsStringAndSize(utf8, &pbuf, &plen) < 0) {
+                Py_DECREF(utf8);
+                free(att_arr);
+                release_attachment_pins(att_pins, i);
+                Py_DECREF(seq);
+                return -1;
+            }
+            att_pins[i].path_obj = utf8;
+            att_arr[i].path = str_view_from_c(pbuf, plen);
+        } else {
+            if (parse_attachment_str_attr(item, "path", &att_pins[i].path_obj, &att_arr[i].path) < 0 ||
+                parse_attachment_str_attr(item, "name", &att_pins[i].name_obj, &att_arr[i].name) < 0 ||
+                parse_attachment_str_attr(item, "mime_type", &att_pins[i].mime_obj, &att_arr[i].mime_type) < 0) {
+                free(att_arr);
+                release_attachment_pins(att_pins, i + 1);
+                Py_DECREF(seq);
+                return -1;
+            }
+            if (!att_pins[i].name_obj) {
+                if (parse_attachment_str_attr(item, "filename", &att_pins[i].name_obj, &att_arr[i].name) < 0) {
+                    free(att_arr);
+                    release_attachment_pins(att_pins, i + 1);
+                    Py_DECREF(seq);
+                    return -1;
+                }
+            }
+            PyObject *data_obj = PyMapping_Check(item) ? PyMapping_GetItemString(item, "data") : NULL;
+            if (!data_obj) {
+                PyErr_Clear();
+                data_obj = PyObject_GetAttrString(item, "data");
+                if (!data_obj) PyErr_Clear();
+            }
+            if (data_obj && data_obj != Py_None) {
+                if (PyObject_GetBuffer(data_obj, &att_pins[i].buf, PyBUF_SIMPLE) < 0) {
+                    Py_DECREF(data_obj);
+                    free(att_arr);
+                    release_attachment_pins(att_pins, i + 1);
+                    Py_DECREF(seq);
+                    return -1;
+                }
+                att_pins[i].has_buf = 1;
+                att_arr[i].data = (att_pins[i].buf.len > 0) ? (const uint8_t *)att_pins[i].buf.buf : NULL;
+                att_arr[i].data_len = (att_pins[i].buf.len > 0) ? (size_t)att_pins[i].buf.len : 0u;
+            }
+            Py_XDECREF(data_obj);
+        }
+    }
+    Py_DECREF(seq);
+    *out_arr = att_arr;
+    *out_pins = att_pins;
+    *out_count = att_count;
+    return 0;
+}
+
+static int PyOperation_init(PyOperationObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "client",
+        "prompt",
+        "chat_id",
+        "model",
+        "effort",
+        "tool",
+        "tool_timeout_ms",
+        "temporary",
+        "cancel_token",
+        "action",
+        "target_message_id",
+        "project_id",
+        "attachments",
+        "high_watermark",
+        "low_watermark",
+        "replay_enabled",
+        NULL
+    };
+    PyObject *client_obj = NULL;
+    const char *prompt = NULL;
+    Py_ssize_t prompt_len = 0;
+    const char *chat_id = "";
+    Py_ssize_t chat_id_len = 0;
+    const char *model = "";
+    Py_ssize_t model_len = 0;
+    const char *effort = "";
+    Py_ssize_t effort_len = 0;
+    int tool = 0;
+    unsigned int tool_timeout_ms = 0;
+    int temporary = 0;
+    PyObject *cancel_obj = Py_None;
+    int action = 0;
+    const char *target_msg_id = "";
+    Py_ssize_t target_msg_id_len = 0;
+    const char *project_id = "";
+    Py_ssize_t project_id_len = 0;
+    PyObject *attachments_obj = Py_None;
+    unsigned int high_wm = 64u;
+    unsigned int low_wm = 16u;
+    int replay_enabled = 1;
+
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "Os#|s#s#s#iIpOis#s#OIIp", kwlist,
+            &client_obj, &prompt, &prompt_len,
+            &chat_id, &chat_id_len, &model, &model_len, &effort, &effort_len,
+            &tool, &tool_timeout_ms, &temporary, &cancel_obj,
+            &action, &target_msg_id, &target_msg_id_len, &project_id, &project_id_len,
+            &attachments_obj, &high_wm, &low_wm, &replay_enabled)) {
+        return -1;
+    }
+    if (!PyObject_TypeCheck(client_obj, &PyClientType)) {
+        PyErr_SetString(PyExc_TypeError, "client must be a _core.Client");
+        return -1;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return -1;
+
+    wp_attachment_input_t *att_arr = NULL;
+    py_attachment_pin_t *att_pins = NULL;
+    Py_ssize_t att_count = 0;
+    if (parse_attachments_seq(attachments_obj, &att_arr, &att_pins, &att_count) < 0) return -1;
+
+    py_op_clear_notifiers(self);
+    if (self->handle) {
+        wp_operation_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_operation_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_CLEAR(self->notify_cbs);
+    Py_CLEAR(self->cancel_ref);
+    Py_CLEAR(self->client_ref);
+
+    wp_chat_send_options_t sopts;
+    wp_chat_send_options_init(&sopts);
+    sopts.chat_id = str_view_from_c(chat_id, chat_id_len);
+    sopts.prompt = str_view_from_c(prompt, prompt_len);
+    sopts.model = str_view_from_c(model, model_len);
+    sopts.effort = str_view_from_c(effort, effort_len);
+    sopts.tool = (wp_tool_kind_t)tool;
+    sopts.tool_timeout_ms = (uint32_t)tool_timeout_ms;
+    sopts.temporary = temporary ? 1u : 0u;
+    sopts.cancel_token = ctok;
+    sopts.action = (wp_message_action_t)action;
+    sopts.target_message_id = str_view_from_c(target_msg_id, target_msg_id_len);
+    sopts.attachments = att_arr;
+    sopts.attachment_count = (size_t)att_count;
+    sopts.project_id = str_view_from_c(project_id, project_id_len);
+
+    wp_operation_options_t oopts;
+    wp_operation_options_init(&oopts);
+    oopts.high_watermark = (uint32_t)high_wm;
+    oopts.low_watermark = (uint32_t)low_wm;
+    oopts.replay_enabled = replay_enabled ? 1u : 0u;
+    oopts.cancel_token = ctok;
+
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_create(
+        ((PyClientObject *)client_obj)->handle, &sopts, &oopts, &self->handle, &err
+    );
+    free(att_arr);
+    release_attachment_pins(att_pins, att_count);
+
+    if (rc != WP_OK) {
+        raise_wp_error(rc, &err);
+        return -1;
+    }
+    wp_error_reset(&err);
+
+    self->notify_cbs = PyDict_New();
+    if (!self->notify_cbs) return -1;
+    Py_INCREF(client_obj);
+    self->client_ref = client_obj;
+    if (cancel_obj && cancel_obj != Py_None) {
+        Py_INCREF(cancel_obj);
+        self->cancel_ref = cancel_obj;
+    }
+    return 0;
+}
+
+static PyObject *PyOperation_start(PyOperationObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"reactor", NULL};
+    PyObject *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kwlist, &reactor_obj)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_start(self->handle, reactor, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_run_blocking(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_operation_run_blocking(self->handle, &err);
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_wait_stage(PyOperationObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"target_state", "timeout_ms", "waiter_cancel", NULL};
+    int target_state = 0;
+    long long timeout_ms = -1;
+    PyObject *cancel_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "i|LO", kwlist, &target_state, &timeout_ms, &cancel_obj)) {
+        return NULL;
+    }
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+    wp_operation_state_t out_state = WP_OP_PENDING;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_operation_wait_stage(
+        self->handle, (wp_operation_state_t)target_state, (int64_t)timeout_ms, ctok, &out_state, &err
+    );
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    return PyLong_FromLong((long)out_state);
+}
+
+static PyObject *PyOperation_register_observer(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    uint64_t obs_id = 0;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_register_observer(self->handle, &obs_id, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    return PyLong_FromUnsignedLongLong((unsigned long long)obs_id);
+}
+
+static PyObject *PyOperation_unregister_observer(PyOperationObject *self, PyObject *args) {
+    unsigned long long obs_id = 0;
+    if (!PyArg_ParseTuple(args, "K", &obs_id)) return NULL;
+    if (self->handle) wp_operation_unregister_observer(self->handle, (uint64_t)obs_id);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_poll_events(PyOperationObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"from_seq", "max_events", NULL};
+    unsigned long long from_seq = 0;
+    unsigned int max_events = 64u;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|KI", kwlist, &from_seq, &max_events)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    uint64_t next_seq = 0;
+    uint8_t eof = 0;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_poll_events(
+        self->handle, (uint64_t)from_seq, (uint32_t)max_events, &out, &next_seq, &eof, &err
+    );
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    PyObject *json_obj = py_from_owned_str(&out);
+    if (!json_obj) return NULL;
+    PyObject *tup = Py_BuildValue("(NKO)", json_obj, (unsigned long long)next_seq, eof ? Py_True : Py_False);
+    return tup;
+}
+
+static PyObject *PyOperation_ack_events(PyOperationObject *self, PyObject *args) {
+    unsigned long long obs_id = 0;
+    unsigned long long acked_seq = 0;
+    if (!PyArg_ParseTuple(args, "KK", &obs_id, &acked_seq)) return NULL;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    wp_status_t rc = wp_operation_ack_events(self->handle, (uint64_t)obs_id, (uint64_t)acked_seq);
+    if (rc != WP_OK) {
+        return raise_wp_error(rc, NULL);
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_subscribe_notify(PyOperationObject *self, PyObject *args) {
+    PyObject *cb = NULL;
+    if (!PyArg_ParseTuple(args, "O", &cb)) return NULL;
+    if (!PyCallable_Check(cb)) {
+        PyErr_SetString(PyExc_TypeError, "callback must be callable");
+        return NULL;
+    }
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)calloc(1, sizeof(PyOpNotifyCtx));
+    if (!nctx) return PyErr_NoMemory();
+    Py_INCREF(cb);
+    nctx->cb = cb;
+
+    uint64_t sub_id = 0;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_subscribe_notify(
+        self->handle, py_op_notify_trampoline, nctx, &sub_id, &err
+    );
+    if (rc != WP_OK) {
+        Py_DECREF(cb);
+        free(nctx);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+
+    PyObject *key = PyLong_FromUnsignedLongLong((unsigned long long)sub_id);
+    PyObject *cap = PyCapsule_New(nctx, "wp_op_notify", NULL);
+    if (!key || !cap || PyDict_SetItem(self->notify_cbs, key, cap) < 0) {
+        wp_operation_unsubscribe_notify(self->handle, sub_id);
+        Py_DECREF(cb);
+        free(nctx);
+        Py_XDECREF(key);
+        Py_XDECREF(cap);
+        return NULL;
+    }
+    Py_DECREF(cap);
+    return key;
+}
+
+static PyObject *PyOperation_unsubscribe_notify(PyOperationObject *self, PyObject *args) {
+    unsigned long long sub_id = 0;
+    if (!PyArg_ParseTuple(args, "K", &sub_id)) return NULL;
+    PyObject *key = PyLong_FromUnsignedLongLong(sub_id);
+    if (!key) return NULL;
+    if (self->notify_cbs) {
+        PyObject *cap = PyDict_GetItem(self->notify_cbs, key);
+        if (cap) {
+            PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)PyCapsule_GetPointer(cap, "wp_op_notify");
+            if (self->handle) wp_operation_unsubscribe_notify(self->handle, (uint64_t)sub_id);
+            if (nctx) {
+                Py_XDECREF(nctx->cb);
+                free(nctx);
+                PyCapsule_SetPointer(cap, NULL);
+            }
+            PyDict_DelItem(self->notify_cbs, key);
+        }
+    }
+    Py_DECREF(key);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_snapshot_response(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) {
+        PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
+        return NULL;
+    }
+    wp_owned_str_t out;
+    memset(&out, 0, sizeof(out));
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_snapshot_response(self->handle, &out, &err);
+    if (rc != WP_OK) {
+        wp_owned_str_free(&out);
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *PyOperation_cancel(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    if (self->handle) wp_operation_cancel(self->handle);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_state(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    return PyLong_FromLong(self->handle ? (long)wp_operation_state(self->handle) : (long)WP_OP_CANCELLED);
+}
+
+static PyObject *PyOperation_is_done(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    if (self->handle && wp_operation_is_done(self->handle)) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
+static PyObject *PyOperation_error(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    if (!self->handle) Py_RETURN_NONE;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_operation_error(self->handle, &err);
+    if (rc != WP_OK) {
+        return raise_wp_error(rc, &err);
+    }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyOperation_timing(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    wp_timing_snapshot_t timing;
+    memset(&timing, 0, sizeof(timing));
+    timing.struct_size = (uint32_t)sizeof(timing);
+    if (self->handle) {
+        wp_operation_timing(self->handle, &timing);
+    }
+    return build_timing_dict(&timing);
+}
+
+static PyObject *PyOperation_close(PyOperationObject *self, PyObject *args) {
+    (void)args;
+    py_op_clear_notifiers(self);
+    if (self->handle) {
+        wp_operation_t *h = self->handle;
+        self->handle = NULL;
+        Py_BEGIN_ALLOW_THREADS
+        wp_operation_destroy(h);
+        Py_END_ALLOW_THREADS
+    }
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef PyOperation_methods[] = {
+    {"start", (PyCFunction)PyOperation_start, METH_VARARGS | METH_KEYWORDS, "Start operation on reactor"},
+    {"run_blocking", (PyCFunction)PyOperation_run_blocking, METH_NOARGS, "Run operation synchronously on caller thread"},
+    {"wait_stage", (PyCFunction)PyOperation_wait_stage, METH_VARARGS | METH_KEYWORDS, "Wait until operation reaches target state"},
+    {"register_observer", (PyCFunction)PyOperation_register_observer, METH_NOARGS, "Register stream observer"},
+    {"unregister_observer", (PyCFunction)PyOperation_unregister_observer, METH_VARARGS, "Unregister stream observer"},
+    {"poll_events", (PyCFunction)PyOperation_poll_events, METH_VARARGS | METH_KEYWORDS, "Poll buffered stream events JSON"},
+    {"ack_events", (PyCFunction)PyOperation_ack_events, METH_VARARGS, "Acknowledge consumed stream sequence"},
+    {"subscribe_notify", (PyCFunction)PyOperation_subscribe_notify, METH_VARARGS, "Subscribe state/event notification callback"},
+    {"unsubscribe_notify", (PyCFunction)PyOperation_unsubscribe_notify, METH_VARARGS, "Unsubscribe notification callback"},
+    {"snapshot_response", (PyCFunction)PyOperation_snapshot_response, METH_NOARGS, "Snapshot assembled response JSON"},
+    {"cancel", (PyCFunction)PyOperation_cancel, METH_NOARGS, "Cancel operation"},
+    {"state", (PyCFunction)PyOperation_state, METH_NOARGS, "Current operation state"},
+    {"is_done", (PyCFunction)PyOperation_is_done, METH_NOARGS, "Return True when operation reached terminal state"},
+    {"error", (PyCFunction)PyOperation_error, METH_NOARGS, "Raise CoreError if operation failed"},
+    {"timing", (PyCFunction)PyOperation_timing, METH_NOARGS, "Return operation timing dict"},
+    {"close", (PyCFunction)PyOperation_close, METH_NOARGS, "Close and release native operation"},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyTypeObject PyOperationType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "webaiprovider._core.Operation",
+    .tp_basicsize = sizeof(PyOperationObject),
+    .tp_itemsize = 0,
+    .tp_dealloc = (destructor)PyOperation_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = "Native bounded streaming operation engine",
+    .tp_methods = PyOperation_methods,
+    .tp_init = (initproc)PyOperation_init,
+    .tp_new = PyType_GenericNew,
+};
+
+/* --- PyClient Reactor Attachment & Async Entrypoints --- */
+
+static PyObject *PyClient_attach_reactor(PyClientObject *self, PyObject *args) {
+    PyObject *reactor_obj = Py_None;
+    if (!PyArg_ParseTuple(args, "O", &reactor_obj)) return NULL;
+    PyObject *rref = NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, &rref);
+    if (PyErr_Occurred()) return NULL;
+    wp_error_t err;
+    wp_error_init(&err);
+    wp_status_t rc = wp_client_attach_reactor(self->handle, reactor, &err);
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
+    wp_error_reset(&err);
+    Py_XINCREF(rref);
+    Py_XSETREF(self->reactor_ref, rref);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_open_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kwlist, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_client_open_async(self->handle, reactor, py_async_status_trampoline, ctx, &err);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_close_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kwlist, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_client_close_async(self->handle, reactor, py_async_status_trampoline, ctx, &err);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_account_verify_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kwlist, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_account_verify_async(self->handle, reactor, py_async_str_trampoline, ctx, &err);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_models_list_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "force_refresh", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    int force_refresh = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|pO", kwlist, &cb, &force_refresh, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_models_list_async(
+        self->handle, reactor, force_refresh ? 1u : 0u, py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_list_page_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "cursor", "limit", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    const char *cursor = ""; Py_ssize_t cursor_len = 0;
+    unsigned int limit = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|s#IO", kwlist, &cb, &cursor, &cursor_len, &limit, &reactor_obj)) {
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_list_async(
+        self->handle, reactor, str_view_from_c(cursor, cursor_len), (uint32_t)limit,
+        py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_get_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &cid, &cid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_get_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_rename_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "title", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    const char *title = NULL; Py_ssize_t title_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#O|O", kwlist, &cid, &cid_len, &title, &title_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_rename_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), str_view_from_c(title, title_len),
+        py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_delete_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &cid, &cid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_delete_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_branch_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "message_id", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    const char *mid = NULL; Py_ssize_t mid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#O|O", kwlist, &cid, &cid_len, &mid, &mid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_branch_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), str_view_from_c(mid, mid_len),
+        py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_move_to_project_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "project_id", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    const char *pid = ""; Py_ssize_t pid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#O|O", kwlist, &cid, &cid_len, &pid, &pid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_move_to_project_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), str_view_from_c(pid, pid_len),
+        py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_prepare_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &cid, &cid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_prepare_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_chats_download_resource_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"chat_id", "resource_uri", "on_done", "reactor", NULL};
+    const char *cid = NULL; Py_ssize_t cid_len = 0;
+    const char *uri = NULL; Py_ssize_t uri_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#O|O", kwlist, &cid, &cid_len, &uri, &uri_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_chats_download_resource_async(
+        self->handle, reactor, str_view_from_c(cid, cid_len), str_view_from_c(uri, uri_len),
+        py_async_bytes_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_list_page_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "cursor", "limit", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    const char *cursor = ""; Py_ssize_t cursor_len = 0;
+    unsigned int limit = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|s#IO", kwlist, &cb, &cursor, &cursor_len, &limit, &reactor_obj)) {
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_list_async(
+        self->handle, reactor, str_view_from_c(cursor, cursor_len), (uint32_t)limit,
+        py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_get_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "on_done", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &pid, &pid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_get_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_create_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"name", "instructions", "on_done", "memory_share", "reactor", NULL};
+    const char *name = NULL; Py_ssize_t name_len = 0;
+    const char *instr = ""; Py_ssize_t instr_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    int memory_share = 1;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#O|pO", kwlist, &name, &name_len, &instr, &instr_len, &cb, &memory_share, &reactor_obj)) {
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_project_create_options_t popts;
+    wp_project_create_options_init(&popts);
+    popts.memory_share = memory_share ? 1u : 0u;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_create_with_options_async(
+        self->handle, reactor, str_view_from_c(name, name_len), str_view_from_c(instr, instr_len),
+        &popts, py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_update_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "name", "instructions", "on_done", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    const char *name = ""; Py_ssize_t name_len = 0;
+    const char *instr = ""; Py_ssize_t instr_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#s#O|O", kwlist, &pid, &pid_len, &name, &name_len, &instr, &instr_len, &cb, &reactor_obj)) {
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_update_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), str_view_from_c(name, name_len),
+        str_view_from_c(instr, instr_len), py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_delete_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "on_done", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &pid, &pid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_delete_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_list_chats_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "on_done", "limit", "cursor", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    unsigned int limit = 0;
+    const char *cursor = ""; Py_ssize_t cursor_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#O|Is#O", kwlist, &pid, &pid_len, &cb, &limit, &cursor, &cursor_len, &reactor_obj)) {
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_list_chats_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), (uint32_t)limit,
+        str_view_from_c(cursor, cursor_len), py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_options_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"on_done", "reactor", NULL};
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kwlist, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_options_async(self->handle, reactor, py_async_str_trampoline, ctx, &err);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_attachments_list_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "on_done", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &pid, &pid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_attachments_list_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_attachments_upload_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "filename", "data", "on_done", "mime_type", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    const char *fname = NULL; Py_ssize_t fname_len = 0;
+    Py_buffer data_view; memset(&data_view, 0, sizeof(data_view));
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    const char *mime = ""; Py_ssize_t mime_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#y*O|s#O", kwlist,
+            &pid, &pid_len, &fname, &fname_len, &data_view, &cb, &mime, &mime_len, &reactor_obj)) {
+        return NULL;
+    }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) { PyBuffer_Release(&data_view); return NULL; }
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) { PyBuffer_Release(&data_view); return NULL; }
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_attachments_upload_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), str_view_from_c(fname, fname_len),
+        str_view_from_c(mime, mime_len), bytes_view_from_pybuf(&data_view),
+        py_async_str_trampoline, ctx, &err
+    );
+    PyBuffer_Release(&data_view);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_projects_attachments_delete_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"project_id", "attachment_id", "on_done", "reactor", NULL};
+    const char *pid = NULL; Py_ssize_t pid_len = 0;
+    const char *aid = NULL; Py_ssize_t aid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#O|O", kwlist, &pid, &pid_len, &aid, &aid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_projects_attachments_delete_async(
+        self->handle, reactor, str_view_from_c(pid, pid_len), str_view_from_c(aid, aid_len),
+        py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_research_start_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"prompt", "on_done", "chat_id", "model_id", "cancel_token", "reactor", NULL};
+    const char *prompt = NULL; Py_ssize_t prompt_len = 0;
+    PyObject *cb = NULL, *cancel_obj = Py_None, *reactor_obj = Py_None;
+    const char *cid = ""; Py_ssize_t cid_len = 0;
+    const char *mid = ""; Py_ssize_t mid_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#O|s#s#OO", kwlist,
+            &prompt, &prompt_len, &cb, &cid, &cid_len, &mid, &mid_len, &cancel_obj, &reactor_obj)) return NULL;
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_research_start_async(
+        self->handle, reactor, str_view_from_c(prompt, prompt_len),
+        str_view_from_c(cid, cid_len), str_view_from_c(mid, mid_len), ctok,
+        py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_research_approve_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"session_id", "on_done", "chat_id", "cancel_token", "reactor", NULL};
+    const char *sid = NULL; Py_ssize_t sid_len = 0;
+    PyObject *cb = NULL, *cancel_obj = Py_None, *reactor_obj = Py_None;
+    const char *cid = ""; Py_ssize_t cid_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#O|s#OO", kwlist, &sid, &sid_len, &cb, &cid, &cid_len, &cancel_obj, &reactor_obj)) return NULL;
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_research_approve_async(
+        self->handle, reactor, str_view_from_c(sid, sid_len), str_view_from_c(cid, cid_len),
+        ctok, py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_research_poll_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"session_id", "on_done", "chat_id", "cancel_token", "reactor", NULL};
+    const char *sid = NULL; Py_ssize_t sid_len = 0;
+    PyObject *cb = NULL, *cancel_obj = Py_None, *reactor_obj = Py_None;
+    const char *cid = ""; Py_ssize_t cid_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#O|s#OO", kwlist, &sid, &sid_len, &cb, &cid, &cid_len, &cancel_obj, &reactor_obj)) return NULL;
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_research_poll_async(
+        self->handle, reactor, str_view_from_c(sid, sid_len), str_view_from_c(cid, cid_len),
+        ctok, py_async_str_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_research_cancel_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"session_id", "on_done", "reactor", NULL};
+    const char *sid = NULL; Py_ssize_t sid_len = 0;
+    PyObject *cb = NULL, *reactor_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#O|O", kwlist, &sid, &sid_len, &cb, &reactor_obj)) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(cb, (PyObject *)self, NULL);
+    if (!ctx) return NULL;
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_research_cancel_async(
+        self->handle, reactor, str_view_from_c(sid, sid_len), py_async_status_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_audio_open_stream_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "on_done", "on_event", "format", "sample_rate", "channels", "bits_per_sample",
+        "language", "cancel_token", "reactor", NULL
+    };
+    PyObject *done_cb = NULL, *ev_cb = Py_None, *fmt_obj = Py_None, *cancel_obj = Py_None, *reactor_obj = Py_None;
+    unsigned int sample_rate = 16000u, channels = 1u, bits_per_sample = 16u;
+    const char *lang = ""; Py_ssize_t lang_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "O|OOIIIs#OO", kwlist,
+            &done_cb, &ev_cb, &fmt_obj, &sample_rate, &channels, &bits_per_sample,
+            &lang, &lang_len, &cancel_obj, &reactor_obj)) {
+        return NULL;
+    }
+    if (ev_cb != Py_None && !PyCallable_Check(ev_cb)) {
+        PyErr_SetString(PyExc_TypeError, "on_event must be callable or None");
+        return NULL;
+    }
+    wp_audio_format_t fmt = WP_AUDIO_PCM16;
+    if (parse_audio_format_arg(fmt_obj, &fmt) < 0) return NULL;
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) return NULL;
+
+    PyAudioStreamObject *stream_obj = PyObject_New(PyAudioStreamObject, &PyAudioStreamType);
+    if (!stream_obj) return NULL;
+    stream_obj->client_ref = NULL;
+    stream_obj->ctx.cb = NULL;
+    stream_obj->ctx.has_py_err = 0;
+    stream_obj->handle = NULL;
+    if (ev_cb != Py_None) {
+        Py_INCREF(ev_cb);
+        stream_obj->ctx.cb = ev_cb;
+    }
+    Py_INCREF((PyObject *)self);
+    stream_obj->client_ref = (PyObject *)self;
+
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(done_cb, (PyObject *)stream_obj, NULL);
+    Py_DECREF(stream_obj);
+    if (!ctx) return NULL;
+
+    wp_audio_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.format = fmt;
+    cfg.sample_rate_hz = (uint32_t)sample_rate;
+    cfg.channels = (uint16_t)channels;
+    cfg.bits_per_sample = (uint16_t)bits_per_sample;
+    cfg.language_hint = str_view_from_c(lang, lang_len);
+
+    wp_error_t err; wp_error_init(&err);
+    wp_audio_event_fn fn = (ev_cb != Py_None) ? on_py_audio_event : NULL;
+    wp_status_t rc = wp_audio_open_stream_async(
+        self->handle, reactor, &cfg, fn, &stream_obj->ctx, ctok,
+        py_async_audio_stream_trampoline, ctx, &err
+    );
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_audio_transcribe_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "audio_bytes", "on_done", "format", "sample_rate", "channels", "bits_per_sample",
+        "language", "cancel_token", "reactor", NULL
+    };
+    Py_buffer data_view; memset(&data_view, 0, sizeof(data_view));
+    PyObject *done_cb = NULL, *fmt_obj = Py_None, *cancel_obj = Py_None, *reactor_obj = Py_None;
+    unsigned int sample_rate = 16000u, channels = 1u, bits_per_sample = 16u;
+    const char *lang = ""; Py_ssize_t lang_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "y*O|OIIIs#OO", kwlist,
+            &data_view, &done_cb, &fmt_obj, &sample_rate, &channels, &bits_per_sample,
+            &lang, &lang_len, &cancel_obj, &reactor_obj)) {
+        return NULL;
+    }
+    wp_audio_format_t fmt = WP_AUDIO_PCM16;
+    if (parse_audio_format_arg(fmt_obj, &fmt) < 0) { PyBuffer_Release(&data_view); return NULL; }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) { PyBuffer_Release(&data_view); return NULL; }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) { PyBuffer_Release(&data_view); return NULL; }
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(done_cb, (PyObject *)self, NULL);
+    if (!ctx) { PyBuffer_Release(&data_view); return NULL; }
+
+    wp_audio_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.format = fmt;
+    cfg.sample_rate_hz = (uint32_t)sample_rate;
+    cfg.channels = (uint16_t)channels;
+    cfg.bits_per_sample = (uint16_t)bits_per_sample;
+    cfg.language_hint = str_view_from_c(lang, lang_len);
+
+    wp_error_t err; wp_error_init(&err);
+    const uint8_t *ptr = (data_view.len > 0) ? (const uint8_t *)data_view.buf : NULL;
+    size_t len = (data_view.len > 0) ? (size_t)data_view.len : 0u;
+    wp_status_t rc = wp_audio_transcribe_async(
+        self->handle, reactor, ptr, len, &cfg, ctok, py_async_str_trampoline, ctx, &err
+    );
+    PyBuffer_Release(&data_view);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
+static PyObject *PyClient_audio_transcribe_stream_async(PyClientObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {
+        "audio_bytes", "on_done", "on_event", "format", "sample_rate", "channels", "bits_per_sample",
+        "language", "cancel_token", "reactor", NULL
+    };
+    Py_buffer data_view; memset(&data_view, 0, sizeof(data_view));
+    PyObject *done_cb = NULL, *ev_cb = Py_None, *fmt_obj = Py_None, *cancel_obj = Py_None, *reactor_obj = Py_None;
+    unsigned int sample_rate = 16000u, channels = 1u, bits_per_sample = 16u;
+    const char *lang = ""; Py_ssize_t lang_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "y*O|OOIIIs#OO", kwlist,
+            &data_view, &done_cb, &ev_cb, &fmt_obj, &sample_rate, &channels, &bits_per_sample,
+            &lang, &lang_len, &cancel_obj, &reactor_obj)) {
+        return NULL;
+    }
+    if (ev_cb != Py_None && !PyCallable_Check(ev_cb)) {
+        PyBuffer_Release(&data_view);
+        PyErr_SetString(PyExc_TypeError, "on_event must be callable or None");
+        return NULL;
+    }
+    wp_audio_format_t fmt = WP_AUDIO_PCM16;
+    if (parse_audio_format_arg(fmt_obj, &fmt) < 0) { PyBuffer_Release(&data_view); return NULL; }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) { PyBuffer_Release(&data_view); return NULL; }
+    wp_reactor_t *reactor = parse_optional_reactor(reactor_obj, NULL);
+    if (PyErr_Occurred()) { PyBuffer_Release(&data_view); return NULL; }
+
+    audio_cb_ctx_t *ev_ctx = NULL;
+    if (ev_cb != Py_None) {
+        ev_ctx = (audio_cb_ctx_t *)calloc(1, sizeof(audio_cb_ctx_t));
+        if (!ev_ctx) { PyBuffer_Release(&data_view); return PyErr_NoMemory(); }
+        Py_INCREF(ev_cb);
+        ev_ctx->cb = ev_cb;
+    }
+    PyAsyncCbCtx *ctx = py_async_cb_ctx_new(done_cb, (PyObject *)self, ev_ctx);
+    if (!ctx) {
+        if (ev_ctx) { Py_XDECREF(ev_ctx->cb); free(ev_ctx); }
+        PyBuffer_Release(&data_view);
+        return NULL;
+    }
+
+    wp_audio_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.format = fmt;
+    cfg.sample_rate_hz = (uint32_t)sample_rate;
+    cfg.channels = (uint16_t)channels;
+    cfg.bits_per_sample = (uint16_t)bits_per_sample;
+    cfg.language_hint = str_view_from_c(lang, lang_len);
+
+    wp_error_t err; wp_error_init(&err);
+    const uint8_t *ptr = (data_view.len > 0) ? (const uint8_t *)data_view.buf : NULL;
+    size_t len = (data_view.len > 0) ? (size_t)data_view.len : 0u;
+    wp_audio_event_fn fn = (ev_ctx != NULL) ? on_py_audio_event : NULL;
+    wp_status_t rc = wp_audio_transcribe_stream_async(
+        self->handle, reactor, ptr, len, &cfg, fn, ev_ctx, ctok, py_async_str_trampoline, ctx, &err
+    );
+    PyBuffer_Release(&data_view);
+    if (rc != WP_OK) { py_async_cb_ctx_free(ctx); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef PyClient_methods[] = {
+    {"attach_reactor", (PyCFunction)PyClient_attach_reactor, METH_VARARGS, "Attach or detach A2 reactor"},
     {"open", (PyCFunction)PyClient_open, METH_NOARGS, "Open and verify session"},
     {"close", (PyCFunction)PyClient_close, METH_NOARGS, "Close client"},
+    {"open_async", (PyCFunction)PyClient_open_async, METH_VARARGS | METH_KEYWORDS, "Open session asynchronously"},
+    {"close_async", (PyCFunction)PyClient_close_async, METH_VARARGS | METH_KEYWORDS, "Close client asynchronously"},
     {"lifecycle_state", (PyCFunction)PyClient_lifecycle_state, METH_NOARGS, "Current lifecycle state"},
     {"provider", (PyCFunction)PyClient_provider, METH_NOARGS, "Provider canonical name"},
     {"capabilities", (PyCFunction)PyClient_capabilities, METH_NOARGS, "Capability bitmask"},
     {"has_capability", (PyCFunction)PyClient_has_capability, METH_VARARGS, "Check capability flag"},
     {"account_verify", (PyCFunction)PyClient_account_verify, METH_NOARGS, "Verify account and return JSON"},
+    {"account_verify_async", (PyCFunction)PyClient_account_verify_async, METH_VARARGS | METH_KEYWORDS, "Verify account asynchronously"},
     {"models_list", (PyCFunction)PyClient_models_list, METH_VARARGS | METH_KEYWORDS, "Fetch model catalog JSON"},
+    {"models_list_async", (PyCFunction)PyClient_models_list_async, METH_VARARGS | METH_KEYWORDS, "Fetch model catalog asynchronously"},
     {"chats_prepare", (PyCFunction)PyClient_chats_prepare, METH_VARARGS, "Prepare chat and return JSON"},
+    {"chats_prepare_async", (PyCFunction)PyClient_chats_prepare_async, METH_VARARGS | METH_KEYWORDS, "Prepare chat asynchronously"},
     {"chats_list_page", (PyCFunction)PyClient_chats_list_page, METH_VARARGS | METH_KEYWORDS, "List conversations JSON"},
+    {"chats_list_page_async", (PyCFunction)PyClient_chats_list_page_async, METH_VARARGS | METH_KEYWORDS, "List conversations asynchronously"},
     {"chats_get", (PyCFunction)PyClient_chats_get, METH_VARARGS, "Get conversation JSON"},
+    {"chats_get_async", (PyCFunction)PyClient_chats_get_async, METH_VARARGS | METH_KEYWORDS, "Get conversation asynchronously"},
     {"chats_rename", (PyCFunction)PyClient_chats_rename, METH_VARARGS, "Rename conversation"},
+    {"chats_rename_async", (PyCFunction)PyClient_chats_rename_async, METH_VARARGS | METH_KEYWORDS, "Rename conversation asynchronously"},
     {"chats_delete", (PyCFunction)PyClient_chats_delete, METH_VARARGS, "Delete conversation"},
+    {"chats_delete_async", (PyCFunction)PyClient_chats_delete_async, METH_VARARGS | METH_KEYWORDS, "Delete conversation asynchronously"},
     {"chats_branch", (PyCFunction)PyClient_chats_branch, METH_VARARGS, "Branch conversation"},
+    {"chats_branch_async", (PyCFunction)PyClient_chats_branch_async, METH_VARARGS | METH_KEYWORDS, "Branch conversation asynchronously"},
     {"chats_move_to_project", (PyCFunction)PyClient_chats_move_to_project, METH_VARARGS | METH_KEYWORDS, "Move chat to project or detach"},
+    {"chats_move_to_project_async", (PyCFunction)PyClient_chats_move_to_project_async, METH_VARARGS | METH_KEYWORDS, "Move chat asynchronously"},
     {"chats_download_resource", (PyCFunction)PyClient_chats_download_resource, METH_VARARGS, "Download chat resource bytes and MIME type"},
+    {"chats_download_resource_async", (PyCFunction)PyClient_chats_download_resource_async, METH_VARARGS | METH_KEYWORDS, "Download chat resource asynchronously"},
     {"projects_list_page", (PyCFunction)PyClient_projects_list_page, METH_VARARGS | METH_KEYWORDS, "List projects JSON"},
+    {"projects_list_page_async", (PyCFunction)PyClient_projects_list_page_async, METH_VARARGS | METH_KEYWORDS, "List projects asynchronously"},
     {"projects_get", (PyCFunction)PyClient_projects_get, METH_VARARGS, "Get project JSON"},
+    {"projects_get_async", (PyCFunction)PyClient_projects_get_async, METH_VARARGS | METH_KEYWORDS, "Get project asynchronously"},
     {"projects_list_chats", (PyCFunction)PyClient_projects_list_chats, METH_VARARGS | METH_KEYWORDS, "List chats in project JSON"},
+    {"projects_list_chats_async", (PyCFunction)PyClient_projects_list_chats_async, METH_VARARGS | METH_KEYWORDS, "List chats in project asynchronously"},
     {"projects_options", (PyCFunction)PyClient_projects_options, METH_NOARGS, "Get project options JSON"},
+    {"projects_options_async", (PyCFunction)PyClient_projects_options_async, METH_VARARGS | METH_KEYWORDS, "Get project options asynchronously"},
     {"projects_create", (PyCFunction)PyClient_projects_create, METH_VARARGS | METH_KEYWORDS, "Create project JSON"},
+    {"projects_create_async", (PyCFunction)PyClient_projects_create_async, METH_VARARGS | METH_KEYWORDS, "Create project asynchronously"},
     {"projects_update", (PyCFunction)PyClient_projects_update, METH_VARARGS | METH_KEYWORDS, "Update project JSON"},
+    {"projects_update_async", (PyCFunction)PyClient_projects_update_async, METH_VARARGS | METH_KEYWORDS, "Update project asynchronously"},
     {"projects_delete", (PyCFunction)PyClient_projects_delete, METH_VARARGS, "Delete project"},
+    {"projects_delete_async", (PyCFunction)PyClient_projects_delete_async, METH_VARARGS | METH_KEYWORDS, "Delete project asynchronously"},
     {"projects_attachments_list", (PyCFunction)PyClient_projects_attachments_list, METH_VARARGS, "List project attachments JSON"},
+    {"projects_attachments_list_async", (PyCFunction)PyClient_projects_attachments_list_async, METH_VARARGS | METH_KEYWORDS, "List project attachments asynchronously"},
     {"projects_attachments_upload", (PyCFunction)PyClient_projects_attachments_upload, METH_VARARGS | METH_KEYWORDS, "Upload project attachment JSON"},
+    {"projects_attachments_upload_async", (PyCFunction)PyClient_projects_attachments_upload_async, METH_VARARGS | METH_KEYWORDS, "Upload project attachment asynchronously"},
     {"projects_attachments_delete", (PyCFunction)PyClient_projects_attachments_delete, METH_VARARGS, "Delete project attachment"},
+    {"projects_attachments_delete_async", (PyCFunction)PyClient_projects_attachments_delete_async, METH_VARARGS | METH_KEYWORDS, "Delete project attachment asynchronously"},
     {"audio_limits", (PyCFunction)PyClient_audio_limits, METH_NOARGS, "Get audio limits JSON"},
     {"audio_open_stream", (PyCFunction)PyClient_audio_open_stream, METH_VARARGS | METH_KEYWORDS, "Open live transcription stream"},
+    {"audio_open_stream_async", (PyCFunction)PyClient_audio_open_stream_async, METH_VARARGS | METH_KEYWORDS, "Open live transcription stream asynchronously"},
     {"audio_transcribe", (PyCFunction)PyClient_audio_transcribe, METH_VARARGS | METH_KEYWORDS, "Transcribe audio bytes"},
+    {"audio_transcribe_async", (PyCFunction)PyClient_audio_transcribe_async, METH_VARARGS | METH_KEYWORDS, "Transcribe audio bytes asynchronously"},
     {"audio_transcribe_stream", (PyCFunction)PyClient_audio_transcribe_stream, METH_VARARGS | METH_KEYWORDS, "Transcribe audio bytes with event callbacks"},
+    {"audio_transcribe_stream_async", (PyCFunction)PyClient_audio_transcribe_stream_async, METH_VARARGS | METH_KEYWORDS, "Transcribe audio bytes with event callbacks asynchronously"},
     {"research_start", (PyCFunction)PyClient_research_start, METH_VARARGS | METH_KEYWORDS, "Start deep research session"},
+    {"research_start_async", (PyCFunction)PyClient_research_start_async, METH_VARARGS | METH_KEYWORDS, "Start deep research asynchronously"},
     {"research_approve", (PyCFunction)PyClient_research_approve, METH_VARARGS | METH_KEYWORDS, "Approve deep research plan"},
+    {"research_approve_async", (PyCFunction)PyClient_research_approve_async, METH_VARARGS | METH_KEYWORDS, "Approve deep research asynchronously"},
     {"research_poll", (PyCFunction)PyClient_research_poll, METH_VARARGS | METH_KEYWORDS, "Poll deep research session"},
+    {"research_poll_async", (PyCFunction)PyClient_research_poll_async, METH_VARARGS | METH_KEYWORDS, "Poll deep research asynchronously"},
     {"research_cancel", (PyCFunction)PyClient_research_cancel, METH_VARARGS, "Cancel deep research"},
+    {"research_cancel_async", (PyCFunction)PyClient_research_cancel_async, METH_VARARGS | METH_KEYWORDS, "Cancel deep research asynchronously"},
     {"chats_send_stream", (PyCFunction)PyClient_chats_send_stream, METH_VARARGS | METH_KEYWORDS, "Stream response events"},
     {NULL, NULL, 0, NULL}
 };
@@ -2680,6 +4805,189 @@ static PyTypeObject PyClientType = {
     .tp_new = PyType_GenericNew,
 };
 
+/* --- Core Phase 1/2 Module-Level Helpers --- */
+
+static PyObject *py_audio_inspect(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"audio_bytes", "filename", "format_hint", "sample_rate_hz", "channels", NULL};
+    Py_buffer bv; memset(&bv, 0, sizeof(bv));
+    const char *fname = ""; Py_ssize_t fname_len = 0;
+    int fmt_hint = 0;
+    unsigned int sr = 0, ch = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "y*|s#iII", kwlist, &bv, &fname, &fname_len, &fmt_hint, &sr, &ch)) return NULL;
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    const uint8_t *ptr = (bv.len > 0) ? (const uint8_t *)bv.buf : NULL;
+    size_t len = (bv.len > 0) ? (size_t)bv.len : 0u;
+    wp_status_t rc = wp_audio_inspect(
+        ptr, len, str_view_from_c(fname, fname_len), (wp_audio_format_t)fmt_hint,
+        (uint32_t)sr, (uint16_t)ch, &out, &err
+    );
+    PyBuffer_Release(&bv);
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_details_extract_sources(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"events_json", "final_text", "include_markdown_links", NULL};
+    const char *ev = NULL; Py_ssize_t ev_len = 0;
+    const char *txt = ""; Py_ssize_t txt_len = 0;
+    int inc_md = 1;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#|s#p", kwlist, &ev, &ev_len, &txt, &txt_len, &inc_md)) return NULL;
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_details_extract_sources(
+        str_view_from_c(ev, ev_len), str_view_from_c(txt, txt_len), inc_md ? 1u : 0u, &out, &err
+    );
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_details_extract_artifacts(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"events_json", "final_text", "include_markdown_sandbox_links", NULL};
+    const char *ev = NULL; Py_ssize_t ev_len = 0;
+    const char *txt = ""; Py_ssize_t txt_len = 0;
+    int inc_md = 1;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#|s#p", kwlist, &ev, &ev_len, &txt, &txt_len, &inc_md)) return NULL;
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_details_extract_artifacts(
+        str_view_from_c(ev, ev_len), str_view_from_c(txt, txt_len), inc_md ? 1u : 0u, &out, &err
+    );
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_details_extract_file_references(PyObject *self, PyObject *args) {
+    (void)self;
+    const char *ev = NULL; Py_ssize_t ev_len = 0;
+    if (!PyArg_ParseTuple(args, "s#", &ev, &ev_len)) return NULL;
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_details_extract_file_references(str_view_from_c(ev, ev_len), &out, &err);
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_markdown_scan_links(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"markdown", "max_links", "max_label_chars", NULL};
+    const char *md = NULL; Py_ssize_t md_len = 0;
+    unsigned int max_links = 128u, max_label_chars = 200u;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#|II", kwlist, &md, &md_len, &max_links, &max_label_chars)) {
+        return NULL;
+    }
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_markdown_scan_links(
+        str_view_from_c(md, md_len), (uint32_t)max_links, (uint32_t)max_label_chars, &out, &err
+    );
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_models_search(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"catalog_json", "query", "mode", "require_single", NULL};
+    const char *cat = NULL; Py_ssize_t cat_len = 0;
+    const char *q = NULL; Py_ssize_t q_len = 0;
+    int mode = 0, req_single = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s#s#|ip", kwlist, &cat, &cat_len, &q, &q_len, &mode, &req_single)) {
+        return NULL;
+    }
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_models_search(
+        str_view_from_c(cat, cat_len), str_view_from_c(q, q_len),
+        (wp_match_mode_t)mode, req_single ? 1u : 0u, &out, &err
+    );
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_models_resolve_selection(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"catalog_json", "requested_model_id", "requested_effort_id", "static_fallback_json", NULL};
+    const char *cat = NULL; Py_ssize_t cat_len = 0;
+    const char *mid = ""; Py_ssize_t mid_len = 0;
+    const char *eid = ""; Py_ssize_t eid_len = 0;
+    const char *fb = ""; Py_ssize_t fb_len = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#|s#s#s#", kwlist, &cat, &cat_len, &mid, &mid_len, &eid, &eid_len, &fb, &fb_len)) {
+        return NULL;
+    }
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_models_resolve_selection(
+        str_view_from_c(cat, cat_len), str_view_from_c(mid, mid_len),
+        str_view_from_c(eid, eid_len), str_view_from_c(fb, fb_len), &out, &err
+    );
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_query_items_json(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"items_json", "query", "mode", "require_single", "limit", NULL};
+    const char *items = NULL; Py_ssize_t items_len = 0;
+    const char *q = NULL; Py_ssize_t q_len = 0;
+    int mode = 0, req_single = 0;
+    unsigned int limit = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "s#s#|ipI", kwlist, &items, &items_len, &q, &q_len, &mode, &req_single, &limit)) {
+        return NULL;
+    }
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = wp_query_items_json(
+        str_view_from_c(items, items_len), str_view_from_c(q, q_len),
+        (wp_match_mode_t)mode, req_single ? 1u : 0u, (uint32_t)limit, &out, &err
+    );
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_chats_list_all_with_projects(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"client", "limit", "project_limit", "page_size", "max_pages", "cancel_token", NULL};
+    PyObject *client_obj = NULL, *cancel_obj = Py_None;
+    unsigned int limit = 100u, project_limit = 50u, page_size = 50u, max_pages = 500u;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "O|IIIIO", kwlist,
+            &client_obj, &limit, &project_limit, &page_size, &max_pages, &cancel_obj)) {
+        return NULL;
+    }
+    if (!PyObject_TypeCheck(client_obj, &PyClientType)) {
+        PyErr_SetString(PyExc_TypeError, "client must be a _core.Client");
+        return NULL;
+    }
+    wp_cancel_token_t *ctok = parse_optional_cancel_token(cancel_obj);
+    if (PyErr_Occurred()) return NULL;
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    wp_status_t rc = WP_OK;
+    Py_BEGIN_ALLOW_THREADS
+    rc = wp_chats_list_all_with_projects(
+        ((PyClientObject *)client_obj)->handle, (uint32_t)limit, (uint32_t)project_limit,
+        (uint32_t)page_size, (uint32_t)max_pages, ctok, &out, &err
+    );
+    Py_END_ALLOW_THREADS
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
 static PyMethodDef core_methods[] = {
     {"abi_version", py_abi_version, METH_NOARGS, "Return packed ABI version"},
     {"version_string", py_version_string, METH_NOARGS, "Return native core version string"},
@@ -2692,6 +5000,15 @@ static PyMethodDef core_methods[] = {
     {"lz4_compress", py_lz4_compress, METH_VARARGS, "Compress bytes with bounded LZ4"},
     {"lz4_decompress", py_lz4_decompress, METH_VARARGS, "Decompress bounded LZ4 payload"},
     {"sentinel_fnv1a_utf8", py_sentinel_fnv1a_utf8, METH_VARARGS, "Compute Sentinel FNV-1a avalanche hash"},
+    {"audio_inspect", (PyCFunction)py_audio_inspect, METH_VARARGS | METH_KEYWORDS, "Inspect audio container/PCM header"},
+    {"details_extract_sources", (PyCFunction)py_details_extract_sources, METH_VARARGS | METH_KEYWORDS, "Extract deduplicated sources JSON"},
+    {"details_extract_artifacts", (PyCFunction)py_details_extract_artifacts, METH_VARARGS | METH_KEYWORDS, "Extract deduplicated artifacts JSON"},
+    {"details_extract_file_references", py_details_extract_file_references, METH_VARARGS, "Extract validated file references JSON"},
+    {"markdown_scan_links", (PyCFunction)py_markdown_scan_links, METH_VARARGS | METH_KEYWORDS, "Scan inline Markdown links safely"},
+    {"models_search", (PyCFunction)py_models_search, METH_VARARGS | METH_KEYWORDS, "Search model catalog JSON"},
+    {"models_resolve_selection", (PyCFunction)py_models_resolve_selection, METH_VARARGS | METH_KEYWORDS, "Resolve model/effort selection JSON"},
+    {"query_items_json", (PyCFunction)py_query_items_json, METH_VARARGS | METH_KEYWORDS, "Filter JSON items array"},
+    {"chats_list_all_with_projects", (PyCFunction)py_chats_list_all_with_projects, METH_VARARGS | METH_KEYWORDS, "Aggregate top-level and project chats JSON"},
     {NULL, NULL, 0, NULL}
 };
 
@@ -2821,6 +5138,15 @@ static int add_constants(PyObject *mod) {
         {"WP_TRANSCRIBE_DONE", WP_TRANSCRIBE_DONE},
         {"WP_TRANSCRIBE_WARNING", WP_TRANSCRIBE_WARNING},
         {"WP_TRANSCRIBE_ERROR", WP_TRANSCRIBE_ERROR},
+        {"WP_ERR_TIMEOUT", WP_ERR_TIMEOUT},
+        {"WP_POLL_NONE", WP_POLL_NONE},
+        {"WP_POLL_READ", WP_POLL_READ},
+        {"WP_POLL_WRITE", WP_POLL_WRITE},
+        {"WP_POLL_ERROR", WP_POLL_ERROR},
+        {"WP_MATCH_CONTAINS", WP_MATCH_CONTAINS},
+        {"WP_MATCH_EXACT", WP_MATCH_EXACT},
+        {"WP_MATCH_STARTS_WITH", WP_MATCH_STARTS_WITH},
+        {"WP_MATCH_ENDS_WITH", WP_MATCH_ENDS_WITH},
     };
     for (size_t i = 0; i < sizeof(kConsts) / sizeof(kConsts[0]); ++i) {
         if (PyModule_AddIntConstant(mod, kConsts[i].name, kConsts[i].value) < 0) return -1;
@@ -2836,7 +5162,10 @@ PyMODINIT_FUNC PyInit__core(void) {
     if (PyType_Ready(&PyAccountType) < 0) return NULL;
     if (PyType_Ready(&PyAudioStreamType) < 0) return NULL;
     if (PyType_Ready(&PySentinelRuntimeType) < 0) return NULL;
+    if (PyType_Ready(&PyReactorType) < 0) return NULL;
+    if (PyType_Ready(&PyStoreType) < 0) return NULL;
     if (PyType_Ready(&PyClientType) < 0) return NULL;
+    if (PyType_Ready(&PyOperationType) < 0) return NULL;
 
     PyObject *mod = PyModule_Create(&core_module);
     if (!mod) return NULL;
@@ -2866,7 +5195,10 @@ PyMODINIT_FUNC PyInit__core(void) {
         {"Account", &PyAccountType},
         {"AudioStream", &PyAudioStreamType},
         {"SentinelRuntime", &PySentinelRuntimeType},
+        {"Reactor", &PyReactorType},
+        {"Store", &PyStoreType},
         {"Client", &PyClientType},
+        {"Operation", &PyOperationType},
     };
     for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
         Py_INCREF((PyObject *)types[i].type);

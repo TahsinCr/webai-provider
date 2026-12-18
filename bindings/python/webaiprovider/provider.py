@@ -660,9 +660,15 @@ class WebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, ModelsCollection]):
     def _create_project_data(
         self, name: str, instructions: str = "", **options: Any
     ) -> ProjectData:
-        del options
         client = self._ensure_native_client(opened=True)
-        return parse_project(call_native(client.projects_create, name, instructions=instructions))
+        return parse_project(
+            call_native(
+                client.projects_create,
+                name,
+                instructions=instructions,
+                memory_share=bool(options.get("memory_share", True)),
+            )
+        )
 
     def _patch_project_data(
         self,

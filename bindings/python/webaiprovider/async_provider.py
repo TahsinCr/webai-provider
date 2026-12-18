@@ -159,6 +159,40 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
     def _ensure_native_client(self, *, opened: bool = False) -> Any:
         return self._native.ensure_client(opened=opened)
 
+    async def _ensure_native_client_async(self, *, opened: bool = False) -> tuple[Any, Any]:
+        if (
+            type(self)._ensure_native_client is not AsyncWebAIProvider._ensure_native_client
+            or "_ensure_native_client" in self.__dict__
+        ):
+            client = await asyncio.to_thread(self._ensure_native_client, opened=opened)
+            return client, None
+        return await self._native.ensure_client_async(opened=opened)
+
+    @staticmethod
+    async def _call_async_value(
+        reactor: Any,
+        async_fn: Any,
+        sync_fn: Any,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        if reactor is not None:
+            return await reactor.call_value(async_fn, *args, **kwargs)
+        return await asyncio.to_thread(call_native, sync_fn, *args, **kwargs)
+
+    @staticmethod
+    async def _call_async_status(
+        reactor: Any,
+        async_fn: Any,
+        sync_fn: Any,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        if reactor is not None:
+            await reactor.call_status(async_fn, *args, **kwargs)
+            return
+        await asyncio.to_thread(call_native, sync_fn, *args, **kwargs)
+
     def _lock(self, kind: str, remote_id: str) -> asyncio.Lock:
         key = (kind, remote_id)
         lock = self._locks.get(key)
@@ -359,9 +393,11 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         """Prepare provider-specific continuation data while the chat is locked."""
         cid = getattr(chat, "remote_id", None) or getattr(chat, "id", "")
         if cid:
-            client = await asyncio.to_thread(self._ensure_native_client, opened=True)
+            client, reactor = await self._ensure_native_client_async(opened=True)
             with contextlib.suppress(Exception):
-                await asyncio.to_thread(call_native, client.chats_prepare, cid)
+                await self._call_async_value(
+                    reactor, client.chats_prepare_async, client.chats_prepare, cid
+                )
 
     async def _execute_stream(
         self, operation: AsyncMessageOperation
@@ -426,19 +462,19 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         if cached is not None:
             self._prime_models(cached)
             return
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
+        client, _reactor = await self._ensure_native_client_async(opened=True)
         catalog = await self._load_catalog()
         self._store_verified_catalog(fingerprint, catalog)
         with contextlib.suppress(Exception):
-            raw_limits = await asyncio.to_thread(client.audio_limits)
+            raw_limits = client.audio_limits()
             self._apply_native_audio_limits(self._native.provider_name, raw_limits)
 
     async def _close_session(self) -> None:
-        await asyncio.to_thread(self._native.close)
+        await self._native.close_async()
 
     async def _authenticate(self) -> SessionStatus:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        await asyncio.to_thread(call_native, client.account_verify)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        await self._call_async_value(reactor, client.account_verify_async, client.account_verify)
         return self._native.session_status()
 
     def _session_status(self) -> SessionStatus:
@@ -450,14 +486,16 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         return self._native.session_status()
 
     async def _load_catalog(self, *, force: bool = False) -> ModelCatalog:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(call_native, client.models_list, force_refresh=force)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor, client.models_list_async, client.models_list, force_refresh=force
+        )
         return parse_models_catalog(self._native.provider_name, raw)
 
     def _stream_provider_events(
         self, request: ProviderRequest
     ) -> AsyncIterator[ProviderStreamEvent]:
-        return self._native.stream_events_async(self._ensure_native_client, request)
+        return self._native.stream_events_async(self._ensure_native_client_async, request)
 
     async def _conversation_attachment_count(self, conversation_id: str) -> int | None:
         conv = await self._get_chat_data(conversation_id)
@@ -473,16 +511,22 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         message_id: str | None = None,
     ) -> Any | None:
         del message_id
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        data, _mime = await asyncio.to_thread(
-            call_native, client.chats_download_resource, conversation_id or "", url
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        data, _mime = await self._call_async_value(
+            reactor,
+            client.chats_download_resource_async,
+            client.chats_download_resource,
+            conversation_id or "",
+            url,
         )
         return bytes(data)
 
     async def _project_options(self, project_id: str | None = None) -> ProjectOptions:
         del project_id
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(call_native, client.projects_options)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor, client.projects_options_async, client.projects_options
+        )
         return parse_project_options(raw)
 
     async def _patch_project(
@@ -494,14 +538,19 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         current: ProjectData | None = None,
     ) -> ProjectData:
         del current
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(
-            call_native,
-            client.projects_update,
-            project_id,
-            name=name or "",
-            instructions=instructions or "",
-        )
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        if reactor is not None:
+            raw = await reactor.call_value(
+                client.projects_update_async, project_id, name or "", instructions or ""
+            )
+        else:
+            raw = await asyncio.to_thread(
+                call_native,
+                client.projects_update,
+                project_id,
+                name=name or "",
+                instructions=instructions or "",
+            )
         return parse_project(raw)
 
     async def _add_project_resource(
@@ -513,7 +562,11 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         **values: Any,
     ) -> ProjectData:
         del current
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        if reactor is not None:
+            return await self._native.upload_project_resource_async(
+                client, reactor, project_id, kind, **values
+            )
         return await asyncio.to_thread(
             self._native.upload_project_resource, client, project_id, kind, **values
         )
@@ -526,9 +579,13 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         current: ProjectData | None = None,
     ) -> ProjectData:
         del current
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        await asyncio.to_thread(
-            call_native, client.projects_attachments_delete, project_id, resource_id
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        await self._call_async_status(
+            reactor,
+            client.projects_attachments_delete_async,
+            client.projects_attachments_delete,
+            project_id,
+            resource_id,
         )
         return await self._get_project_data(project_id)
 
@@ -587,58 +644,86 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         return updated
 
     async def _list_chats_data(self, *, cursor: str | None = None, limit: int = 50) -> Any:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(
-            call_native, client.chats_list_page, cursor=cursor or "", limit=limit
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor,
+            client.chats_list_page_async,
+            client.chats_list_page,
+            cursor=cursor or "",
+            limit=limit,
         )
         return parse_chats_page(raw)
 
     async def _get_chat_data(self, conversation_id: str) -> Conversation:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(call_native, client.chats_get, conversation_id)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor, client.chats_get_async, client.chats_get, conversation_id
+        )
         return parse_conversation(raw, conversation_id)
 
     async def _get_chat_metadata(self, conversation_id: str) -> Conversation:
         return await self._get_chat_data(conversation_id)
 
     async def _rename_chat_data(self, conversation_id: str, title: str) -> None:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        await asyncio.to_thread(call_native, client.chats_rename, conversation_id, title)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        await self._call_async_status(
+            reactor, client.chats_rename_async, client.chats_rename, conversation_id, title
+        )
 
     async def _delete_chat_data(self, conversation_id: str) -> None:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        await asyncio.to_thread(call_native, client.chats_delete, conversation_id)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        await self._call_async_status(
+            reactor, client.chats_delete_async, client.chats_delete, conversation_id
+        )
 
     async def _branch_chat_data(self, conversation_id: str, message_id: str) -> Conversation:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(call_native, client.chats_branch, conversation_id, message_id)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor,
+            client.chats_branch_async,
+            client.chats_branch,
+            conversation_id,
+            message_id,
+        )
         return parse_conversation(raw, conversation_id)
 
     async def _move_chat_data(
         self, conversation_id: str, project_id: str | None, *, source_project_id: str | None
     ) -> None:
         del source_project_id
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        await asyncio.to_thread(
-            call_native, client.chats_move_to_project, conversation_id, project_id or ""
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        await self._call_async_status(
+            reactor,
+            client.chats_move_to_project_async,
+            client.chats_move_to_project,
+            conversation_id,
+            project_id or "",
         )
 
     async def _list_projects_data(self, *, cursor: str | None = None) -> Any:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(call_native, client.projects_list_page, cursor=cursor or "")
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor,
+            client.projects_list_page_async,
+            client.projects_list_page,
+            cursor=cursor or "",
+        )
         return parse_projects_page(raw)
 
     async def _get_project_data(self, project_id: str) -> ProjectData:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(call_native, client.projects_get, project_id)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor, client.projects_get_async, client.projects_get, project_id
+        )
         return parse_project(raw)
 
     async def _list_project_chats_data(
         self, project_id: str, *, cursor: str | None = None, limit: int | None = None
     ) -> Any:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(
-            call_native,
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        raw = await self._call_async_value(
+            reactor,
+            client.projects_list_chats_async,
             client.projects_list_chats,
             project_id,
             limit=limit or 50,
@@ -649,11 +734,23 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
     async def _create_project_data(
         self, name: str, instructions: str = "", **options: Any
     ) -> ProjectData:
-        del options
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        raw = await asyncio.to_thread(
-            call_native, client.projects_create, name, instructions=instructions
-        )
+        memory_share = bool(options.get("memory_share", True))
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        if reactor is not None:
+            raw = await reactor.call_value(
+                client.projects_create_async,
+                name,
+                instructions,
+                memory_share=memory_share,
+            )
+        else:
+            raw = await asyncio.to_thread(
+                call_native,
+                client.projects_create,
+                name,
+                instructions=instructions,
+                memory_share=memory_share,
+            )
         return parse_project(raw)
 
     async def _patch_project_data(
@@ -670,8 +767,10 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
             )
 
     async def _delete_project_data(self, project_id: str) -> None:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
-        await asyncio.to_thread(call_native, client.projects_delete, project_id)
+        client, reactor = await self._ensure_native_client_async(opened=True)
+        await self._call_async_status(
+            reactor, client.projects_delete_async, client.projects_delete, project_id
+        )
 
     async def _resolve_download_data(
         self,
@@ -688,9 +787,11 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         self, chat: Any, response: Response, state: Any, *, timeout: float | None = None
     ) -> Response:
         del timeout
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
+        client, reactor = await self._ensure_native_client_async(opened=True)
         sid, cid = resolve_research_ids(chat, state)
-        raw = await asyncio.to_thread(call_native, client.research_approve, sid, chat_id=cid)
+        raw = await self._call_async_value(
+            reactor, client.research_approve_async, client.research_approve, sid, chat_id=cid
+        )
         return response_from_research_json(self, chat, response, state, raw)
 
     async def _pause_research(self, chat: Any, response: Response, state: Any) -> Response:
@@ -698,16 +799,18 @@ class AsyncWebAIProvider(BaseWebAIProvider[_ChatsT, _ProjectsT, AsyncModelsColle
         raise FeatureUnavailable(Capability.DEEP_RESEARCH, "not_implemented")
 
     async def _cancel_research(self, chat: Any, response: Response, state: Any) -> Response:
-        client = await asyncio.to_thread(self._ensure_native_client, opened=True)
+        client, reactor = await self._ensure_native_client_async(opened=True)
         sid, _ = resolve_research_ids(chat, state)
-        await asyncio.to_thread(call_native, client.research_cancel, sid)
+        await self._call_async_status(
+            reactor, client.research_cancel_async, client.research_cancel, sid
+        )
         return with_research_status(chat, response, state, ResearchStatus.CANCELLED)
 
     async def _wait_research(
         self, chat: Any, response: Response, state: Any, *, timeout: float | None = None
     ) -> Response:
         return await async_wait_research(
-            self, self._ensure_native_client, chat, response, state, timeout
+            self, self._ensure_native_client_async, chat, response, state, timeout
         )
 
     async def ask(
