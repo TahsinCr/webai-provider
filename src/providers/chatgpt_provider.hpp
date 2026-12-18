@@ -159,9 +159,22 @@ private:
     struct BranchTarget {
         std::string conversation_id;
         std::string message_id;
+        std::string preview_id;
     };
 
     std::vector<std::pair<std::string, std::string>> auth_headers(bool sse = false) const;
+    wp_status_t upload_backend_file(
+        std::string_view filename,
+        std::string_view mime_type,
+        std::string_view project_id,
+        const std::uint8_t *data,
+        size_t len,
+        wp_cancel_token_t *cancel,
+        bool allow_404_fallback,
+        std::string &out_file_id,
+        bool &out_fallback_404,
+        wp_error_t *err
+    );
 
     std::string origin_;
     std::map<std::string, std::string> cookies_;

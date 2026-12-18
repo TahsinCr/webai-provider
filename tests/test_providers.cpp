@@ -242,13 +242,14 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
         if (req.method == "GET" && req.path.starts_with("/backend-api/gizmos/snorlax/sidebar")) {
             return {200, "application/json", R"({"items":[{"id":"proj-1","title":"Workspace"}]})"};
         }
-        if (req.method == "POST" && req.path == "/backend-api/gizmos") {
-            return {200, "application/json", R"({"id":"proj-new","name":"Created Project"})"};
+        if (req.method == "POST" && req.path == "/backend-api/projects") {
+            assert(req.body.find("\"memory_scope\":\"global\"") != std::string::npos);
+            return {200, "application/json", R"({"resource":{"id":"proj-new","name":"Created Project"}})"};
         }
         if (req.method == "GET" && req.path == "/backend-api/gizmos/proj-new") {
             return {200, "application/json", R"({"id":"proj-new","name":"Created Project"})"};
         }
-        if (req.method == "PATCH" && req.path == "/backend-api/gizmos/proj-new") {
+        if (req.method == "PATCH" && req.path == "/backend-api/projects/proj-new") {
             return {200, "application/json", R"({"id":"proj-new","name":"Updated Project"})"};
         }
         if (req.method == "DELETE" && req.path == "/backend-api/gizmos/proj-new") {
@@ -257,10 +258,10 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
         if (req.method == "GET" && req.path == "/backend-api/gizmos/proj-new/files") {
             return {200, "application/json", R"({"files":[{"id":"att-1","name":"notes.txt"}]})"};
         }
-        if (req.method == "POST" && req.path == "/backend-api/gizmos/proj-new/files") {
+        if (req.method == "POST" && req.path == "/backend-api/projects/proj-new/files") {
             return {200, "application/json", R"({"id":"att-1","name":"notes.txt"})"};
         }
-        if (req.method == "DELETE" && req.path == "/backend-api/gizmos/proj-new/files/att-1") {
+        if (req.method == "DELETE" && req.path == "/backend-api/projects/proj-new/files/att-1") {
             return {204, "application/json", ""};
         }
         if (req.method == "GET" && req.path == "/backend-api/files/res-1/download") {
@@ -703,6 +704,8 @@ void test_gemini_provider(const wp::Runtime &rt) {
     std::mutex mode_mu;
     std::string stream_mode = "normal";
     std::atomic<bool> fail_app_token{false};
+    std::atomic<bool> enable_otaq7b{false};
+    std::string last_selector_hdr;
 
     LoopbackServer srv([&](const MockRequest &req) -> MockResponse {
         if (req.method == "GET" && req.path == "/app") {
@@ -731,14 +734,37 @@ void test_gemini_provider(const wp::Runtime &rt) {
             if (req.path.find("rpcids=CNgdBe") != std::string::npos) {
                 return {200, "text/plain", make_batchexecute_response("CNgdBe", R"([["nb-1","Notebook"]])")};
             }
+            if (req.path.find("rpcids=otAQ7b") != std::string::npos && enable_otaq7b.load()) {
+                std::string ot_body(30, ' ');
+                // Build exact minimal otAQ7b payload: [14]=null, [15]=rows, [16]=null, [17]=null, [24]=[null, configs]
+                ot_body =
+                    R"([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,)"
+                    R"([["8c46e95b1a07cecc","Auto",null,null,null,null,null,null,null,1,null,null,null,null,null,null,null,6],)"
+                    R"(["56fdd199312815e2","4 Hydrogen",null,null,null,null,null,null,null,20,null,null,null,null,null,null,null,1]],)"
+                    R"(null,null,null,null,null,null,null,null,)"
+                    R"([null,[[["",6,false,null,"Auto"],null,1],[["",1,false,null,"4 Hydrogen"],[[1,"Low"],[4,"Medium"],[2,"High"]],null]]]])";
+                return {200, "text/plain", make_batchexecute_response("otAQ7b", ot_body)};
+            }
         }
         if (req.method == "POST" &&
             req.path.find("/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate") == 0) {
             std::lock_guard<std::mutex> lk(mode_mu);
+            auto it_sel = req.headers.find("x-goog-ext-525001261-jspb");
+            if (it_sel != req.headers.end()) last_selector_hdr = it_sel->second;
             if (stream_mode == "rate_limit_1037") {
                 std::string rej = R"([["wrb.fr",null,null,null,null,[null,null,[[null,[1037]]]]]])";
                 std::string body = ")]}'\n\n" + std::to_string(rej.size() + 1) + "\n" + rej + "\n";
                 return {200, "text/plain", body};
+            }
+            if (stream_mode == "with_non_wrb") {
+                std::string meta = R"([["e",1,null,null,2]])";
+                std::string prefix = ")]}'\n\n" + std::to_string(meta.size() + 1) + "\n" + meta + "\n";
+                std::string rest = jspb_fixture;
+                if (rest.starts_with(")]}'")) {
+                    size_t nl = rest.find('\n');
+                    if (nl != std::string::npos) rest = rest.substr(nl + 1);
+                }
+                return {200, "text/plain", prefix + rest};
             }
             return {200, "text/plain", jspb_fixture};
         }
@@ -798,11 +824,52 @@ void test_gemini_provider(const wp::Runtime &rt) {
 
     {
         std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "with_non_wrb";
+    }
+    output.clear();
+    got_complete = false;
+    auto nw_res = cli.chats().send_stream(
+        "Hello Non-WRB",
+        [&](const wp::StreamEvent &ev) {
+            if (ev.kind == WP_EVENT_OUTPUT_DELTA) output += ev.text;
+            else if (ev.kind == WP_EVENT_STATUS_TERMINAL && ev.operation_state == WP_OP_COMPLETED) {
+                got_complete = true;
+            }
+            return true;
+        }
+    );
+    assert(nw_res.has_value());
+    assert(output == "Hello Gemini!");
+    assert(got_complete);
+
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
         stream_mode = "rate_limit_1037";
     }
     auto e_rl = cli.chats().send_stream("Rate limit test", [](const wp::StreamEvent &) { return true; });
     assert(!e_rl.has_value());
     assert(e_rl.error().status == WP_ERR_RATE_LIMITED);
+
+    // Verify otAQ7b catalog parsing and model/selector/session_id header wiring
+    enable_otaq7b.store(true);
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        stream_mode = "normal";
+        last_selector_hdr.clear();
+    }
+    auto real_models = cli.models().list(true).value();
+    assert(real_models.find("\"default_model\":\"gemini-auto\"") != std::string::npos);
+    assert(real_models.find("\"id\":\"gemini-hydrogen\"") != std::string::npos);
+    assert(real_models.find("\"extended\"") != std::string::npos);
+    auto hres = cli.chats().send_stream(
+        "Hello Hydrogen", [](const wp::StreamEvent &) { return true; }, {}, "gemini-hydrogen", "medium"
+    );
+    assert(hres.has_value());
+    {
+        std::lock_guard<std::mutex> lk(mode_mu);
+        assert(last_selector_hdr.find("\"56fdd199312815e2\"") != std::string::npos);
+        assert(last_selector_hdr.find("\"sid-1\"") != std::string::npos);
+    }
 
     assert(cli.close().has_value());
 }
@@ -815,6 +882,20 @@ void test_grok_provider(const wp::Runtime &rt) {
     LoopbackServer srv([&](const MockRequest &req) -> MockResponse {
         if (req.method == "GET" && req.path == "/rest/user-settings") {
             return {200, "application/json", R"({"userId":"grok-u1"})"};
+        }
+        if (req.method == "POST" && req.path == "/rest/modes") {
+            return {
+                200,
+                "application/json",
+                R"({"defaultModeId":"auto","modes":[{"id":"auto","title":"Auto","availability":{"available":{}}},{"id":"fast","title":"Fast","modelMode":"MODEL_MODE_FAST","availability":{"available":{}}}]})"
+            };
+        }
+        if (req.method == "POST" && req.path == "/rest/models") {
+            return {
+                200,
+                "application/json",
+                R"({"models":[{"modelId":"grok-3","modelMode":"MODEL_MODE_FAST","name":"Grok 3"}]})"
+            };
         }
         if (req.method == "GET" && req.path.starts_with("/rest/app-chat/conversations?")) {
             return {200, "application/json", R"({"conversations":[{"conversationId":"grk-1"}]})"};
@@ -830,6 +911,10 @@ void test_grok_provider(const wp::Runtime &rt) {
         }
         if (req.method == "GET" && req.path == "/rest/workspaces") {
             return {200, "application/json", R"({"workspaces":[{"workspaceId":"ws-1"}]})"};
+        }
+        if (req.method == "PUT" && req.path == "/rest/workspaces/ws-1") {
+            assert(req.body.find("customPersonality") != std::string::npos);
+            return {200, "application/json", R"({"workspaceId":"ws-1","name":"Renamed Grok WS","customPersonality":"Be brief"})"};
         }
         if (req.method == "POST" && req.path == "/rest/app-chat/conversations/new") {
             std::lock_guard<std::mutex> lk(mode_mu);
@@ -884,6 +969,7 @@ void test_grok_provider(const wp::Runtime &rt) {
     assert(cli.chats().rename("grk-1", "Renamed Grok").has_value());
     assert(cli.chats().remove("grk-1").has_value());
     assert(cli.projects().list_page().value().find("ws-1") != std::string::npos);
+    assert(cli.projects().update("ws-1", "Renamed Grok WS", "Be brief").value().find("Renamed Grok WS") != std::string::npos);
     assert(cli.audio().limits().value().find("grok") != std::string::npos);
 
     std::string thinking;

@@ -683,7 +683,7 @@ wp_status_t wp_projects_attachments_upload(
         std::string_view(project_id.data, project_id.len),
         std::string_view(filename.data, filename.len),
         (mime_type.data && mime_type.len > 0) ? std::string_view(mime_type.data, mime_type.len)
-                                              : std::string_view("application/octet-stream"),
+                                              : std::string_view{},
         data.data,
         data.len,
         json,

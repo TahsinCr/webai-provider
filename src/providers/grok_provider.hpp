@@ -1,9 +1,12 @@
 #ifndef WEBAIPROVIDER_CORE_PROVIDERS_GROK_PROVIDER_HPP
 #define WEBAIPROVIDER_CORE_PROVIDERS_GROK_PROVIDER_HPP
 
+#include <chrono>
 #include <map>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 #include "concurrency/bounded_cache.hpp"
 #include "providers/common.hpp"
@@ -140,12 +143,27 @@ public:
     ) override;
 
 private:
+    struct ModeSpec {
+        std::string model_mode;
+        std::string model_name;
+    };
+
     std::vector<std::pair<std::string, std::string>> default_headers(bool stream = false) const;
+    void resolve_model_spec(
+        std::string_view requested,
+        std::string &out_mode,
+        std::string &out_name
+    ) const;
 
     std::string origin_;
     std::map<std::string, std::string> cookies_;
     TransportGuard transport_;
     wp::core::concurrency::BoundedCache<std::string, std::string> continuations_;
+    mutable std::mutex models_mu_;
+    std::string cached_models_json_;
+    std::string default_model_id_;
+    std::unordered_map<std::string, ModeSpec> mode_specs_;
+    std::chrono::steady_clock::time_point models_expiry_{};
 };
 
 }  // namespace wp::core::providers

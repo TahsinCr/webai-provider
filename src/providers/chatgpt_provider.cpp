@@ -1,6 +1,8 @@
 #include "providers/chatgpt_provider.hpp"
 
+#include <chrono>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "error.hpp"
 #include "frames/sse_decoder.hpp"
@@ -190,6 +192,7 @@ ChatGPTProviderEngine::ChatGPTProviderEngine(
 std::vector<std::pair<std::string, std::string>> ChatGPTProviderEngine::auth_headers(bool sse) const {
     std::vector<std::pair<std::string, std::string>> hdrs = {
         {"accept", sse ? "text/event-stream" : "application/json"},
+        {"content-type", "application/json"},
         {"origin", "https://chatgpt.com"},
         {"referer", "https://chatgpt.com/"},
     };
@@ -204,7 +207,6 @@ std::vector<std::pair<std::string, std::string>> ChatGPTProviderEngine::auth_hea
         }
     }
     if (sse) {
-        hdrs.emplace_back("content-type", "application/json");
         hdrs.emplace_back("x-openai-target-path", "/backend-api/f/conversation");
         hdrs.emplace_back("x-openai-target-route", "/backend-api/f/conversation");
     }
@@ -377,14 +379,22 @@ wp_status_t ChatGPTProviderEngine::branch_chat(
             err, WP_ERR_INVALID_ARG, "chat_id and message_id must not be empty", "chatgpt"
         );
     }
+    std::string preview_id = "pending-branch-" + generate_uuid_v4();
     {
         std::lock_guard<std::mutex> lock(mu_);
-        pending_branch_ = BranchTarget{std::string(chat_id), std::string(message_id)};
+        pending_branch_ = BranchTarget{
+            std::string(chat_id), std::string(message_id), preview_id
+        };
     }
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "id", preview_id);
     jb.obj_add_str(root, "branched_from_conversation_id", chat_id);
     jb.obj_add_str(root, "branched_from_message_id", message_id);
+    auto *pb = jb.new_obj();
+    jb.obj_add_str(pb, "conversation_id", chat_id);
+    jb.obj_add_str(pb, "message_id", message_id);
+    jb.obj_add_val(root, "pending_branch", pb);
     out_json = jb.dump().value_or("{}");
     return WP_OK;
 }
@@ -444,7 +454,8 @@ wp_status_t ChatGPTProviderEngine::send_stream(
     std::optional<BranchTarget> branch;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        if (pending_branch_.has_value()) {
+        if (pending_branch_.has_value() && !chat_id.empty() &&
+            chat_id == pending_branch_->preview_id) {
             branch = *pending_branch_;
             pending_branch_.reset();
         }
@@ -463,74 +474,23 @@ wp_status_t ChatGPTProviderEngine::send_stream(
                 emitter.emit_terminal_failure(false);
                 return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
             }
-            json::JsonBuilder sjb;
-            auto *sroot = sjb.make_root_obj();
-            sjb.obj_add_str(sroot, "file_name", fname);
-            sjb.obj_add_i64(sroot, "file_size", static_cast<std::int64_t>(fbytes.size()));
-            sjb.obj_add_str(
-                sroot,
-                "use_case",
-                fmime.rfind("image/", 0) == 0 ? "multimodal" : "my_files"
-            );
-            auto sdoc = http_send_json(
-                transport_.handle,
-                "POST",
-                "/backend-api/files",
-                auth_headers(false),
-                cookies_,
-                sjb.dump().value_or("{}"),
-                true,
+            bool fallback_404 = false;
+            std::string file_id;
+            wp_status_t urc = upload_backend_file(
+                fname,
+                fmime,
+                std::string_view{},
+                fbytes.data(),
+                fbytes.size(),
                 opts->cancel_token,
+                false,
+                file_id,
+                fallback_404,
                 err
             );
-            if (!sdoc.has_value()) {
+            if (urc != WP_OK) {
                 emitter.emit_terminal_failure(false);
-                return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
-            }
-            std::string file_id =
-                std::string(json::JsonDoc::as_str(sdoc->ptr("/file_id")).value_or(""));
-            std::string upload_url =
-                std::string(json::JsonDoc::as_str(sdoc->ptr("/upload_url")).value_or(""));
-            if (!upload_url.empty()) {
-                HttpRespGuard put_resp;
-                std::vector<std::pair<std::string, std::string>> phdrs = {
-                    {"x-ms-blob-type", "BlockBlob"},
-                    {"content-type", fmime},
-                };
-                wp_status_t prc = http_send_raw(
-                    transport_.handle,
-                    "PUT",
-                    upload_url,
-                    phdrs,
-                    {},
-                    std::string_view(reinterpret_cast<const char *>(fbytes.data()), fbytes.size()),
-                    true,
-                    opts->cancel_token,
-                    put_resp,
-                    nullptr,
-                    err
-                );
-                if (prc != WP_OK) {
-                    emitter.emit_terminal_failure(false);
-                    return prc;
-                }
-            }
-            if (!file_id.empty()) {
-                std::string fpath = "/backend-api/files/" + url_encode(file_id) + "/uploaded";
-                HttpRespGuard uresp;
-                http_send_raw(
-                    transport_.handle,
-                    "POST",
-                    fpath,
-                    auth_headers(false),
-                    cookies_,
-                    "{}",
-                    false,
-                    opts->cancel_token,
-                    uresp,
-                    nullptr,
-                    nullptr
-                );
+                return urc;
             }
             uploaded_attachments.emplace_back(
                 file_id.empty() ? generate_uuid_v4() : file_id, fname + "|" + fmime
@@ -557,6 +517,10 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         auto *author = jb.new_obj();
         jb.obj_add_str(author, "role", "user");
         jb.obj_add_val(msg, "author", author);
+        const double create_time_sec =
+            std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        yyjson_mut_obj_add_real(jb.doc(), msg, "create_time", create_time_sec);
         auto *content = jb.new_obj();
         jb.obj_add_str(
             content,
@@ -572,38 +536,40 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         jb.arr_append_str(parts, final_prompt);
         jb.obj_add_val(content, "parts", parts);
         jb.obj_add_val(msg, "content", content);
-        if (!uploaded_attachments.empty() || opts->tool != WP_TOOL_NONE) {
-            auto *meta = jb.new_obj();
-            if (!uploaded_attachments.empty()) {
-                auto *atts = jb.new_arr();
-                for (const auto &[fid, nm] : uploaded_attachments) {
-                    auto bar = nm.find('|');
-                    std::string fn = bar == std::string::npos ? nm : nm.substr(0, bar);
-                    std::string fm = bar == std::string::npos ? "application/octet-stream"
-                                                              : nm.substr(bar + 1);
-                    auto *aobj = jb.new_obj();
-                    jb.obj_add_str(aobj, "id", fid);
-                    jb.obj_add_str(aobj, "name", fn);
-                    jb.obj_add_str(aobj, "mime_type", fm);
-                    jb.arr_append(atts, aobj);
-                }
-                jb.obj_add_val(meta, "attachments", atts);
-            }
-            if (opts->tool == WP_TOOL_WEB_SEARCH) {
-                auto *mhints = jb.new_arr();
-                jb.arr_append_str(mhints, "search");
-                jb.obj_add_val(meta, "system_hints", mhints);
-            } else if (opts->tool == WP_TOOL_IMAGE_GENERATION) {
-                auto *mhints = jb.new_arr();
-                jb.arr_append_str(mhints, "picture_v2");
-                jb.obj_add_val(meta, "system_hints", mhints);
-            } else if (opts->tool == WP_TOOL_DEEP_RESEARCH) {
-                auto *mhints = jb.new_arr();
-                jb.arr_append_str(mhints, "plugin:connector_openai_deep_research");
-                jb.obj_add_val(meta, "system_hints", mhints);
-            }
-            jb.obj_add_val(msg, "metadata", meta);
+
+        auto *meta = jb.new_obj();
+        auto *atts = jb.new_arr();
+        for (const auto &[fid, nm] : uploaded_attachments) {
+            auto bar = nm.find('|');
+            std::string fn = bar == std::string::npos ? nm : nm.substr(0, bar);
+            std::string fm = bar == std::string::npos ? "application/octet-stream"
+                                                      : nm.substr(bar + 1);
+            auto *aobj = jb.new_obj();
+            jb.obj_add_str(aobj, "id", fid);
+            jb.obj_add_str(aobj, "name", fn);
+            jb.obj_add_str(aobj, "mime_type", fm);
+            jb.arr_append(atts, aobj);
         }
+        jb.obj_add_val(meta, "attachments", atts);
+        jb.obj_add_val(meta, "selected_sources", jb.new_arr());
+        auto *ser_meta = jb.new_obj();
+        jb.obj_add_val(ser_meta, "custom_symbol_offsets", jb.new_arr());
+        jb.obj_add_val(meta, "serialization_metadata", ser_meta);
+        jb.obj_add_str(meta, "submission_mode", "manual_send");
+        if (opts->tool == WP_TOOL_WEB_SEARCH) {
+            auto *mhints = jb.new_arr();
+            jb.arr_append_str(mhints, "search");
+            jb.obj_add_val(meta, "system_hints", mhints);
+        } else if (opts->tool == WP_TOOL_IMAGE_GENERATION) {
+            auto *mhints = jb.new_arr();
+            jb.arr_append_str(mhints, "picture_v2");
+            jb.obj_add_val(meta, "system_hints", mhints);
+        } else if (opts->tool == WP_TOOL_DEEP_RESEARCH) {
+            auto *mhints = jb.new_arr();
+            jb.arr_append_str(mhints, "plugin:connector_openai_deep_research");
+            jb.obj_add_val(meta, "system_hints", mhints);
+        }
+        jb.obj_add_val(msg, "metadata", meta);
         jb.arr_append(msgs, msg);
         jb.obj_add_val(root, "messages", msgs);
     }
@@ -627,10 +593,18 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         jb.obj_add_str(cmode, "kind", "gizmo_interaction");
         jb.obj_add_str(cmode, "gizmo_id", project_id);
         jb.obj_add_val(root, "conversation_mode", cmode);
+    } else {
+        auto *cmode = jb.new_obj();
+        jb.obj_add_str(cmode, "kind", "primary_assistant");
+        jb.obj_add_val(root, "conversation_mode", cmode);
     }
-    if (!model.empty()) jb.obj_add_str(root, "model", model);
+    jb.obj_add_str(root, "model", model.empty() ? std::string_view("auto") : model);
     if (!effort.empty()) jb.obj_add_str(root, "thinking_effort", effort);
+    jb.obj_add_i64(root, "timezone_offset_min", 0);
     jb.obj_add_bool(root, "history_and_training_disabled", opts->temporary != 0);
+    jb.obj_add_bool(root, "force_paragen", false);
+    jb.obj_add_bool(root, "force_rate_limit", false);
+    jb.obj_add_bool(root, "reset_rate_limits", false);
     if (opts->tool == WP_TOOL_WEB_SEARCH) {
         auto *hints = jb.new_arr();
         jb.arr_append_str(hints, "search");
@@ -668,7 +642,7 @@ wp_status_t ChatGPTProviderEngine::send_stream(
             origin_,
             auth_headers(false),
             cookies_,
-            "chatgpt-send",
+            {},
             {},
             false,
             nullptr,
@@ -714,20 +688,371 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         bool prefer_chat_limit = false;
         bool terminal_seen = false;
         bool final_seen = false;
+        bool delta_hidden = false;
+        bool delta_analysis = false;
+        std::string delta_role;
+        std::string delta_id{"assistant"};
+        std::string last_final_msg_id;
         std::string resolved_conversation_id;
         std::unordered_map<std::string, std::string> rendered;
+        std::unordered_set<std::string> seen_sources;
+        std::unordered_set<std::string> seen_artifacts;
         wp_status_t frame_rc = WP_OK;
         wp_error_t *out_err = nullptr;
     } sctx{
         emitter,
         wp::core::frames::SseDecoder(),
-        !chat_id.empty(),
+        !chat_id.empty() && !branch.has_value(),
         false,
         false,
-        std::string(chat_id),
+        false,
+        false,
+        {},
+        "assistant",
+        {},
+        branch.has_value() ? std::string{} : std::string(chat_id),
+        {},
+        {},
         {},
         WP_OK,
         err,
+    };
+
+    auto emit_citation_list = [&](yyjson_val *cites) -> bool {
+        auto emit_one = [&](yyjson_val *obj) -> bool {
+            if (!yyjson_is_obj(obj)) return true;
+            auto u = json::JsonDoc::as_str(yyjson_obj_get(obj, "url"));
+            if (!u.has_value() || (!u->starts_with("http://") && !u->starts_with("https://"))) {
+                return true;
+            }
+            if (!sctx.seen_sources.insert(std::string(*u)).second) return true;
+            return emitter.emit_source(json::JsonDoc::stringify(obj));
+        };
+        auto process_node = [&](yyjson_val *node) -> bool {
+            if (yyjson_is_obj(node)) {
+                if (!emit_one(node)) return false;
+                for (const char *subk : {"items", "entries"}) {
+                    if (yyjson_val *sub = yyjson_obj_get(node, subk); yyjson_is_arr(sub)) {
+                        size_t si = 0, sm = 0;
+                        yyjson_val *sv = nullptr;
+                        yyjson_arr_foreach(sub, si, sm, sv) {
+                            if (!emit_one(sv)) return false;
+                        }
+                    }
+                }
+                if (yyjson_val *su = yyjson_obj_get(node, "safe_urls"); yyjson_is_arr(su)) {
+                    size_t ui = 0, um = 0;
+                    yyjson_val *uv = nullptr;
+                    yyjson_arr_foreach(su, ui, um, uv) {
+                        if (auto us = json::JsonDoc::as_str(uv);
+                            us.has_value() &&
+                            (us->starts_with("http://") || us->starts_with("https://")) &&
+                            sctx.seen_sources.insert(std::string(*us)).second) {
+                            json::JsonBuilder ujb;
+                            auto *uo = ujb.make_root_obj();
+                            ujb.obj_add_str(uo, "url", *us);
+                            if (!emitter.emit_source(ujb.dump().value_or("{}"))) return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            if (yyjson_is_str(node)) {
+                if (auto us = json::JsonDoc::as_str(node);
+                    us.has_value() && (us->starts_with("http://") || us->starts_with("https://")) &&
+                    sctx.seen_sources.insert(std::string(*us)).second) {
+                    json::JsonBuilder ujb;
+                    auto *uo = ujb.make_root_obj();
+                    ujb.obj_add_str(uo, "url", *us);
+                    return emitter.emit_source(ujb.dump().value_or("{}"));
+                }
+            }
+            return true;
+        };
+        if (yyjson_is_arr(cites)) {
+            size_t ci = 0, cm = 0;
+            yyjson_val *c = nullptr;
+            yyjson_arr_foreach(cites, ci, cm, c) {
+                if (!process_node(c)) return false;
+            }
+            return true;
+        }
+        return process_node(cites);
+    };
+
+    auto emit_sandbox_links = [&](std::string_view text, std::string_view msg_id) -> bool {
+        if (text.empty()) return true;
+        size_t pos = 0;
+        while ((pos = text.find("/mnt/data/", pos)) != std::string_view::npos) {
+            size_t end = pos + 10;
+            while (end < text.size()) {
+                char c = text[end];
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ')' || c == '"' ||
+                    c == '\'' || c == ']' || c == '>' || c == '`') {
+                    break;
+                }
+                ++end;
+            }
+            if (end > pos + 10) {
+                std::string_view path = text.substr(pos, end - pos);
+                std::string uri = "sandbox:" + std::string(path);
+                if (sctx.seen_artifacts.insert(uri).second) {
+                    size_t sl = path.rfind('/');
+                    std::string_view fname =
+                        (sl != std::string_view::npos && sl + 1 < path.size()) ? path.substr(sl + 1)
+                                                                               : std::string_view("artifact");
+                    json::JsonBuilder ajb;
+                    auto *ao = ajb.make_root_obj();
+                    ajb.obj_add_str(ao, "id", uri);
+                    ajb.obj_add_str(ao, "kind", "file");
+                    ajb.obj_add_str(ao, "name", fname);
+                    ajb.obj_add_str(ao, "remote_url", uri);
+                    ajb.obj_add_str(ao, "download_url", uri);
+                    ajb.obj_add_str(ao, "url", uri);
+                    if (!msg_id.empty() && msg_id != "assistant") {
+                        ajb.obj_add_str(ao, "message_id", msg_id);
+                    }
+                    if (!emitter.emit_artifact("file", fname, ajb.dump().value_or("{}"))) {
+                        return false;
+                    }
+                }
+            }
+            pos = end;
+        }
+        return true;
+    };
+
+    auto emit_image_parts = [&](yyjson_val *parts, std::string_view msg_id) -> bool {
+        if (!yyjson_is_arr(parts)) return true;
+        size_t pi = 0, pm = 0;
+        yyjson_val *part = nullptr;
+        yyjson_arr_foreach(parts, pi, pm, part) {
+            if (!yyjson_is_obj(part)) continue;
+            auto ptr = json::JsonDoc::as_str(yyjson_obj_get(part, "asset_pointer"));
+            if (!ptr.has_value()) continue;
+            if (!ptr->starts_with("sediment://") && !ptr->starts_with("file-service://")) continue;
+            if (!sctx.seen_artifacts.insert(std::string(*ptr)).second) continue;
+            size_t sep = ptr->find("://");
+            std::string_view fid = sep == std::string_view::npos ? *ptr : ptr->substr(sep + 3);
+            if (fid.empty()) continue;
+            std::string mime = "image/png";
+            if (auto m = json::JsonDoc::as_str(yyjson_obj_get(part, "mime_type"));
+                m.has_value() && !m->empty()) {
+                mime = std::string(*m);
+            }
+            std::string ext = mime.find("png") != std::string::npos ? "png" : "jpg";
+            std::string fname = std::string(fid) + "." + ext;
+            json::JsonBuilder ajb;
+            auto *ao = ajb.make_root_obj();
+            ajb.obj_add_str(ao, "id", fid);
+            ajb.obj_add_str(ao, "kind", "image");
+            ajb.obj_add_str(ao, "name", fname);
+            ajb.obj_add_str(ao, "media_type", mime);
+            ajb.obj_add_str(ao, "mime_type", mime);
+            ajb.obj_add_str(ao, "remote_url", *ptr);
+            ajb.obj_add_str(ao, "download_url", *ptr);
+            ajb.obj_add_str(ao, "url", *ptr);
+            if (!msg_id.empty()) ajb.obj_add_str(ao, "message_id", msg_id);
+            if (auto w = json::JsonDoc::as_i64(yyjson_obj_get(part, "width"))) ajb.obj_add_i64(ao, "width", *w);
+            if (auto h = json::JsonDoc::as_i64(yyjson_obj_get(part, "height"))) ajb.obj_add_i64(ao, "height", *h);
+            if (auto sz = json::JsonDoc::as_i64(yyjson_obj_get(part, "size_bytes"))) {
+                ajb.obj_add_i64(ao, "size_bytes", *sz);
+            }
+            if (!emitter.emit_artifact("image", fname, ajb.dump().value_or("{}"))) return false;
+        }
+        return true;
+    };
+
+    auto handle_message_obj = [&](yyjson_val *msg_v) -> int {
+        yyjson_val *author_v = yyjson_obj_get(msg_v, "author");
+        auto role = yyjson_is_obj(author_v)
+                        ? json::JsonDoc::as_str(yyjson_obj_get(author_v, "role"))
+                        : std::nullopt;
+        yyjson_val *content_v = yyjson_obj_get(msg_v, "content");
+        auto recipient = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "recipient"));
+        auto ctype = yyjson_is_obj(content_v)
+                         ? json::JsonDoc::as_str(yyjson_obj_get(content_v, "content_type"))
+                         : std::nullopt;
+        yyjson_val *meta_v = yyjson_obj_get(msg_v, "metadata");
+        bool hidden = yyjson_is_obj(meta_v) &&
+                      json::JsonDoc::as_bool(yyjson_obj_get(meta_v, "is_visually_hidden_from_conversation")) == true;
+
+        std::string id_str = "assistant";
+        if (auto mid = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "id"))) {
+            if (!mid->empty()) id_str.assign(*mid);
+        } else if (auto ch = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "channel"))) {
+            if (!ch->empty()) id_str.assign(*ch);
+        }
+
+        if (role.has_value()) sctx.delta_role = std::string(*role);
+        sctx.delta_id = id_str;
+        sctx.delta_hidden = hidden;
+
+        if (ctype == "multimodal_text" && yyjson_is_obj(content_v)) {
+            if (!emit_image_parts(yyjson_obj_get(content_v, "parts"), id_str)) return 1;
+            if (role == "tool" && !hidden) {
+                sctx.final_seen = true;
+            }
+        }
+
+        if (hidden) return 0;
+
+        if (role == "tool") {
+            std::string t = extract_content_text(content_v);
+            if (!t.empty() && sctx.rendered.find(id_str) == sctx.rendered.end()) {
+                sctx.rendered[id_str] = t;
+                if (!emitter.emit_tool(id_str, t, "{}")) return 1;
+            }
+            return 0;
+        }
+        if (role.has_value() && *role != "assistant") return 0;
+        if (!role.has_value() && sctx.delta_role != "assistant") return 0;
+        if (recipient.has_value() && *recipient != "all") return 0;
+
+        auto ch_val = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "channel"));
+        bool is_analysis = (ch_val == "analysis") ||
+                           (ctype == "thoughts" || ctype == "reasoning_recap" ||
+                            ctype == "reasoning_summary");
+        sctx.delta_analysis = is_analysis;
+        if (!is_analysis) {
+            sctx.final_seen = true;
+            if (id_str != "assistant") sctx.last_final_msg_id = id_str;
+        }
+
+        std::string full_text = extract_content_text(content_v);
+        if (!is_analysis && !full_text.empty()) {
+            if (!emit_sandbox_links(full_text, id_str)) return 1;
+        }
+        std::string rkey = is_analysis ? (id_str + ":thinking") : id_str;
+        std::string &prev = sctx.rendered[rkey];
+        if (!full_text.empty() && full_text != prev) {
+            bool is_append = full_text.starts_with(prev);
+            std::string_view piece =
+                is_append ? std::string_view(full_text).substr(prev.size()) : std::string_view(full_text);
+            prev = full_text;
+            bool ok = true;
+            if (is_analysis) {
+                ok = is_append ? emitter.emit_thinking_delta(rkey, piece)
+                               : emitter.emit_thinking_replace(rkey, piece);
+            } else {
+                ok = is_append ? emitter.emit_output_delta(id_str, piece)
+                               : emitter.emit_output_replace(id_str, piece);
+            }
+            if (!ok) return 1;
+        }
+
+        if (yyjson_is_obj(meta_v)) {
+            for (const char *mk : {"citations", "content_references", "search_result_groups"}) {
+                if (yyjson_val *cites = yyjson_obj_get(meta_v, mk)) {
+                    if (!emit_citation_list(cites)) return 1;
+                }
+            }
+        }
+        return 0;
+    };
+
+    auto apply_patch_entry = [&](yyjson_val *entry) -> int {
+        if (!yyjson_is_obj(entry)) return 0;
+        auto p = json::JsonDoc::as_str(yyjson_obj_get(entry, "p")).value_or("");
+        auto op = json::JsonDoc::as_str(yyjson_obj_get(entry, "o")).value_or("");
+        yyjson_val *v = yyjson_obj_get(entry, "v");
+        if (yyjson_is_obj(v)) {
+            if (yyjson_val *mv = yyjson_obj_get(v, "message"); yyjson_is_obj(mv)) {
+                return handle_message_obj(mv);
+            }
+            if (json::JsonDoc::as_str(yyjson_obj_get(v, "asset_pointer")).has_value()) {
+                json::JsonBuilder pjb;
+                auto *arr = pjb.make_root_arr();
+                // Single asset part wrapped for unified emission
+                (void)arr;
+                if (auto ptr = json::JsonDoc::as_str(yyjson_obj_get(v, "asset_pointer"));
+                    ptr.has_value() &&
+                    (ptr->starts_with("sediment://") || ptr->starts_with("file-service://")) &&
+                    sctx.seen_artifacts.insert(std::string(*ptr)).second) {
+                    size_t sep = ptr->find("://");
+                    std::string_view fid = sep == std::string_view::npos ? *ptr : ptr->substr(sep + 3);
+                    if (!fid.empty()) {
+                        std::string mime = std::string(
+                            json::JsonDoc::as_str(yyjson_obj_get(v, "mime_type")).value_or("image/png")
+                        );
+                        std::string ext = mime.find("png") != std::string::npos ? "png" : "jpg";
+                        std::string fname = std::string(fid) + "." + ext;
+                        json::JsonBuilder ajb;
+                        auto *ao = ajb.make_root_obj();
+                        ajb.obj_add_str(ao, "id", fid);
+                        ajb.obj_add_str(ao, "kind", "image");
+                        ajb.obj_add_str(ao, "name", fname);
+                        ajb.obj_add_str(ao, "media_type", mime);
+                        ajb.obj_add_str(ao, "mime_type", mime);
+                        ajb.obj_add_str(ao, "remote_url", *ptr);
+                        ajb.obj_add_str(ao, "download_url", *ptr);
+                        ajb.obj_add_str(ao, "url", *ptr);
+                        if (!emitter.emit_artifact("image", fname, ajb.dump().value_or("{}"))) return 1;
+                        if (!sctx.delta_hidden) sctx.final_seen = true;
+                    }
+                }
+                return 0;
+            }
+        }
+        if (p == "/message/channel") {
+            if (auto ch = json::JsonDoc::as_str(v)) sctx.delta_analysis = (*ch == "analysis");
+            return 0;
+        }
+        if (p == "/message/metadata" && yyjson_is_obj(v)) {
+            for (const char *mk : {"citations", "content_references", "search_result_groups"}) {
+                if (yyjson_val *cites = yyjson_obj_get(v, mk)) {
+                    if (!emit_citation_list(cites)) return 1;
+                }
+            }
+            return 0;
+        }
+        if ((p.find("citations") != std::string_view::npos ||
+             p.find("content_references") != std::string_view::npos ||
+             p.find("search_result_groups") != std::string_view::npos) &&
+            v != nullptr) {
+            return emit_citation_list(v) ? 0 : 1;
+        }
+        if ((p.empty() || p.find("/message/content/") != std::string_view::npos) &&
+            !sctx.delta_hidden && (sctx.delta_role.empty() || sctx.delta_role == "assistant")) {
+            if (auto sv = json::JsonDoc::as_str(v); sv.has_value() && !sv->empty()) {
+                if (!sctx.delta_analysis) sctx.final_seen = true;
+                bool is_append = (op != "replace");
+                std::string rkey = sctx.delta_analysis ? (sctx.delta_id + ":thinking") : sctx.delta_id;
+                std::string &prev = sctx.rendered[rkey];
+                if (is_append) prev.append(*sv);
+                else prev.assign(*sv);
+                bool ok = sctx.delta_analysis
+                              ? (is_append ? emitter.emit_thinking_delta(rkey, *sv)
+                                           : emitter.emit_thinking_replace(rkey, *sv))
+                              : (is_append ? emitter.emit_output_delta(sctx.delta_id, *sv)
+                                           : emitter.emit_output_replace(sctx.delta_id, *sv));
+                return ok ? 0 : 1;
+            }
+        }
+        return 0;
+    };
+
+    auto build_complete_meta = [&]() -> std::string {
+        json::JsonBuilder mjb;
+        auto *mo = mjb.make_root_obj();
+        if (!sctx.resolved_conversation_id.empty()) {
+            mjb.obj_add_str(mo, "conversation_id", sctx.resolved_conversation_id);
+        }
+        std::string_view mid = !sctx.last_final_msg_id.empty()
+                                   ? std::string_view(sctx.last_final_msg_id)
+                                   : std::string_view(sctx.delta_id);
+        if (!mid.empty() && mid != "assistant") {
+            mjb.obj_add_str(mo, "message_id", mid);
+        }
+        return mjb.dump().value_or("{}");
+    };
+
+    auto finish_artifacts_and_complete = [&]() -> bool {
+        for (const auto &[k, val] : sctx.rendered) {
+            if (k.ends_with(":thinking") || val.empty()) continue;
+            if (!emit_sandbox_links(val, k)) return false;
+        }
+        return emitter.emit_complete(build_complete_meta());
     };
 
     auto process_sse_frame = [&](const wp::core::frames::SseEvent &frame) -> int {
@@ -738,12 +1063,8 @@ wp_status_t ChatGPTProviderEngine::send_stream(
 
         if (raw == "[DONE]") {
             sctx.terminal_seen = true;
-            std::string meta =
-                sctx.resolved_conversation_id.empty()
-                    ? std::string{}
-                    : ("{\"conversation_id\":\"" + sctx.resolved_conversation_id + "\"}");
             if (sctx.final_seen && !emitter.completed()) {
-                if (!emitter.emit_complete(meta)) return 1;
+                if (!finish_artifacts_and_complete()) return 1;
             }
             return 0;
         }
@@ -760,7 +1081,8 @@ wp_status_t ChatGPTProviderEngine::send_stream(
         }
 
         yyjson_val *root_v = doc->root();
-        if (yyjson_obj_get(root_v, "error") != nullptr) {
+        if (yyjson_val *err_v = yyjson_obj_get(root_v, "error");
+            err_v != nullptr && !yyjson_is_null(err_v)) {
             sctx.frame_rc = classify_chatgpt_stream_error(
                 root_v, sctx.prefer_chat_limit, sctx.out_err
             );
@@ -771,72 +1093,31 @@ wp_status_t ChatGPTProviderEngine::send_stream(
             if (!cid->empty()) sctx.resolved_conversation_id.assign(*cid);
         }
 
-        yyjson_val *msg_v = yyjson_obj_get(root_v, "message");
-        if (!yyjson_is_obj(msg_v)) return 0;
-
-        yyjson_val *author_v = yyjson_obj_get(msg_v, "author");
-        auto role = yyjson_is_obj(author_v)
-                        ? json::JsonDoc::as_str(yyjson_obj_get(author_v, "role"))
-                        : std::nullopt;
-        yyjson_val *content_v = yyjson_obj_get(msg_v, "content");
-        auto recipient = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "recipient"));
-        auto ctype = yyjson_is_obj(content_v)
-                         ? json::JsonDoc::as_str(yyjson_obj_get(content_v, "content_type"))
-                         : std::nullopt;
-        yyjson_val *meta_v = yyjson_obj_get(msg_v, "metadata");
-        if (yyjson_is_obj(meta_v) &&
-            json::JsonDoc::as_bool(yyjson_obj_get(meta_v, "is_visually_hidden_from_conversation")) == true) {
-            return 0;
-        }
-
-        std::string id_str = "assistant";
-        if (auto mid = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "id"))) {
-            if (!mid->empty()) id_str.assign(*mid);
-        } else if (auto ch = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "channel"))) {
-            if (!ch->empty()) id_str.assign(*ch);
-        }
-
-        if (role == "tool") {
-            std::string t = extract_content_text(content_v);
-            if (!t.empty() && sctx.rendered.find(id_str) == sctx.rendered.end()) {
-                sctx.rendered[id_str] = t;
-                if (!emitter.emit_tool(id_str, t, "{}")) return 1;
+        if (auto typ = json::JsonDoc::as_str(yyjson_obj_get(root_v, "type"));
+            typ == "message_stream_complete") {
+            sctx.terminal_seen = true;
+            if (sctx.final_seen && !emitter.completed()) {
+                if (!finish_artifacts_and_complete()) return 1;
             }
             return 0;
         }
-        if (role != "assistant") return 0;
-        if (recipient.has_value() && *recipient != "all") return 0;
 
-        auto ch_val = json::JsonDoc::as_str(yyjson_obj_get(msg_v, "channel"));
-        bool is_analysis = (ch_val == "analysis") ||
-                           (ctype == "thoughts" || ctype == "reasoning_recap" ||
-                            ctype == "reasoning_summary");
-        if (!is_analysis) sctx.final_seen = true;
-
-        std::string full_text = extract_content_text(content_v);
-        std::string &prev = sctx.rendered[id_str];
-        if (!full_text.empty() && full_text != prev) {
-            bool is_append = full_text.starts_with(prev);
-            std::string_view piece =
-                is_append ? std::string_view(full_text).substr(prev.size()) : std::string_view(full_text);
-            prev = full_text;
-            bool ok = true;
-            if (is_analysis) {
-                ok = is_append ? emitter.emit_thinking_delta(id_str, piece)
-                               : emitter.emit_thinking_replace(id_str, piece);
-            } else {
-                ok = is_append ? emitter.emit_output_delta(id_str, piece)
-                               : emitter.emit_output_replace(id_str, piece);
-            }
-            if (!ok) return 1;
+        if (yyjson_val *msg_v = yyjson_obj_get(root_v, "message"); yyjson_is_obj(msg_v)) {
+            return handle_message_obj(msg_v);
         }
 
-        if (yyjson_is_obj(meta_v)) {
-            if (yyjson_val *cites = yyjson_obj_get(meta_v, "citations")) {
-                if (yyjson_is_arr(cites) && yyjson_arr_size(cites) > 0) {
-                    if (!emitter.emit_source(json::JsonDoc::stringify(cites))) return 1;
+        yyjson_val *v = yyjson_obj_get(root_v, "v");
+        if (v != nullptr) {
+            if (auto op = json::JsonDoc::as_str(yyjson_obj_get(root_v, "o"));
+                op == "patch" && yyjson_is_arr(v)) {
+                size_t vi = 0, vm = 0;
+                yyjson_val *item = nullptr;
+                yyjson_arr_foreach(v, vi, vm, item) {
+                    if (apply_patch_entry(item) != 0) return 1;
                 }
+                return 0;
             }
+            return apply_patch_entry(root_v);
         }
         return 0;
     };
@@ -910,7 +1191,7 @@ wp_status_t ChatGPTProviderEngine::send_stream(
                 WP_TRISTATE_TRUE
             );
         }
-        emitter.emit_complete();
+        finish_artifacts_and_complete();
     }
     return emitter.result(err, "chatgpt");
 }
@@ -936,16 +1217,14 @@ wp_status_t ChatGPTProviderEngine::create_project(
 ) {
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
-    auto *display = jb.new_obj();
-    jb.obj_add_str(display, "name", name);
-    jb.obj_add_val(root, "display", display);
+    jb.obj_add_str(root, "name", name);
     jb.obj_add_str(root, "instructions", instructions);
-    jb.obj_add_str(root, "gizmo_type", "snorlax");
+    jb.obj_add_str(root, "memory_scope", "global");
     HttpRespGuard resp;
     wp_status_t rc = http_send_raw(
         transport_.handle,
         "POST",
-        "/backend-api/gizmos",
+        "/backend-api/projects",
         auth_headers(),
         cookies_,
         jb.dump().value_or("{}"),
@@ -956,6 +1235,13 @@ wp_status_t ChatGPTProviderEngine::create_project(
         err
     );
     if (rc != WP_OK) return rc;
+    auto doc = json::JsonDoc::parse(resp.text(), nullptr);
+    if (doc.has_value()) {
+        if (yyjson_val *res = yyjson_obj_get(doc->root(), "resource"); yyjson_is_obj(res)) {
+            out_json = json::JsonDoc::stringify(res);
+            return WP_OK;
+        }
+    }
     out_json.assign(resp.text());
     return WP_OK;
 }
@@ -967,12 +1253,53 @@ wp_status_t ChatGPTProviderEngine::update_project(
     std::string &out_json,
     wp_error_t *err
 ) {
+    std::string eff_name(name);
+    std::string eff_instr(instructions);
+    std::string cur_emoji;
+    std::string cur_theme;
+    std::string cur_scope = "global";
+    std::string cur_raw;
+    if (get_project(project_id, cur_raw, nullptr) == WP_OK) {
+        if (auto cdoc = json::JsonDoc::parse(cur_raw, nullptr)) {
+            yyjson_val *r = cdoc->root();
+            yyjson_val *gizmo = yyjson_is_obj(r) ? yyjson_obj_get(r, "gizmo") : nullptr;
+            yyjson_val *disp = yyjson_is_obj(gizmo) ? yyjson_obj_get(gizmo, "display") : nullptr;
+            if (eff_name.empty()) {
+                auto cn = json::JsonDoc::as_str(disp ? yyjson_obj_get(disp, "name") : nullptr);
+                if (!cn) cn = json::JsonDoc::as_str(gizmo ? yyjson_obj_get(gizmo, "name") : nullptr);
+                if (!cn) cn = json::JsonDoc::as_str(yyjson_obj_get(r, "name"));
+                if (cn) eff_name.assign(*cn);
+            }
+            if (eff_instr.empty()) {
+                auto ci = json::JsonDoc::as_str(gizmo ? yyjson_obj_get(gizmo, "instructions") : nullptr);
+                if (!ci) ci = json::JsonDoc::as_str(yyjson_obj_get(r, "instructions"));
+                if (ci) eff_instr.assign(*ci);
+            }
+            if (auto e = json::JsonDoc::as_str(disp ? yyjson_obj_get(disp, "emoji") : nullptr)) {
+                cur_emoji.assign(*e);
+            }
+            if (auto t = json::JsonDoc::as_str(disp ? yyjson_obj_get(disp, "theme") : nullptr)) {
+                cur_theme.assign(*t);
+            }
+            if (auto ms = json::JsonDoc::as_str(gizmo ? yyjson_obj_get(gizmo, "memory_scope") : nullptr)) {
+                cur_scope.assign(*ms);
+            } else if (auto ms2 = json::JsonDoc::as_str(yyjson_obj_get(r, "memory_scope"))) {
+                cur_scope.assign(*ms2);
+            }
+        }
+    }
+
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
-    if (!name.empty()) jb.obj_add_str(root, "name", name);
-    if (!instructions.empty()) jb.obj_add_str(root, "instructions", instructions);
+    jb.obj_add_str(root, "name", eff_name);
+    jb.obj_add_str(root, "instructions", eff_instr);
+    if (cur_emoji.empty()) jb.obj_add_null(root, "emoji");
+    else jb.obj_add_str(root, "emoji", cur_emoji);
+    if (cur_theme.empty()) jb.obj_add_null(root, "theme");
+    else jb.obj_add_str(root, "theme", cur_theme);
+    jb.obj_add_str(root, "memory_scope", cur_scope);
     HttpRespGuard resp;
-    std::string path = "/backend-api/gizmos/" + url_encode(project_id);
+    std::string path = "/backend-api/projects/" + url_encode(project_id);
     wp_status_t rc = http_send_raw(
         transport_.handle,
         "PATCH",
@@ -987,6 +1314,15 @@ wp_status_t ChatGPTProviderEngine::update_project(
         err
     );
     if (rc != WP_OK) return rc;
+    if (resp.text().empty()) {
+        return get_project(project_id, out_json, err);
+    }
+    if (auto pdoc = json::JsonDoc::parse(resp.text(), nullptr)) {
+        if (yyjson_val *res = yyjson_obj_get(pdoc->root(), "resource")) {
+            out_json = json::JsonDoc::stringify(res);
+            return WP_OK;
+        }
+    }
     out_json.assign(resp.text());
     return WP_OK;
 }
@@ -1036,6 +1372,164 @@ wp_status_t ChatGPTProviderEngine::list_project_attachments(
     return WP_OK;
 }
 
+wp_status_t ChatGPTProviderEngine::upload_backend_file(
+    std::string_view filename,
+    std::string_view mime_type,
+    std::string_view project_id,
+    const std::uint8_t *data,
+    size_t len,
+    wp_cancel_token_t *cancel,
+    bool allow_404_fallback,
+    std::string &out_file_id,
+    bool &out_fallback_404,
+    wp_error_t *err
+) {
+    out_file_id.clear();
+    out_fallback_404 = false;
+
+    json::JsonBuilder sjb;
+    auto *sroot = sjb.make_root_obj();
+    sjb.obj_add_str(sroot, "file_name", filename);
+    sjb.obj_add_i64(sroot, "file_size", static_cast<std::int64_t>(len));
+    if (!project_id.empty()) {
+        sjb.obj_add_str(sroot, "use_case", "gizmo");
+        sjb.obj_add_str(sroot, "gizmo_id", project_id);
+        sjb.obj_add_str(
+            sroot,
+            "mime_type",
+            mime_type.empty() ? std::string_view("application/octet-stream") : mime_type
+        );
+    } else {
+        sjb.obj_add_str(
+            sroot, "use_case", mime_type.rfind("image/", 0) == 0 ? "multimodal" : "my_files"
+        );
+    }
+
+    HttpRespGuard sresp;
+    wp_status_t rc = http_send_raw(
+        transport_.handle,
+        "POST",
+        "/backend-api/files",
+        auth_headers(false),
+        cookies_,
+        sjb.dump().value_or("{}"),
+        !allow_404_fallback,
+        cancel,
+        sresp,
+        nullptr,
+        err
+    );
+    if (rc != WP_OK) return rc;
+    if (allow_404_fallback && sresp.raw.status_code == 404) {
+        out_fallback_404 = true;
+        return WP_OK;
+    }
+    if (sresp.raw.status_code < 200 || sresp.raw.status_code >= 300) {
+        return set_error(
+            err, WP_ERR_PROVIDER, "ChatGPT file registration failed", "chatgpt", sresp.raw.status_code
+        );
+    }
+
+    auto sdoc = json::JsonDoc::parse(sresp.text(), err);
+    if (!sdoc.has_value()) {
+        return err && err->status != WP_OK ? err->status : WP_ERR_PROVIDER;
+    }
+    std::string file_id = std::string(json::JsonDoc::as_str(sdoc->ptr("/file_id")).value_or(""));
+    if (file_id.empty()) {
+        file_id = std::string(json::JsonDoc::as_str(sdoc->ptr("/id")).value_or(""));
+    }
+    std::string upload_url =
+        std::string(json::JsonDoc::as_str(sdoc->ptr("/upload_url")).value_or(""));
+    if (!upload_url.empty()) {
+        HttpRespGuard put_resp;
+        std::vector<std::pair<std::string, std::string>> phdrs = {
+            {"x-ms-blob-type", "BlockBlob"},
+            {"content-type", std::string(mime_type)},
+        };
+        wp_transport_t *upload_tr = transport_.handle;
+        TransportGuard ext_tr;
+        auto up_origin = extract_http_origin(upload_url);
+        if (up_origin.has_value() && *up_origin != origin_) {
+            wp_transport_config_t ucfg{};
+            wp_transport_config_init(&ucfg);
+            wp_status_t tr_crc = wp_transport_create(
+                nullptr, c_from_sv(*up_origin), &ucfg, nullptr, &ext_tr.handle, err
+            );
+            if (tr_crc != WP_OK) return tr_crc;
+            upload_tr = ext_tr.handle;
+        }
+        std::string_view payload_sv =
+            (data && len > 0) ? std::string_view(reinterpret_cast<const char *>(data), len)
+                              : std::string_view{};
+        wp_status_t prc = http_send_raw(
+            upload_tr, "PUT", upload_url, phdrs, {}, payload_sv, true, cancel, put_resp, nullptr, err
+        );
+        if (prc != WP_OK) return prc;
+    }
+    if (!file_id.empty()) {
+        bool need_uploaded_fallback = project_id.empty();
+        if (!project_id.empty()) {
+            std::string_view eff_mime =
+                mime_type.empty() ? std::string_view("application/octet-stream") : mime_type;
+            json::JsonBuilder pjb;
+            auto *proot = pjb.make_root_obj();
+            pjb.obj_add_str(proot, "entry_surface", "project_sources");
+            pjb.obj_add_str(proot, "file_id", file_id);
+            pjb.obj_add_str(proot, "file_name", filename);
+            pjb.obj_add_str(proot, "gizmo_id", project_id);
+            pjb.obj_add_bool(proot, "index_for_retrieval", true);
+            pjb.obj_add_str(proot, "mime_type", eff_mime);
+            pjb.obj_add_str(proot, "use_case", "gizmo");
+
+            HttpRespGuard presp;
+            wp_status_t prc = http_send_raw(
+                transport_.handle,
+                "POST",
+                "/backend-api/files/process_upload_stream",
+                auth_headers(false),
+                cookies_,
+                pjb.dump().value_or("{}"),
+                false,
+                cancel,
+                presp,
+                nullptr,
+                err
+            );
+            if (prc != WP_OK) return prc;
+            if (presp.raw.status_code == 404) {
+                need_uploaded_fallback = true;
+            } else if (presp.raw.status_code < 200 || presp.raw.status_code >= 300) {
+                wp_status_t st = WP_ERR_PROVIDER;
+                if (presp.raw.status_code == 429) st = WP_ERR_RATE_LIMITED;
+                else if (presp.raw.status_code == 401 || presp.raw.status_code == 403)
+                    st = WP_ERR_ACCOUNT_PAUSED;
+                return set_error(
+                    err, st, "ChatGPT project upload stream failed", "chatgpt", presp.raw.status_code
+                );
+            }
+        }
+        if (need_uploaded_fallback) {
+            std::string fpath = "/backend-api/files/" + url_encode(file_id) + "/uploaded";
+            HttpRespGuard uresp;
+            http_send_raw(
+                transport_.handle,
+                "POST",
+                fpath,
+                auth_headers(false),
+                cookies_,
+                "{}",
+                false,
+                cancel,
+                uresp,
+                nullptr,
+                nullptr
+            );
+        }
+    }
+    out_file_id = std::move(file_id);
+    return WP_OK;
+}
+
 wp_status_t ChatGPTProviderEngine::upload_project_attachment(
     std::string_view project_id,
     std::string_view filename,
@@ -1045,16 +1539,66 @@ wp_status_t ChatGPTProviderEngine::upload_project_attachment(
     std::string &out_json,
     wp_error_t *err
 ) {
+    std::string fname = filename.empty() ? std::string("attachment") : std::string(filename);
+    std::string eff_mime;
+    if (!mime_type.empty() && mime_type != "application/octet-stream") {
+        eff_mime = std::string(mime_type);
+    } else if (fname.ends_with(".txt") || fname.ends_with(".md") || fname.ends_with(".csv") ||
+               fname.ends_with(".log")) {
+        eff_mime = "text/plain";
+    } else if (fname.ends_with(".json")) {
+        eff_mime = "application/json";
+    } else if (fname.ends_with(".pdf")) {
+        eff_mime = "application/pdf";
+    } else if (fname.ends_with(".png")) {
+        eff_mime = "image/png";
+    } else if (fname.ends_with(".jpg") || fname.ends_with(".jpeg")) {
+        eff_mime = "image/jpeg";
+    } else {
+        eff_mime = mime_type.empty() ? std::string("application/octet-stream") : std::string(mime_type);
+    }
+    if (eff_mime == "text/plain" && fname.find('.') == std::string::npos) {
+        fname += ".txt";
+    }
+
+    std::string file_id;
+    bool fallback_404 = false;
+    wp_status_t urc = upload_backend_file(
+        fname, eff_mime, project_id, data, len, nullptr, true, file_id, fallback_404, err
+    );
+    if (urc != WP_OK) return urc;
+
     json::JsonBuilder jb;
-    auto *root = jb.make_root_obj();
-    jb.obj_add_str(root, "name", filename);
-    jb.obj_add_str(root, "mime_type", mime_type);
-    jb.obj_add_i64(root, "size_bytes", static_cast<std::int64_t>(len));
-    if (data && len > 0) {
-        jb.obj_add_str(root, "content", std::string_view(reinterpret_cast<const char *>(data), len));
+    if (fallback_404) {
+        auto *root = jb.make_root_obj();
+        jb.obj_add_str(root, "name", fname);
+        jb.obj_add_str(root, "mime_type", eff_mime);
+        jb.obj_add_i64(root, "size_bytes", static_cast<std::int64_t>(len));
+        if (data && len > 0) {
+            jb.obj_add_str(root, "content", std::string_view(reinterpret_cast<const char *>(data), len));
+        }
+    } else {
+        if (file_id.empty()) {
+            return set_error(err, WP_ERR_PROVIDER, "ChatGPT file upload returned no file_id", "chatgpt");
+        }
+        auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::system_clock::now().time_since_epoch()
+        )
+                          .count();
+        auto *root = jb.make_root_obj();
+        auto *farr = jb.new_arr();
+        auto *fobj = jb.new_obj();
+        jb.obj_add_str(fobj, "file_id", file_id);
+        jb.obj_add_i64(fobj, "last_modified", now_ms);
+        jb.obj_add_str(fobj, "name", fname);
+        jb.obj_add_i64(fobj, "size", static_cast<std::int64_t>(len));
+        jb.obj_add_str(fobj, "type", eff_mime);
+        jb.obj_add_str(fobj, "location", "fs");
+        jb.arr_append(farr, fobj);
+        jb.obj_add_val(root, "files", farr);
     }
     HttpRespGuard resp;
-    std::string path = "/backend-api/gizmos/" + url_encode(project_id) + "/files";
+    std::string path = "/backend-api/projects/" + url_encode(project_id) + "/files";
     wp_status_t rc = http_send_raw(
         transport_.handle,
         "POST",
@@ -1078,26 +1622,71 @@ wp_status_t ChatGPTProviderEngine::delete_project_attachment(
 ) {
     HttpRespGuard resp;
     std::string path =
-        "/backend-api/gizmos/" + url_encode(project_id) + "/files/" + url_encode(attachment_id);
+        "/backend-api/projects/" + url_encode(project_id) + "/files/" + url_encode(attachment_id);
     return http_send_raw(
         transport_.handle, "DELETE", path, auth_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
 }
 
 wp_status_t ChatGPTProviderEngine::download_resource(
-    std::string_view,
+    std::string_view chat_id,
     std::string_view resource_uri,
     std::vector<std::uint8_t> &out_bytes,
     std::string &out_mime_type,
     wp_error_t *err
 ) {
+    std::string fetch_target(resource_uri);
+    bool send_cookies = true;
+    if (resource_uri.starts_with("sediment://") || resource_uri.starts_with("file-service://")) {
+        size_t sep = resource_uri.find("://");
+        std::string_view fid = resource_uri.substr(sep + 3);
+        if (fid.empty()) {
+            return set_error(err, WP_ERR_INVALID_ARG, "Empty ChatGPT file resource identifier", "chatgpt");
+        }
+        std::string dl_meta_path = "/backend-api/files/download/" + url_encode(fid) + "?inline=false";
+        if (!chat_id.empty()) {
+            dl_meta_path += "&conversation_id=" + url_encode(chat_id);
+        }
+        auto mdoc = http_send_json(
+            transport_.handle, "GET", dl_meta_path, auth_headers(), cookies_, {}, true, nullptr, err
+        );
+        if (!mdoc.has_value()) {
+            return (err && err->status != WP_OK) ? err->status : WP_ERR_PROVIDER;
+        }
+        auto durl = json::JsonDoc::as_str(yyjson_obj_get(mdoc->root(), "download_url"));
+        if (!durl.has_value() || durl->empty()) {
+            return set_error(err, WP_ERR_PROVIDER, "ChatGPT download URL unavailable", "chatgpt");
+        }
+        fetch_target.assign(*durl);
+        send_cookies = false;
+    }
+
     HttpRespGuard resp;
+    wp_transport_t *dl_tr = transport_.handle;
+    TransportGuard ext_tr;
+    std::vector<std::pair<std::string, std::string>> dl_headers;
+    std::map<std::string, std::string> dl_cookies;
+    auto target_origin = extract_http_origin(fetch_target);
+    if (target_origin.has_value() && *target_origin != origin_) {
+        wp_transport_config_t dcfg{};
+        wp_transport_config_init(&dcfg);
+        wp_status_t crc = wp_transport_create(
+            nullptr, c_from_sv(*target_origin), &dcfg, nullptr, &ext_tr.handle, err
+        );
+        if (crc != WP_OK) return crc;
+        dl_tr = ext_tr.handle;
+        dl_headers = {{"accept", "*/*"}};
+    } else {
+        dl_headers = auth_headers();
+        if (send_cookies) dl_cookies = cookies_;
+    }
+
     wp_status_t rc = http_send_raw(
-        transport_.handle,
+        dl_tr,
         "GET",
-        resource_uri,
-        auth_headers(),
-        cookies_,
+        fetch_target,
+        dl_headers,
+        dl_cookies,
         {},
         true,
         nullptr,

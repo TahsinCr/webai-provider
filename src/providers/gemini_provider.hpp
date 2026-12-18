@@ -2,9 +2,13 @@
 #define WEBAIPROVIDER_CORE_PROVIDERS_GEMINI_PROVIDER_HPP
 
 #include <array>
+#include <chrono>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "concurrency/bounded_cache.hpp"
 #include "providers/common.hpp"
@@ -55,6 +59,13 @@ public:
     ) override;
 
     wp_status_t delete_chat(std::string_view chat_id, wp_error_t *err) override;
+
+    wp_status_t branch_chat(
+        std::string_view chat_id,
+        std::string_view message_id,
+        std::string &out_json,
+        wp_error_t *err
+    ) override;
 
     wp_status_t list_models(
         bool force_refresh,
@@ -142,6 +153,30 @@ public:
     ) override;
 
 private:
+    struct GeminiModelEntry {
+        std::string id;
+        std::string remote_id;
+        std::string title;
+        std::optional<std::string> selector_id;
+        int capacity = 1;
+        int capacity_slot = 12;
+        std::optional<int> number;
+        std::optional<int> default_thinking;
+        std::string default_effort;
+        std::vector<std::pair<std::string, int>> efforts;
+        std::string description;
+    };
+
+    static wp_status_t parse_otAQ7b_catalog(
+        std::string_view raw,
+        std::vector<GeminiModelEntry> &out_models,
+        std::string &out_json,
+        wp_error_t *err
+    );
+    void ensure_models_loaded();
+    wp_status_t get_ext_transport(
+        std::string_view origin_url, wp_transport_t **out_tr, wp_error_t *err
+    );
     wp_status_t call_batchexecute(
         std::string_view rpc_id,
         std::string_view args_json,
@@ -160,7 +195,17 @@ private:
     std::string token_;       // SNlM0e
     std::string bl_;          // cfb2h
     std::string sid_;         // FdrFJe
+    std::string push_id_;     // qKIAYe
+    std::string language_ = "en";     // TuX5cc
+    std::string speech_api_key_;      // VVlN6d
+    std::string auth_user_ = "0";     // QrtxK
     std::uint64_t reqid_ = 100000;
+    std::vector<GeminiModelEntry> models_meta_;
+    std::string default_model_id_;
+    std::string models_json_cache_;
+    std::chrono::steady_clock::time_point models_expiry_{};
+    std::mutex ext_mu_;
+    std::map<std::string, TransportGuard> ext_transports_;
 
     wp::core::concurrency::BoundedCache<std::string, std::array<std::string, 3>> metadata_;
 };

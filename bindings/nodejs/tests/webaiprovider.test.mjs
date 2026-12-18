@@ -119,6 +119,17 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       } else if (req.method === "GET" && req.url === "/rest/user-settings") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end("{}");
+      } else if (req.method === "POST" && req.url === "/rest/modes") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          defaultModeId: "fast",
+          modes: [{ id: "fast", title: "Fast", modelMode: "MODEL_MODE_FAST", availability: { available: {} } }],
+        }));
+      } else if (req.method === "POST" && req.url === "/rest/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          models: [{ modelId: "grok-3", modelMode: "MODEL_MODE_FAST", name: "Grok 3" }],
+        }));
       } else if (req.method === "POST" && req.url === "/rest/app-chat/conversations/new") {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.end(fixtures.grok);
@@ -281,25 +292,25 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
       } else if (req.method === "PATCH" && req.url === "/backend-api/conversation/c-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ success: true }));
-      } else if (req.method === "POST" && req.url === "/backend-api/gizmos") {
+      } else if (req.method === "POST" && req.url === "/backend-api/projects") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ id: "p-1", name: "Node Proj", instructions: "Be fast" }));
+        res.end(JSON.stringify({ resource: { id: "p-1", name: "Node Proj", instructions: "Be fast" } }));
       } else if (req.method === "GET" && req.url.startsWith("/backend-api/gizmos/p-1/conversations")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ items: [{ id: "c-1", title: "Proj Chat" }] }));
       } else if (req.method === "GET" && req.url === "/backend-api/gizmos/p-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ id: "p-1", name: "Node Proj", instructions: "Be fast" }));
-      } else if (req.method === "PATCH" && req.url === "/backend-api/gizmos/p-1") {
+      } else if (req.method === "PATCH" && req.url === "/backend-api/projects/p-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ id: "p-1", name: "Updated Proj", instructions: "Be fast" }));
-      } else if (req.method === "POST" && req.url === "/backend-api/gizmos/p-1/files") {
+      } else if (req.method === "POST" && req.url === "/backend-api/projects/p-1/files") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ id: "att-1", name: "readme.md", mime_type: "text/markdown" }));
       } else if (req.method === "GET" && req.url === "/backend-api/gizmos/p-1/files") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ files: [{ id: "att-1", name: "readme.md", mime_type: "text/markdown" }] }));
-      } else if (req.method === "DELETE" && req.url === "/backend-api/gizmos/p-1/files/att-1") {
+      } else if (req.method === "DELETE" && req.url === "/backend-api/projects/p-1/files/att-1") {
         res.writeHead(204);
         res.end();
       } else if (req.method === "DELETE" && req.url === "/backend-api/gizmos/p-1") {

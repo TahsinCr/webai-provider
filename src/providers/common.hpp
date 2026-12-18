@@ -58,6 +58,14 @@ inline std::string_view sv_from_c(wp_str_view_t v) noexcept {
     return (v.data != nullptr && v.len > 0) ? std::string_view(v.data, v.len) : std::string_view{};
 }
 
+inline std::optional<std::string> extract_http_origin(std::string_view url) {
+    size_t scheme_end = url.find("://");
+    if (scheme_end == std::string_view::npos) return std::nullopt;
+    size_t host_start = scheme_end + 3;
+    size_t path_start = url.find('/', host_start);
+    return std::string(path_start == std::string_view::npos ? url : url.substr(0, path_start));
+}
+
 inline wp_str_view_t c_from_sv(std::string_view s) noexcept {
     return wp_str_view_t{s.empty() ? nullptr : s.data(), s.size()};
 }

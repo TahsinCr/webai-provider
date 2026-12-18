@@ -169,6 +169,18 @@ fn all_four_providers_loopback_end_to_end() {
                 ("200 OK", "text/plain", gem_jspb.clone())
             } else if method == "GET" && path == "/rest/user-settings" {
                 ("200 OK", "application/json", b"{}".to_vec())
+            } else if method == "POST" && path == "/rest/modes" {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"defaultModeId":"fast","modes":[{"id":"fast","title":"Fast","modelMode":"MODEL_MODE_FAST","availability":{"available":{}}}]}"#.to_vec(),
+                )
+            } else if method == "POST" && path == "/rest/models" {
+                (
+                    "200 OK",
+                    "application/json",
+                    br#"{"models":[{"modelId":"grok-3","modelMode":"MODEL_MODE_FAST","name":"Grok 3"}]}"#.to_vec(),
+                )
             } else if method == "POST" && path == "/rest/app-chat/conversations/new" {
                 ("200 OK", "application/x-ndjson", grok_ndjson.clone())
             } else {
@@ -705,12 +717,12 @@ fn high_level_ergonomic_sdk_models_builders_and_stores() {
                     "application/json",
                     br#"{"success":true}"#,
                 );
-            } else if first.starts_with("POST /backend-api/gizmos ") {
+            } else if first.starts_with("POST /backend-api/projects ") {
                 send_resp(
                     &mut sock,
                     "200 OK",
                     "application/json",
-                    br#"{"id":"p-1","name":"Rust Proj","instructions":"Keep fast"}"#,
+                    br#"{"resource":{"id":"p-1","name":"Rust Proj","instructions":"Keep fast"}}"#,
                 );
             } else if first.starts_with("GET /backend-api/gizmos/p-1 ") {
                 send_resp(
@@ -719,14 +731,14 @@ fn high_level_ergonomic_sdk_models_builders_and_stores() {
                     "application/json",
                     br#"{"id":"p-1","name":"Rust Proj","instructions":"Keep fast"}"#,
                 );
-            } else if first.starts_with("PATCH /backend-api/gizmos/p-1 ") {
+            } else if first.starts_with("PATCH /backend-api/projects/p-1 ") {
                 send_resp(
                     &mut sock,
                     "200 OK",
                     "application/json",
                     br#"{"id":"p-1","name":"Renamed Proj","instructions":"Keep fast"}"#,
                 );
-            } else if first.starts_with("POST /backend-api/gizmos/p-1/files") {
+            } else if first.starts_with("POST /backend-api/projects/p-1/files") {
                 send_resp(
                     &mut sock,
                     "200 OK",
@@ -740,7 +752,7 @@ fn high_level_ergonomic_sdk_models_builders_and_stores() {
                     "application/json",
                     br#"{"files":[{"id":"att-9","name":"spec.md","mime_type":"text/markdown"}]}"#,
                 );
-            } else if first.starts_with("DELETE /backend-api/gizmos/p-1/files/att-9") {
+            } else if first.starts_with("DELETE /backend-api/projects/p-1/files/att-9") {
                 send_resp(&mut sock, "204 No Content", "application/json", b"");
             } else if first.starts_with("DELETE /backend-api/gizmos/p-1 ") {
                 send_resp(&mut sock, "204 No Content", "application/json", b"");
