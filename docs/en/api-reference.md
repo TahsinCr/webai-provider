@@ -222,7 +222,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ### 3. Rust (`webai-provider`)
 
-- **Sync:** `Client::from_cookies`, `verify_account()`, `ChatSendOptions<'a>` + `ChatSendBuilder` (`model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `project_id`, `attachment`, `attachments`), `client.chats()` (`prepare`, `send`, `send_stream`, `edit`, `retry`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+- **Sync:** `Client::from_cookies`, `verify_account()`, `ChatSendOptions<'a>` + `ChatSendBuilder` (`model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `project_id`, `attachment`, `attachments`), `client.chats()` (`prepare`, `send`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
 - **Async (runtime-agnostic):** `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()`:
   - `stream(prompt, &AsyncChatSendOptions) -> ChatStream` (`next().await`, `collect_text().await`, `finish().await`, `try_next()`, `cancel()`, `timing()`, auto-cancels on `Drop`)
   - `prepare`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`
