@@ -1,4 +1,5 @@
 import type { StreamEvent, TimingSnapshot, ChatSendOptions } from "./index";
+import type { GenericSpec, ProviderSpec } from "./providers/base";
 
 export interface ModelInfo {
   readonly id: string;
@@ -6,11 +7,25 @@ export interface ModelInfo {
   readonly raw: Record<string, unknown>;
 }
 
+export interface ResolvedModelSelection {
+  readonly modelId: string;
+  readonly modelTitle: string;
+  readonly effortId: string;
+  readonly effortTitle: string;
+  readonly fromCatalog: boolean;
+}
+
 export class ModelCatalog {
   readonly models: ModelInfo[];
   readonly defaultModel: string | null;
   readonly raw: unknown;
   find(query?: string): ModelInfo | null;
+  search(query?: string, options?: FindOptions): ModelInfo[];
+  resolve(
+    modelId?: string,
+    effortId?: string,
+    staticFallback?: unknown[]
+  ): ResolvedModelSelection;
 }
 
 export interface QueryOptions<T> {
@@ -42,20 +57,20 @@ export interface ResourceCollection<T, Page> {
   search(query: string, options?: QueryOptions<T> & MatchOptions): Promise<T[]>;
 }
 
-export class Message {
+export class Message<P extends ProviderSpec = GenericSpec> {
   readonly role: "user" | "assistant";
   readonly channel: string | null;
   readonly attachments: AttachmentInfo[];
   readonly raw: unknown;
   private constructor();
-  readonly chat: Chat;
+  readonly chat: Chat<P>;
   readonly text: string;
   readonly id: string | null;
-  readonly response: Response | null;
+  readonly response: Response<P> | null;
   readonly sources: unknown[];
   readonly artifacts: StreamEvent[];
-  edit(text: string, options?: ChatSendOptions): MessageOperation;
-  retry(options?: ChatSendOptions): MessageOperation;
+  edit(text: string, options?: ChatSendOptions<P>): MessageOperation<P>;
+  retry(options?: ChatSendOptions<P>): MessageOperation<P>;
 }
 
 export interface OperationContext {
@@ -67,47 +82,68 @@ export interface OperationContext {
   readonly metadata: Record<string, unknown>;
 }
 
-export interface OperationHook {
-  before?(message: Message, context: OperationContext): void | OperationContext | Promise<void | OperationContext>;
+export interface OperationHook<P extends ProviderSpec = GenericSpec> {
+  before?(
+    message: Message<P>,
+    context: OperationContext
+  ): void | OperationContext | Promise<void | OperationContext>;
   onEvent?(event: StreamEvent, context: OperationContext): void | Promise<void>;
-  onSuccess?(response: Response, context: OperationContext): void | Promise<void>;
+  onSuccess?(response: Response<P>, context: OperationContext): void | Promise<void>;
   onCancelled?(error: unknown, context: OperationContext): void | Promise<void>;
   onError?(error: unknown, context: OperationContext): void | Promise<void>;
   onFinally?(state: number, context: OperationContext): void | Promise<void>;
 }
 
-export class MessageOperation implements AsyncIterable<StreamEvent> {
+export class MessageOperation<P extends ProviderSpec = GenericSpec>
+  implements AsyncIterable<StreamEvent>
+{
   private constructor();
-  readonly message: Message;
+  readonly message: Message<P>;
   readonly state: number;
   readonly done: boolean;
   readonly context: OperationContext;
-  addHook(hook: OperationHook): this;
+  addHook(hook: OperationHook<P>): this;
   readonly hookErrors: unknown[];
-  readonly response: Response | null;
-  start(): Promise<Response>;
-  wait(): Promise<Response>;
-  waitFor(kind: number, options?: { after?: number; timeoutMs?: number; signal?: AbortSignal }): Promise<StreamEvent | null>;
+  readonly response: Response<P> | null;
+  start(): Promise<Response<P>>;
+  wait(): Promise<Response<P>>;
+  waitFor(
+    kind: number,
+    options?: { after?: number; timeoutMs?: number; signal?: AbortSignal }
+  ): Promise<StreamEvent | null>;
   stream(options?: { signal?: AbortSignal }): AsyncIterableIterator<StreamEvent>;
   cancel(): void;
   [Symbol.asyncIterator](): AsyncIterableIterator<StreamEvent>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-export interface ResponsesCollection {
-  create(text: string, options?: ChatSendOptions): MessageOperation;
-  list(options?: Pick<QueryOptions<Response>, "predicate" | "limit">): Response[];
-  get(id: string): Response | null;
-  first(predicate?: (response: Response) => boolean): Response | null;
-  last(predicate?: (response: Response) => boolean): Response | null;
-  single(predicate?: (response: Response) => boolean): Response | null;
-  search(query: string, options?: MatchOptions & Pick<QueryOptions<Response>, "predicate" | "limit">): Response[];
-  find(query: string, options?: FindOptions & Pick<QueryOptions<Response>, "predicate">): Response | null;
+export interface ResponsesCollection<P extends ProviderSpec = GenericSpec> {
+  create(text: string, options?: ChatSendOptions<P>): MessageOperation<P>;
+  list(options?: Pick<QueryOptions<Response<P>>, "predicate" | "limit">): Response<P>[];
+  get(id: string): Response<P> | null;
+  first(predicate?: (response: Response<P>) => boolean): Response<P> | null;
+  last(predicate?: (response: Response<P>) => boolean): Response<P> | null;
+  single(predicate?: (response: Response<P>) => boolean): Response<P> | null;
+  search(
+    query: string,
+    options?: MatchOptions & Pick<QueryOptions<Response<P>>, "predicate" | "limit">
+  ): Response<P>[];
+  find(
+    query: string,
+    options?: FindOptions & Pick<QueryOptions<Response<P>>, "predicate">
+  ): Response<P> | null;
   clear(): void;
-  history(): Promise<Message[]>;
-  delete(message: Message): boolean;
-  edit(target: Message | Response | string, text: string, options?: ChatSendOptions): MessageOperation;
-  retry(target: Message | Response | string, options?: ChatSendOptions): MessageOperation;
+  history(): Promise<Message<P>[]>;
+  delete(message: Message<P>): boolean;
+  edit(
+    target: Message<P> | Response<P> | string,
+    text: string,
+    options?: ChatSendOptions<P>
+  ): MessageOperation<P>;
+  retry(
+    target: Message<P> | Response<P> | string,
+    options?: ChatSendOptions<P>
+  ): MessageOperation<P>;
 }
 
 export interface FileReference {
@@ -119,7 +155,17 @@ export interface FileReference {
 }
 
 export class Artifact {
-  constructor(entry: { id?: string; name?: string; kind?: string; mimeType?: string; content?: string | Uint8Array; title?: string; width?: number; height?: number; downloadUrl?: string });
+  constructor(entry?: {
+    id?: string;
+    name?: string;
+    kind?: string;
+    mimeType?: string;
+    content?: string | Uint8Array;
+    title?: string;
+    width?: number;
+    height?: number;
+    downloadUrl?: string;
+  });
   readonly id: string;
   readonly name: string;
   readonly kind: string;
@@ -138,21 +184,31 @@ export type ResponsePart =
   | { readonly type: "text" | "thinking"; readonly id: string; readonly text: string }
   | { readonly type: "tool"; readonly id: string; readonly event: StreamEvent };
 
-export class Response {
+export class Response<P extends ProviderSpec = GenericSpec> {
   readonly parts: ResponsePart[];
   readonly research: ResearchSession | null;
   readonly fileReferences: FileReference[];
   readonly artifactDetails: Artifact[];
-  readonly sourceDetails: Array<{ url: string; title: string; snippet: string; fileId: string | null; cited: boolean | null }>;
-  retry(options?: ChatSendOptions): MessageOperation;
-  branch(): Promise<Chat>;
+  readonly sourceDetails: Array<{
+    url: string;
+    title: string;
+    snippet: string;
+    fileId: string | null;
+    cited: boolean | null;
+  }>;
+  retry(options?: ChatSendOptions<P>): MessageOperation<P>;
+  branch: P["supportsBranch"] extends true ? () => Promise<Chat<P>> : never;
   readonly messageId?: string;
   readonly userMessageId?: string;
-  static fromEvents(events: StreamEvent[], timing: TimingSnapshot | null, kinds?: typeof import("./index").StreamEventKind): Response;
+  static fromEvents<SP extends ProviderSpec = GenericSpec>(
+    events: StreamEvent[],
+    timing: TimingSnapshot | null,
+    kinds?: typeof import("./index").StreamEventKind
+  ): Response<SP>;
   readonly text: string;
   readonly thinking: string;
   readonly chatId: string | null;
-  readonly chat: Chat | null;
+  readonly chat: Chat<P> | null;
   readonly sources: unknown[];
   readonly artifacts: StreamEvent[];
   readonly toolEvents: StreamEvent[];
@@ -160,14 +216,14 @@ export class Response {
   readonly events: StreamEvent[];
 }
 
-export interface ChatPage {
-  readonly items: Chat[];
+export interface ChatPage<P extends ProviderSpec = GenericSpec> {
+  readonly items: Chat<P>[];
   readonly nextCursor: string | null;
   readonly raw: unknown;
 }
 
-export interface ProjectPage {
-  readonly items: Project[];
+export interface ProjectPage<P extends ProviderSpec = GenericSpec> {
+  readonly items: Project<P>[];
   readonly nextCursor: string | null;
   readonly raw: unknown;
 }
@@ -182,6 +238,16 @@ export interface AttachmentInfo {
 export interface DownloadedResource {
   readonly bytes: Buffer;
   readonly mimeType: string;
+}
+
+export interface AudioInfo {
+  readonly format: string;
+  readonly sample_rate_hz: number;
+  readonly channels: number;
+  readonly bits_per_sample: number;
+  readonly duration_ms: number;
+  readonly byte_length: number;
+  readonly [key: string]: unknown;
 }
 
 export interface TranscriptionResult {
@@ -210,45 +276,55 @@ export interface AudioLimits {
   readonly raw: unknown;
 }
 
-export class Chat {
-  addHook(hook: OperationHook): () => boolean;
-  readonly messages: Message[];
+export class Chat<P extends ProviderSpec = GenericSpec> {
+  addHook(hook: OperationHook<P>): () => boolean;
+  readonly messages: Message<P>[];
   refresh(): Promise<this>;
-  readonly responses: ResponsesCollection;
-  ask(text: string, options?: Omit<ChatSendOptions, "chatId">): MessageOperation;
-  message(id: string, text?: string): Message;
+  readonly responses: ResponsesCollection<P>;
+  ask(text: string, options?: Omit<ChatSendOptions<P>, "chatId">): MessageOperation<P>;
+  message(id: string, text?: string): Message<P>;
   readonly id: string;
   title: string;
   projectId: string | null;
   readonly raw: unknown;
-  send(prompt: string, options?: Omit<ChatSendOptions, "chatId">): Promise<Response>;
-  stream(prompt: string, options?: Omit<ChatSendOptions, "chatId">): AsyncIterable<StreamEvent>;
-  edit(messageId: string, newPrompt: string, options?: Omit<ChatSendOptions, "chatId">): Promise<Response>;
-  retry(messageId: string, options?: Omit<ChatSendOptions, "chatId">): Promise<Response>;
+  send(prompt: string, options?: Omit<ChatSendOptions<P>, "chatId">): Promise<Response<P>>;
+  stream(prompt: string, options?: Omit<ChatSendOptions<P>, "chatId">): AsyncIterable<StreamEvent>;
+  edit(
+    messageId: string,
+    newPrompt: string,
+    options?: Omit<ChatSendOptions<P>, "chatId">
+  ): Promise<Response<P>>;
+  retry(messageId: string, options?: Omit<ChatSendOptions<P>, "chatId">): Promise<Response<P>>;
   rename(title: string): Promise<void>;
   delete(): Promise<void>;
-  branch(messageId: string): Promise<Chat>;
-  moveToProject(projectId?: string | null): Promise<void>;
+  branch: P["supportsBranch"] extends true ? (messageId: string) => Promise<Chat<P>> : never;
+  moveToProject: P["supportsMoveToProject"] extends true
+    ? (projectId?: string | null) => Promise<void>
+    : never;
   download(resourceUri: string): Promise<DownloadedResource>;
 }
 
-export class Project {
+export class Project<P extends ProviderSpec = GenericSpec> {
   readonly resources: AttachmentInfo[];
   refresh(): Promise<this>;
-  readonly chats: ResourceCollection<Chat, ChatPage>;
-  ask(text: string, options?: Omit<ChatSendOptions, "projectId">): MessageOperation;
-  rename(name: string): Promise<Project>;
-  setInstructions(instructions: string): Promise<Project>;
+  readonly chats: ResourceCollection<Chat<P>, ChatPage<P>>;
+  ask(text: string, options?: Omit<ChatSendOptions<P>, "projectId">): MessageOperation<P>;
+  rename(name: string): Promise<Project<P>>;
+  setInstructions(instructions: string): Promise<Project<P>>;
   readonly id: string;
   name: string;
   instructions: string;
   raw: unknown;
   readonly attachments: {
     list(): Promise<AttachmentInfo[]>;
-    upload(filename: string, data: Buffer | Uint8Array | string, mimeType?: string): Promise<AttachmentInfo>;
+    upload(
+      filename: string,
+      data: Buffer | Uint8Array | string,
+      mimeType?: string
+    ): Promise<AttachmentInfo>;
     delete(attachmentId: string): Promise<void>;
   };
-  listChats(options?: { cursor?: string; limit?: number }): Promise<ChatPage>;
-  update(patch?: { name?: string; instructions?: string }): Promise<Project>;
+  listChats(options?: { cursor?: string; limit?: number }): Promise<ChatPage<P>>;
+  update(patch?: { name?: string; instructions?: string }): Promise<Project<P>>;
   delete(): Promise<void>;
 }

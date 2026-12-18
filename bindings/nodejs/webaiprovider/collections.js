@@ -124,7 +124,7 @@ async function allWithProjects(provider, { limit = 50, projectLimit = Math.max(4
   check();
   if (limit === 0) return [];
   const normal = await unique(provider.chats.list, limit);
-  if (!projectLimit || provider.client.hasCapability?.(capability) === false) return normal;
+  if (!projectLimit || provider.hasCapability?.(capability) === false) return normal;
   const merged = new Map(normal.map((chat) => [chat.id, chat]));
   const projects = await unique(provider.projects.list, projectLimit);
   // Process a single batch at a time to bound temporary memory and preserve order.

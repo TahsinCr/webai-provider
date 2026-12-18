@@ -1,10 +1,18 @@
 "use strict";
 
+const { writeFile } = require("node:fs/promises");
+const { setTimeout: delay } = require("node:timers/promises");
+const native = require("./native");
 const { Message } = require("./operation");
 const { OperationState, StreamEventKind } = require("./events");
-const { UnsupportedOperationError } = require("./errors");
+const {
+  UnsupportedOperationError,
+  OperationCancelledError,
+  WebAIProviderError,
+  ContentError,
+  translateNativeError,
+} = require("./errors");
 const { collection, matcher, single, count } = require("./collections");
-const { details, fileReferences } = require("./lifecycle");
 
 function safeParseJson(raw, fallback = null) {
   if (typeof raw !== "string" || !raw.trim()) return fallback;
@@ -12,6 +20,132 @@ function safeParseJson(raw, fallback = null) {
     return JSON.parse(raw);
   } catch {
     return fallback;
+  }
+}
+
+function wrapNative(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    throw translateNativeError(err);
+  }
+}
+
+function serializeEventsForNative(events) {
+  return JSON.stringify(
+    (events || []).map((ev) => ({
+      kind: ev.kind,
+      text: ev.text ?? "",
+      metadata_json: ev.metadataJson ?? "",
+    }))
+  );
+}
+
+class Artifact {
+  constructor(entry = {}, fallback = "") {
+    this.id = String(entry.id || entry.file_id || "");
+    this.name = String(entry.name || entry.file_name || entry.filename || fallback);
+    this.kind = String(entry.kind || "file");
+    this.mimeType = String(
+      entry.mime_type || entry.mimeType || entry.media_type || entry.content_type || "application/octet-stream"
+    );
+    this.title = String(entry.title || "");
+    for (const key of ["width", "height"]) {
+      this[key] = Number.isSafeInteger(entry[key]) && entry[key] >= 0 ? entry[key] : null;
+    }
+    this.downloadUrl = entry.download_url || entry.downloadUrl || entry.resource_uri || entry.url || null;
+    this.content =
+      typeof entry.content === "string" || entry.content instanceof Uint8Array ? entry.content : null;
+  }
+
+  readBytes() {
+    if (this.content == null) throw new ContentError("Artifact has no inline content");
+    return Buffer.from(this.content);
+  }
+
+  readText(encoding = "utf8") {
+    return typeof this.content === "string" ? this.content : this.readBytes().toString(encoding);
+  }
+
+  async save(path) {
+    await writeFile(path, this.readBytes(), { flag: "wx" });
+    return path;
+  }
+}
+
+// Observe only. Approval and remote cancellation must be explicit caller actions.
+async function waitResearch(
+  research,
+  session,
+  { timeoutMs = 60_000, intervalMs = 1000, signal, cancelToken } = {}
+) {
+  for (const ms of [timeoutMs, intervalMs]) {
+    if (!Number.isSafeInteger(ms) || ms < 0 || ms > 2147483647) {
+      throw new RangeError("Invalid research timer");
+    }
+  }
+  if (!intervalMs) throw new RangeError("intervalMs must be positive");
+  const deadline = performance.now() + timeoutMs;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const check = () => {
+    if (signal?.aborted || cancelToken?.isCancelled()) {
+      throw new OperationCancelledError("Research wait cancelled", { status: 7, code: "cancelled" });
+    }
+    if (controller.signal.aborted || performance.now() >= deadline) {
+      throw new DOMException("Research deadline exceeded", "TimeoutError");
+    }
+  };
+  if (!["planning", "running", 0, 2].includes(session.status)) return session;
+  if (signal && (typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
+    throw new TypeError("Expected an AbortSignal");
+  }
+  const timer = setTimeout(abort, timeoutMs);
+  try {
+    signal?.addEventListener("abort", abort, { once: true });
+    let current = session;
+    while (["planning", "running", 0, 2].includes(current.status)) {
+      check();
+      if (!current.sessionId) throw new WebAIProviderError("Research session ID required");
+      let stop;
+      const interrupted = new Promise((_, reject) => {
+        stop = () => reject(new OperationCancelledError("Polling interrupted"));
+        controller.signal.addEventListener("abort", stop, { once: true });
+      });
+      let next;
+      try {
+        next = await Promise.race([
+          research.poll(current.sessionId, {
+            chatId: current.chatId,
+            signal: controller.signal,
+            cancelToken,
+          }),
+          interrupted,
+        ]);
+      } finally {
+        controller.signal.removeEventListener("abort", stop);
+      }
+      check();
+      if (next.sessionId && next.sessionId !== current.sessionId) {
+        throw new WebAIProviderError("Research session ID changed");
+      }
+      current = { ...next, sessionId: current.sessionId, chatId: next.chatId || current.chatId };
+      if (!["planning", "running", 0, 2].includes(current.status)) break;
+      const wake = Math.min(deadline, performance.now() + intervalMs);
+      while (performance.now() < wake) {
+        check();
+        await delay(Math.min(cancelToken ? 50 : intervalMs, wake - performance.now()), undefined, {
+          signal: controller.signal,
+        });
+      }
+    }
+    return current;
+  } catch (error) {
+    check();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -23,10 +157,20 @@ function recordPart(ev, k, output, reasoning, ordered) {
     ordered?.push({ type: "tool", id, event: ev });
     return;
   }
-  const thinking = kind === k.ThinkingBegin || kind === k.ThinkingDelta ||
-    kind === k.ThinkingEnd || kind === k.ThinkingReplace;
-  if (!thinking && kind !== k.OutputBegin && kind !== k.OutputDelta &&
-      kind !== k.OutputEnd && kind !== k.OutputReplace) return;
+  const thinking =
+    kind === k.ThinkingBegin ||
+    kind === k.ThinkingDelta ||
+    kind === k.ThinkingEnd ||
+    kind === k.ThinkingReplace;
+  if (
+    !thinking &&
+    kind !== k.OutputBegin &&
+    kind !== k.OutputDelta &&
+    kind !== k.OutputEnd &&
+    kind !== k.OutputReplace
+  ) {
+    return;
+  }
   const parts = thinking ? reasoning : output;
   let part = parts.get(id);
   if (!part) {
@@ -42,7 +186,9 @@ function recordPart(ev, k, output, reasoning, ordered) {
 class Response {
   #chat = null;
 
-  get chat() { return this.#chat; }
+  get chat() {
+    return this.#chat;
+  }
 
   get research() {
     let session = null;
@@ -53,7 +199,9 @@ class Response {
       if (!id) continue;
       const previous = session?.sessionId === id ? session.raw : {};
       session = parseResearchSession({
-        ...previous, ...raw, session_id: id,
+        ...previous,
+        ...raw,
+        session_id: id,
         chat_id: raw?.chat_id || raw?.conversation_id || previous.chat_id || this.#chat?.id || "",
         status: raw?.status ?? ev.researchStatus,
       });
@@ -61,9 +209,46 @@ class Response {
     return session;
   }
 
-  get fileReferences() { return fileReferences(this.events); }
-  get artifactDetails() { return details(this.events, true, this.text); }
-  get sourceDetails() { return details(this.events, false, this.text); }
+  get fileReferences() {
+    const raw = wrapNative(() => native.detailsExtractFileReferences(serializeEventsForNative(this.events)));
+    return safeParseJson(raw, []).map((item) => ({
+      url: item.url || "",
+      name: item.name || "",
+      messageId: item.message_id ?? null,
+      mediaType: item.media_type ?? null,
+      sizeBytes: item.size_bytes ?? null,
+    }));
+  }
+
+  get artifactDetails() {
+    const raw = wrapNative(() =>
+      native.detailsExtractArtifacts(serializeEventsForNative(this.events), this.text || "", true)
+    );
+    return safeParseJson(raw, []).map((item) => new Artifact(item));
+  }
+
+  get sourceDetails() {
+    const raw = wrapNative(() =>
+      native.detailsExtractSources(serializeEventsForNative(this.events), this.text || "", true)
+    );
+    return safeParseJson(raw, [])
+      .filter((item) => {
+        if (!item.url) return Boolean(item.file_id);
+        try {
+          const parsed = new URL(item.url);
+          return parsed.protocol === "http:" || parsed.protocol === "https:";
+        } catch {
+          return false;
+        }
+      })
+      .map((item) => ({
+        url: item.url || "",
+        fileId: item.file_id ?? null,
+        title: item.title || "",
+        snippet: item.snippet || "",
+        cited: item.cited ?? null,
+      }));
+  }
 
   get parts() {
     const ordered = [];
@@ -84,7 +269,16 @@ class Response {
     return this.#chat.branch(id);
   }
 
-  constructor({ text = "", thinking = "", chatId = null, sources = [], artifacts = [], toolEvents = [], timing = null, events = [] } = {}) {
+  constructor({
+    text = "",
+    thinking = "",
+    chatId = null,
+    sources = [],
+    artifacts = [],
+    toolEvents = [],
+    timing = null,
+    events = [],
+  } = {}) {
     this.text = text;
     this.thinking = thinking;
     this.chatId = chatId;
@@ -98,7 +292,8 @@ class Response {
   static fromEvents(events, timing, kinds = StreamEventKind, provider, boundId) {
     const output = new Map();
     const reasoning = new Map();
-    const join = (parts) => Array.from(parts.values(), (part) => part.text).filter(Boolean).join("\n");
+    const join = (parts) =>
+      Array.from(parts.values(), (part) => part.text).filter(Boolean).join("\n");
     let chatId = null;
     let conversationId = boundId;
     let messageId;
@@ -109,17 +304,21 @@ class Response {
 
     for (const ev of events) {
       const raw = ev.metadataJson;
-      if (typeof raw === "string" && raw && (!chatId || !conversationId ||
-          raw.includes("message_id") || raw.includes("\\"))) {
+      if (
+        typeof raw === "string" &&
+        raw &&
+        (!chatId || !conversationId || raw.includes("message_id") || raw.includes("\\"))
+      ) {
         const meta = safeParseJson(raw);
         if (meta && typeof meta === "object") {
-          // Preserve legacy display IDs, but never target a follow-up using a source or file ID.
           const remote = meta.conversation_id || meta.chat_id;
           if (!conversationId && typeof remote === "string" && remote) conversationId = remote;
           const cid = remote || meta.id;
           if (!chatId && typeof cid === "string" && cid) chatId = cid;
           if (typeof meta.message_id === "string" && meta.message_id) messageId = meta.message_id;
-          if (typeof meta.user_message_id === "string" && meta.user_message_id) userMessageId = meta.user_message_id;
+          if (typeof meta.user_message_id === "string" && meta.user_message_id) {
+            userMessageId = meta.user_message_id;
+          }
         }
       }
       recordPart(ev, kinds, output, reasoning);
@@ -133,7 +332,14 @@ class Response {
     }
 
     const response = new Response({
-      text: join(output), thinking: join(reasoning), chatId, sources, artifacts, toolEvents, timing, events,
+      text: join(output),
+      thinking: join(reasoning),
+      chatId,
+      sources,
+      artifacts,
+      toolEvents,
+      timing,
+      events,
     });
     if (provider && conversationId) response.#chat = provider.chats.chat(conversationId);
     if (messageId) response.messageId = messageId;
@@ -185,24 +391,57 @@ class ModelCatalog {
       null
     );
   }
+
+  search(query = "", { exact = false, startsWith = false, endsWith = false, single: reqSingle = false } = {}) {
+    let mode = 0; // WP_MATCH_CONTAINS
+    if (exact) mode = 1;
+    else if (startsWith) mode = 2;
+    else if (endsWith) mode = 3;
+    const raw = wrapNative(() =>
+      native.modelsSearch(JSON.stringify(this.models), String(query), mode, Boolean(reqSingle))
+    );
+    return safeParseJson(raw, []);
+  }
+
+  resolve(modelId = "", effortId = "", staticFallback = []) {
+    const raw = wrapNative(() =>
+      native.modelsResolveSelection(
+        JSON.stringify(this.models),
+        String(modelId || ""),
+        String(effortId || ""),
+        JSON.stringify(staticFallback || [])
+      )
+    );
+    const parsed = safeParseJson(raw, {});
+    return {
+      modelId: parsed.model_id || "",
+      modelTitle: parsed.model_title || "",
+      effortId: parsed.effort_id || "",
+      effortTitle: parsed.effort_title || "",
+      fromCatalog: Boolean(parsed.from_catalog),
+    };
+  }
 }
 
 class ResponsesCollection {
   #drafts = new WeakMap();
   #completed = [];
 
-  constructor(chat) { this.chat = chat; }
+  constructor(chat) {
+    this.chat = chat;
+  }
 
   create(text, options = {}) {
     const message = new Message(this.chat, text);
     const op = this.chat._provider.chats._operation(
-      message, { ...options, chatId: this.chat.id }, (response) => this.#completed.push(response)
+      message,
+      { ...options, chatId: this.chat.id },
+      (response) => this.#completed.push(response)
     );
     this.#drafts.set(message, op);
     return op;
   }
 
-  // Local completions only. history() remains the explicit remote read.
   list({ predicate, limit = this.#completed.length } = {}) {
     count(limit);
     if (predicate == null) return this.#completed.slice(0, limit);
@@ -217,23 +456,32 @@ class ResponsesCollection {
   }
 
   get(id) {
-    return this.#completed.find(r => id && (r.messageId === id || r.userMessageId === id)) ?? null;
+    return this.#completed.find((r) => id && (r.messageId === id || r.userMessageId === id)) ?? null;
   }
 
-  first(predicate) { return this.list({ predicate, limit: 1 })[0] ?? null; }
+  first(predicate) {
+    return this.list({ predicate, limit: 1 })[0] ?? null;
+  }
+
   last(predicate) {
     if (predicate == null) return this.#completed.at(-1) ?? null;
     if (typeof predicate !== "function") throw new TypeError("Expected a predicate");
-    return this.#completed.findLast(item => predicate(item)) ?? null;
+    return this.#completed.findLast((item) => predicate(item)) ?? null;
   }
-  single(predicate) { return single(this.list({ predicate, limit: 2 })); }
+
+  single(predicate) {
+    return single(this.list({ predicate, limit: 2 }));
+  }
 
   search(query, options = {}) {
     const match = matcher(query, options);
     const { predicate, limit } = options;
     if (predicate != null && typeof predicate !== "function") throw new TypeError("Expected a predicate");
-    return this.list({ limit, predicate: r => (!predicate || predicate(r)) &&
-      (match(r.text) || match(r.messageId) || match(r.userMessageId)) });
+    return this.list({
+      limit,
+      predicate: (r) =>
+        (!predicate || predicate(r)) && (match(r.text) || match(r.messageId) || match(r.userMessageId)),
+    });
   }
 
   find(query, options = {}) {
@@ -266,8 +514,10 @@ class ResponsesCollection {
   }
 
   retry(target, options) {
-    const id = typeof target === "string" ? target :
-      target.response?.messageId || target.messageId || target.userMessageId || target.id;
+    const id =
+      typeof target === "string"
+        ? target
+        : target.response?.messageId || target.messageId || target.userMessageId || target.id;
     if (!id) throw new TypeError("Retry requires a remote message ID");
     return this.create("", { ...options, action: 2, targetMessageId: id });
   }
@@ -275,7 +525,7 @@ class ResponsesCollection {
 
 class Chat {
   addHook(hook) {
-    return require("./events").registerHook(this._hooks ??= new Set(), hook);
+    return require("./events").registerHook((this._hooks ??= new Set()), hook);
   }
 
   constructor(provider, { id, title = "", projectId = null, raw = null }) {
@@ -299,18 +549,34 @@ class Chat {
   }
 
   get responses() {
-    return this._responses ??= new ResponsesCollection(this);
+    return (this._responses ??= new ResponsesCollection(this));
   }
 
-  ask(text, options) { return this.responses.create(text, options); }
+  ask(text, options) {
+    return this.responses.create(text, options);
+  }
 
-  message(id, text = "") { return new Message(this, text, id); }
+  message(id, text = "") {
+    return new Message(this, text, id);
+  }
 
   static fromJson(provider, rawJson, fallbackId = "") {
     const data = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
-    const id = data.id || data.uuid || data.conversationId || data.conversation_id || data.branched_from_conversation_id || fallbackId;
+    const id =
+      data.id ||
+      data.uuid ||
+      data.conversationId ||
+      data.conversation_id ||
+      data.branched_from_conversation_id ||
+      fallbackId;
     const title = data.title || data.name || "";
-    const projectId = data.project_id || data.project_uuid || data.workspaceId || data.gizmo_id || data.conversation_template_id || null;
+    const projectId =
+      data.project_id ||
+      data.project_uuid ||
+      data.workspaceId ||
+      data.gizmo_id ||
+      data.conversation_template_id ||
+      null;
     return new Chat(provider, { id: String(id), title: String(title), projectId, raw: data });
   }
 
@@ -373,8 +639,13 @@ class Project {
     const data = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson || {};
     const id = data.gizmo?.id || data.id || data.uuid || data.workspaceId || "";
     const name = data.gizmo?.display?.name || data.gizmo?.name || data.name || data.title || "";
-    const instructions = data.gizmo?.instructions || data.instructions || data.prompt_template ||
-      data.customPersonality || data.customInstructions || "";
+    const instructions =
+      data.gizmo?.instructions ||
+      data.instructions ||
+      data.prompt_template ||
+      data.customPersonality ||
+      data.customInstructions ||
+      "";
     return new Project(provider, {
       id: String(id),
       name: String(name),
@@ -383,7 +654,9 @@ class Project {
     });
   }
 
-  get resources() { return parseAttachmentList(this.raw); }
+  get resources() {
+    return parseAttachmentList(this.raw);
+  }
 
   async refresh() {
     const project = await this._provider.projects.get(this.id);
@@ -394,16 +667,20 @@ class Project {
   }
 
   get chats() {
-    return this._chats ??= collection((options) => this.listChats(options));
+    return (this._chats ??= collection((options) => this.listChats(options)));
   }
 
   ask(text, options = {}) {
     return this._provider.chats.ask(text, { ...options, projectId: this.id });
   }
 
-  rename(name) { return this.update({ name }); }
+  rename(name) {
+    return this.update({ name });
+  }
 
-  setInstructions(instructions) { return this.update({ instructions }); }
+  setInstructions(instructions) {
+    return this.update({ instructions });
+  }
 
   listChats(options = {}) {
     return this._provider.projects.listChats(this.id, options);
@@ -434,7 +711,7 @@ function parseAttachment(raw) {
 
 function parseAttachmentList(rawJson) {
   const parsed = typeof rawJson === "string" ? safeParseJson(rawJson, {}) : rawJson;
-  const groups = [parsed?.docs, parsed?.files].filter(v => Array.isArray(v) && v.length);
+  const groups = [parsed?.docs, parsed?.files].filter((v) => Array.isArray(v) && v.length);
   if (!groups.length) groups.push(Array.isArray(parsed) ? parsed : parsed?.items);
   const seen = new Set();
   const result = [];
@@ -490,6 +767,8 @@ function parseResearchSession(rawJson) {
 
 module.exports = {
   safeParseJson,
+  Artifact,
+  waitResearch,
   Response,
   ModelCatalog,
   Chat,

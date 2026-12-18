@@ -158,20 +158,21 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       assert.equal(acc.provider, pname);
       assert.ok(acc.id);
       assert.match(acc.sessionFingerprint(), /^[0-9a-f]{64}$/);
-      const client = new wp.Client(rt, acc, {
+      const provider = wp.WebAIProvider.create(pname, acc, {
+        runtime: rt,
         originOverride: origin,
         allowPrivateIps: true,
         verifyTls: false,
       });
-      await client.open();
-      assert.equal(client.lifecycleState(), wp.LifecycleState.Open);
-      assert.equal(client.provider(), pname);
-      assert.match(await client.models.list(false), new RegExp(expectedModel));
-      assert.match(await client.audio.limits(), new RegExp(pname));
+      await provider.open();
+      assert.equal(provider.lifecycleState(), wp.LifecycleState.Open);
+      assert.equal(provider.provider(), pname);
+      assert.match(JSON.stringify(await provider.models.list(false)), new RegExp(expectedModel));
+      assert.equal((await provider.audio.limits()).provider, pname);
 
       let out = "";
       let completed = false;
-      for await (const ev of client.chats.stream("Hi")) {
+      for await (const ev of provider.chats.stream("Hi")) {
         if (ev.kind === wp.StreamEventKind.OutputDelta) out += ev.text;
         if (
           ev.kind === wp.StreamEventKind.StatusTerminal &&
@@ -184,15 +185,16 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
       assert.equal(completed, true);
       if (pname === "chatgpt") {
         const parent = new wp.CancelToken();
-        for await (const _ of client.chats.stream("hold-open", { cancelToken: parent })) break;
+        for await (const _ of provider.chats.stream("hold-open", { cancelToken: parent })) break;
         await stopped;
         assert.equal(parent.isCancelled(), false);
       }
-      await client.close();
-      assert.equal(client.lifecycleState(), wp.LifecycleState.Closed);
+      await provider.close();
+      assert.equal(provider.lifecycleState(), wp.LifecycleState.Closed);
     }
 
-    const proxied = new wp.Client(rt, new wp.Account(rt, "chatgpt", cases[0][1]), {
+    const proxied = wp.ChatGPTWebAIProvider.create(new wp.Account(rt, "chatgpt", cases[0][1]), {
+      runtime: rt,
       originOverride: "http://sdk.invalid",
       proxyUrl: origin,
     });
@@ -201,28 +203,29 @@ test("Node.js async Client works end-to-end across all 4 providers via loopback 
 
     // Callback error propagation check
     const acc = new wp.Account(rt, "gemini", { "__Secure-1PSID": "p", SID: "s" });
-    const client = new wp.Client(rt, acc, {
+    const provider = wp.GeminiWebAIProvider.create(acc, {
+      runtime: rt,
       originOverride: origin,
       allowPrivateIps: true,
       verifyTls: false,
     });
-    await client.open();
+    await provider.open();
     for (const options of [{ chatId: 42 }, { model: {} }, { effort: 2 }, { temporary: "true" }, { tool: 1.5 }]) {
-      await assert.rejects(client.chats.sendStream("Hi", () => {}, options), TypeError);
+      await assert.rejects(provider._client.chats.sendStream("Hi", () => {}, options), TypeError);
     }
     let calls = 0;
-    await assert.rejects(client.chats.sendStream("Hi", () => {
+    await assert.rejects(provider._client.chats.sendStream("Hi", () => {
       calls++;
       return false;
     }), wp.OperationCancelledError);
     assert.equal(calls, 1);
     await assert.rejects(
-      client.chats.sendStream("Hi", () => {
+      provider._client.chats.sendStream("Hi", () => {
         throw new Error("js callback error");
       }),
       /js callback error/
     );
-    await client.close();
+    await provider.close();
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -254,18 +257,23 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
   assert.equal(await mem.delete("chatgpt", "acc-1"), true);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wp-node-store-"));
-  const fstore = new wp.FileCredentialStore(path.join(tmpDir, "creds.json"));
+  const storePath = path.join(tmpDir, "creds.json");
+  const fstore = new wp.FileCredentialStore(storePath);
   await fstore.save({
     provider: "claude",
     id: "acc-2",
     name: "Personal",
     cookies: { sessionKey: "sk-ant-1" },
   });
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(storePath).mode & 0o777, 0o600);
+  }
   assert.equal((await fstore.load("claude", "acc-2")).cookies.sessionKey, "sk-ant-1");
   assert.equal(await fstore.delete("claude", "acc-2"), true);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 
   // 2. High-level WebAIProvider end-to-end
+  const projectCreateBodies = [];
   const sseFixture = fs.readFileSync(path.join(FIXTURES_DIR, "chatgpt_stream.sse"));
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -293,6 +301,7 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ success: true }));
       } else if (req.method === "POST" && req.url === "/backend-api/projects") {
+        projectCreateBodies.push(Buffer.concat(chunks).toString("utf8"));
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ resource: { id: "p-1", name: "Node Proj", instructions: "Be fast" } }));
       } else if (req.method === "GET" && req.url.startsWith("/backend-api/gizmos/p-1/conversations")) {
@@ -400,9 +409,10 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
     assert.equal(dl.bytes.toString("utf8"), "node-download-ok");
     assert.ok(dl.mimeType.includes("text/plain"));
 
-    // Typed Project CRUD + listChats + attachments
-    const proj = await provider.projects.create("Node Proj", "Be fast");
+    // Typed Project CRUD + memoryShare + listChats + attachments
+    const proj = await provider.projects.create("Node Proj", "Be fast", { memoryShare: false });
     assert.equal(proj.id, "p-1");
+    assert.match(projectCreateBodies[0], /"memory_scope"\s*:\s*"project_only"/);
     assert.equal((await provider.projects.get("p-1")).name, "Node Proj");
     const pChats = await proj.listChats();
     assert.equal(pChats.items[0].id, "c-1");
@@ -419,6 +429,94 @@ test("High-level WebAIProvider, Chat/Project/ModelCatalog, AbortSignal, events, 
     assert.equal(provider.lifecycleState(), wp.LifecycleState.Closed);
     assert.ok(lifecycleEvents.includes("send"));
     assert.ok(lifecycleEvents.includes("close"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("Phase 4C-2: no legacy Client, static provider catalogs, EventBus, Audio.inspect, and A2 zero-thread concurrency", async () => {
+  assert.equal(wp.Client, undefined);
+
+  // Concrete provider subclasses & static model catalogs
+  assert.equal(wp.ChatGPTModels.all().length, 9);
+  assert.equal(wp.ClaudeModels.all().length, 13);
+  assert.equal(wp.GeminiModels.all().length, 3);
+  assert.equal(wp.GrokModels.all().length, 4);
+  const sel = wp.ChatGPTModels.GPT_6_THINKING.select(wp.ChatGPTModels.GPT_6_THINKING.efforts[1]);
+  assert.deepEqual(sel, { model: "gpt-6-thinking", effort: "extended" });
+  assert.ok(wp.WebAIProvider.create("chatgpt", { "__Secure-next-auth.session-token": "t", "oai-did": "d" }) instanceof wp.ChatGPTWebAIProvider);
+  assert.ok(wp.WebAIProvider.create("claude", { sessionKey: "sk-ant-1" }) instanceof wp.ClaudeWebAIProvider);
+  assert.ok(wp.WebAIProvider.create("gemini", { "__Secure-1PSID": "p", SID: "s" }) instanceof wp.GeminiWebAIProvider);
+  assert.ok(wp.WebAIProvider.create("grok", { sso: "s", "sso-rw": "r" }) instanceof wp.GrokWebAIProvider);
+
+  // EventBus isolate/raise/once/clear/close
+  const bus = new wp.EventBus();
+  const seen = [];
+  const off = bus.subscribe({ name: "ping" }, (ev) => seen.push(ev.payload));
+  bus.once({ name: "ping" }, (ev) => seen.push(`once:${ev.payload}`));
+  bus.subscribe({ name: "ping" }, () => { throw new Error("isolated"); });
+  assert.equal(bus.subscriberCount(), 3);
+  bus.publish("ping", "r1", null, null, 1);
+  bus.publish("ping", "r1", null, null, 2);
+  assert.deepEqual(seen, [1, "once:1", 2]);
+  off();
+  bus.clear();
+  assert.equal(bus.subscriberCount(), 0);
+  bus.close();
+  assert.equal(bus.subscribe(() => {})(), false);
+
+  const strictBus = new wp.EventBus({ errorPolicy: wp.ErrorPolicy.RAISE });
+  strictBus.subscribe(() => { throw new Error("boom"); });
+  assert.throws(() => strictBus.publish("x"), /boom/);
+
+  // Audio.inspect backed by C99 wp_audio_inspect
+  const p = wp.ChatGPTWebAIProvider.create({ "__Secure-next-auth.session-token": "t", "oai-did": "d" });
+  const info = p.audio.inspect(Buffer.alloc(3200), { filename: "clip.pcm", format: "pcm16", sampleRateHz: 16000, channels: 1 });
+  assert.equal(info.sample_rate_hz, 16000);
+  assert.equal(info.channels, 1);
+
+  // A2 zero-thread concurrency proof (64 concurrent chats.list() calls on libuv loop)
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      if (req.url === "/api/auth/session") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"accessToken":"tok"}');
+      } else if (req.url.startsWith("/backend-api/conversations")) {
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end('{"items":[{"id":"c1","title":"Chat 1"}]}');
+        }, 40);
+      } else {
+        res.writeHead(404);
+        res.end("{}");
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const prov = await wp.ChatGPTWebAIProvider.open(
+      { "__Secure-next-auth.session-token": "t", "oai-did": "d" },
+      { originOverride: origin, allowPrivateIps: true, verifyTls: false }
+    );
+    const readThreads = () => {
+      const status = fs.readFileSync("/proc/self/status", "utf8");
+      return Number(status.match(/^Threads:\s+(\d+)/m)[1]);
+    };
+    const baseline = process.platform === "linux" ? readThreads() : 0;
+    let peak = baseline;
+    const sampler = process.platform === "linux"
+      ? setInterval(() => { peak = Math.max(peak, readThreads()); }, 5)
+      : null;
+    const pages = await Promise.all(Array.from({ length: 64 }, () => prov.chats.list({ limit: 10 })));
+    if (sampler) clearInterval(sampler);
+    assert.equal(pages.length, 64);
+    assert.equal(pages[0].items[0].id, "c1");
+    if (process.platform === "linux") {
+      assert.equal(peak - baseline, 0, `expected 0 extra OS threads, baseline=${baseline} peak=${peak}`);
+    }
+    await prov.close();
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

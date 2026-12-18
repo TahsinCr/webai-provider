@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { existsSync } = require("node:fs");
 const { EventEmitter } = require("node:events");
+const native = require("./native");
 const {
   ProfileDependencyError,
   ProfileSessionNotFoundError,
@@ -10,6 +11,8 @@ const {
 } = require("./errors");
 const {
   safeParseJson,
+  Artifact,
+  waitResearch,
   Response,
   ModelCatalog,
   Chat,
@@ -21,33 +24,140 @@ const {
   parseResearchSession,
 } = require("./models");
 const { MemoryCredentialStore, FileCredentialStore } = require("./store");
+const {
+  EventBus,
+  ErrorPolicy,
+  OperationState,
+  StreamEventKind,
+  registerHook,
+  route,
+} = require("./events");
+const { collection, allWithProjects } = require("./collections");
+const { Message, MessageOperation } = require("./operation");
+const {
+  Models,
+  normalizeModelSelection,
+  ChatGPTModels,
+  ClaudeModels,
+  GeminiModels,
+  GrokModels,
+  defineChatGPTProvider,
+  defineClaudeProvider,
+  defineGeminiProvider,
+  defineGrokProvider,
+} = require("./providers");
 
-function loadNative() {
-  const pkgRoot = path.resolve(__dirname, "..", "..", "..");
-  const candidates = [
-    path.join(pkgRoot, "prebuilds", `${process.platform}-${process.arch}`, "webaiprovider_native.node"),
-    path.join(pkgRoot, "build", "Release", "webaiprovider_native.node"),
-    path.join(pkgRoot, "build", "Debug", "webaiprovider_native.node"),
-  ];
-  for (const cand of candidates) {
-    if (existsSync(cand)) return require(cand);
-  }
-  return require(candidates[1]);
+const audioReader = Symbol("audioReader");
+const interrupt = Symbol("interrupt");
+
+function createEventQueue(onEvent = null) {
+  let queue = [];
+  let wake;
+  let done = false;
+  let failure = null;
+  const notify = () => {
+    wake?.();
+    wake = undefined;
+  };
+  return {
+    push(ev) {
+      if (typeof onEvent === "function") onEvent(ev);
+      queue.push(ev);
+      notify();
+    },
+    finish(err = null) {
+      if (err && !failure) failure = err;
+      done = true;
+      notify();
+    },
+    async *iterate(onAbortEarly, consumed) {
+      try {
+        while (!done || queue.length) {
+          if (!queue.length) {
+            await new Promise((resolve) => {
+              wake = resolve;
+            });
+          }
+          const batch = queue;
+          queue = [];
+          for (let i = 0; i < batch.length; i++) {
+            const event = batch[i];
+            batch[i] = undefined;
+            consumed?.();
+            yield event;
+          }
+        }
+        if (failure) throw failure;
+      } finally {
+        if (!done && typeof onAbortEarly === "function") await onAbortEarly();
+      }
+    },
+  };
 }
 
-const native = loadNative();
-const audioReader = Symbol("audioReader");
+function reader(generate) {
+  const iterator = generate((stop) => {
+    iterator[interrupt] = stop;
+  });
+  for (const method of ["return", "throw"]) {
+    const original = iterator[method].bind(iterator);
+    iterator[method] = (value) => {
+      iterator[interrupt]?.();
+      return original(value);
+    };
+  }
+  return iterator;
+}
+
+function audioSink(onEvent, cancel) {
+  if (typeof onEvent !== "function") throw new TypeError("Callback delivery requires onEvent");
+  let failure;
+  return {
+    push(event) {
+      if (failure) return;
+      try {
+        const result = onEvent(event);
+        if (result?.then) {
+          Promise.resolve(result).catch(() => {});
+          throw new TypeError("Callback delivery requires a synchronous onEvent");
+        }
+      } catch (error) {
+        failure = { error };
+        cancel();
+      }
+    },
+    check() {
+      if (failure) throw failure.error;
+    },
+    finish() {},
+    iterate() {
+      throw new TypeError("Callback delivery has no iterator or replay buffer");
+    },
+  };
+}
 
 function acknowledge(token) {
   const batchSize = native.streamAckSize;
   let consumed = 0;
   return () => {
-    // Return credits in groups to avoid crossing N-API for every event.
     if (++consumed === batchSize) {
       native.streamAckBatch(token._handle);
       consumed = 0;
     }
   };
+}
+
+async function* streamEvents(send, cancel, consumed) {
+  const queue = createEventQueue();
+  const run = send(queue.push).then(
+    () => queue.finish(),
+    (error) => queue.finish(error)
+  );
+  try {
+    yield* queue.iterate(cancel, consumed);
+  } finally {
+    await run;
+  }
 }
 
 const ProviderType = Object.freeze({
@@ -92,13 +202,6 @@ const LifecycleState = Object.freeze({
   Closed: 5,
   CloseFailed: 6,
 });
-
-const { OperationState, StreamEventKind } = require("./events");
-const { collection, allWithProjects } = require("./collections");
-const { Artifact, waitResearch } = require("./lifecycle");
-const { SDKEvents, registerHook, route } = require("./events");
-const { createEventQueue, streamEvents, reader, interrupt, audioSink } = require("./stream");
-const { Message, MessageOperation } = require("./operation");
 
 const ToolKind = Object.freeze({
   None: 0,
@@ -157,6 +260,8 @@ const AUDIO_FORMAT_BY_NAME = Object.freeze({
   "mp4-aac": AudioFormat.Mp4Aac,
 });
 
+const asBuffer = (bytes) => (Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes));
+
 function normalizeAudioConfig(config = {}) {
   const rawFormat = config?.format ?? AudioFormat.Pcm16;
   const format =
@@ -195,19 +300,26 @@ function normalizeAttachments(attachments) {
 
 function parseChatPageFromRaw(provider, raw) {
   const parsed = safeParseJson(raw, {});
-  if (Array.isArray(parsed) && !parsed.some(v => v && typeof v === "object" && !Array.isArray(v))) {
+  if (Array.isArray(parsed) && !parsed.some((v) => v && typeof v === "object" && !Array.isArray(v))) {
     const first = parsed[0];
-    const rows = Array.isArray(parsed[2]) ? parsed[2] :
-      first?.[0] === null && Array.isArray(first[1]) ? first[1] : first;
+    const rows = Array.isArray(parsed[2])
+      ? parsed[2]
+      : first?.[0] === null && Array.isArray(first[1])
+        ? first[1]
+        : first;
     const items = [];
     for (const row of Array.isArray(rows) ? rows : []) {
       if (!Array.isArray(row) || typeof row[0] !== "string" || !row[0]) continue;
-      items.push(new Chat(provider, { id: row[0], title: typeof row[1] === "string" ? row[1] : "", raw: row }));
+      items.push(
+        new Chat(provider, { id: row[0], title: typeof row[1] === "string" ? row[1] : "", raw: row })
+      );
     }
-    return { items, nextCursor: typeof parsed[1] === "string" && parsed[1] || null, raw: parsed };
+    return { items, nextCursor: (typeof parsed[1] === "string" && parsed[1]) || null, raw: parsed };
   }
-  const arr = [parsed, parsed?.items, parsed?.conversations, parsed?.chats]
-    .find(value => Array.isArray(value) && value.length) || [];
+  const arr =
+    [parsed, parsed?.items, parsed?.conversations, parsed?.chats].find(
+      (value) => Array.isArray(value) && value.length
+    ) || [];
   return {
     items: arr.map((entry) => Chat.fromJson(provider, entry)).filter((c) => c.id),
     nextCursor: parsed?.cursor || parsed?.next_cursor || null,
@@ -475,10 +587,13 @@ class AudioStream {
   push(chunk) {
     const pushed = wrapAsync(native.audioStreamPush(this._handle, asBuffer(chunk)));
     if (!this._eventQueue.check) return pushed;
-    return pushed.then(() => this._eventQueue.check(), (error) => {
-      this._eventQueue.check();
-      throw error;
-    });
+    return pushed.then(
+      () => this._eventQueue.check(),
+      (error) => {
+        this._eventQueue.check();
+        throw error;
+      }
+    );
   }
   async finish() {
     try {
@@ -515,7 +630,92 @@ class AudioStream {
   }
 }
 
-class Client {
+class Audio {
+  constructor(client) {
+    this._client = client;
+  }
+
+  inspect(audioBytes, options = {}) {
+    const rawFormat = options?.format ?? AudioFormat.Unknown;
+    const format =
+      typeof rawFormat === "string"
+        ? AUDIO_FORMAT_BY_NAME[rawFormat.trim().toLowerCase()] ?? AudioFormat.Unknown
+        : Number(rawFormat);
+    const json = wrapSync(() =>
+      native.audioInspect(
+        asBuffer(audioBytes),
+        String(options?.filename ?? ""),
+        format,
+        Number(options?.sampleRateHz ?? options?.sampleRate ?? 0),
+        Number(options?.channels ?? 0)
+      )
+    )();
+    return safeParseJson(json, {});
+  }
+
+  async limits() {
+    return parseAudioLimits(await this._client.audio.limits());
+  }
+
+  openStream(config = {}, onEventOrOptions = {}) {
+    const opts =
+      typeof onEventOrOptions === "function"
+        ? { onEvent: onEventOrOptions, _parseResult: true }
+        : { ...onEventOrOptions, _parseResult: true };
+    return this._client.audio.openStream(config, opts);
+  }
+
+  async transcribe(audioBytes, config = {}, options = {}) {
+    return parseTranscriptionResult(await this._client.audio.transcribe(audioBytes, config, options));
+  }
+
+  transcribeStream(audioBytes, config = {}, options = {}) {
+    const self = this;
+    return reader(async function* (onStop) {
+      const queue = createEventQueue(options?.onEvent);
+      let consumed;
+      let token;
+      let output;
+      let failed = false;
+      const cancel = () => token?.cancel();
+      const dispatch = (ev) => {
+        if (failed) return;
+        try {
+          queue.push(ev);
+        } catch (error) {
+          failed = true;
+          queue.finish(error);
+          cancel();
+        }
+      };
+      const run = self._client.audio
+        .transcribeStream(audioBytes, config, dispatch, {
+          ...options,
+          [audioReader](child) {
+            token = child;
+            consumed = acknowledge(child);
+            onStop(cancel);
+          },
+        })
+        .then(
+          (raw) => {
+            output = raw;
+            queue.finish();
+          },
+          (error) => queue.finish(error)
+        );
+      try {
+        yield* queue.iterate(cancel, () => consumed?.());
+        return parseTranscriptionResult(output);
+      } finally {
+        onStop(null);
+        await run;
+      }
+    });
+  }
+}
+
+class _NativeClient {
   constructor(runtime, account, options = {}) {
     this._handle = wrapSync(() =>
       native.clientCreate(
@@ -530,16 +730,16 @@ class Client {
       )
     )();
 
-    const readers = this._readers = new Set();
-    const streamToken = (options) => {
+    const readers = (this._readers = new Set());
+    const streamToken = (opts) => {
       let token;
-      if (options.cancelToken == null) token = new CancelToken();
-      else if (options.cancelToken instanceof CancelToken) token = options.cancelToken.child();
+      if (opts.cancelToken == null) token = new CancelToken();
+      else if (opts.cancelToken instanceof CancelToken) token = opts.cancelToken.child();
       else throw new TypeError("cancelToken must be a CancelToken");
 
       let cleanup = null;
-      if (options.signal) {
-        const signal = options.signal;
+      if (opts.signal) {
+        const signal = opts.signal;
         if (signal.aborted) {
           token.cancel();
         } else if (typeof signal.addEventListener === "function") {
@@ -550,24 +750,32 @@ class Client {
       }
       return { token, cleanup };
     };
-    const send = async (prompt, onEvent, options, tokenInfo) => {
+
+    const send = async (prompt, onEvent, opts, tokenInfo) => {
       const { token, cleanup } = tokenInfo;
       if (typeof prompt !== "string" || typeof onEvent !== "function") {
         if (cleanup) cleanup();
         throw new TypeError("Expected a prompt string and an event callback");
       }
-      const chatId = options.chatId ?? "";
-      const model = options.model ?? "";
-      const effort = options.effort ?? "";
-      const tool = options.tool ?? ToolKind.None;
-      const temporary = options.temporary ?? false;
-      const action = options.action ?? MessageAction.Send;
-      const targetMessageId = options.targetMessageId ?? "";
-      const toolTimeoutMs = options.toolTimeoutMs ?? 0;
-      const projectId = options.projectId ?? "";
-      if (typeof chatId !== "string" || typeof model !== "string" || typeof effort !== "string") {
+      const chatId = opts.chatId ?? "";
+      let sel;
+      try {
+        sel = normalizeModelSelection(opts.model, opts.effort);
+      } catch (err) {
         if (cleanup) cleanup();
-        throw new TypeError("chatId, model and effort must be strings");
+        throw err;
+      }
+      const model = sel.model;
+      const effort = sel.effort;
+      const tool = opts.tool ?? ToolKind.None;
+      const temporary = opts.temporary ?? false;
+      const action = opts.action ?? MessageAction.Send;
+      const targetMessageId = opts.targetMessageId ?? "";
+      const toolTimeoutMs = opts.toolTimeoutMs ?? 0;
+      const projectId = opts.projectId ?? "";
+      if (typeof chatId !== "string") {
+        if (cleanup) cleanup();
+        throw new TypeError("chatId must be a string");
       }
       if (typeof targetMessageId !== "string" || typeof projectId !== "string") {
         if (cleanup) cleanup();
@@ -583,7 +791,7 @@ class Client {
       }
       let attachments;
       try {
-        attachments = normalizeAttachments(options.attachments);
+        attachments = normalizeAttachments(opts.attachments);
       } catch (err) {
         if (cleanup) cleanup();
         throw err;
@@ -623,25 +831,26 @@ class Client {
     };
 
     this.chats = {
-      sendStream: async (prompt, onEvent, options = {}) =>
-        send(prompt, onEvent, options, streamToken(options)),
-      stream: (prompt, options = {}) => reader(async function* (onStop) {
-        const tokenInfo = streamToken(options);
-        const { token } = tokenInfo;
-        onStop(() => token.cancel());
-        tokenInfo.iterator = true;
-        readers.add(token);
-        try {
-          yield* streamEvents(
-            (emit) => send(prompt, emit, options, tokenInfo).finally(() => readers.delete(token)),
-            () => token.cancel(),
-            acknowledge(token)
-          );
-        } finally {
-          onStop(null);
-          readers.delete(token);
-        }
-      }),
+      sendStream: async (prompt, onEvent, opts = {}) =>
+        send(prompt, onEvent, opts, streamToken(opts)),
+      stream: (prompt, opts = {}) =>
+        reader(async function* (onStop) {
+          const tokenInfo = streamToken(opts);
+          const { token } = tokenInfo;
+          onStop(() => token.cancel());
+          tokenInfo.iterator = true;
+          readers.add(token);
+          try {
+            yield* streamEvents(
+              (emit) => send(prompt, emit, opts, tokenInfo).finally(() => readers.delete(token)),
+              () => token.cancel(),
+              acknowledge(token)
+            );
+          } finally {
+            onStop(null);
+            readers.delete(token);
+          }
+        }),
       listPage: (cursor = "", limit = 50) =>
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.CHATS_LIST_PAGE, cursor, "", limit, false)
@@ -678,7 +887,7 @@ class Client {
           native.clientAsyncCall(
             this._handle,
             ASYNC_OP.CHATS_DOWNLOAD_RESOURCE,
-            chatId || "",
+            chatId,
             resourceUri,
             0,
             false
@@ -722,15 +931,15 @@ class Client {
         wrapAsync(
           native.clientAsyncCall(this._handle, ASYNC_OP.PROJECTS_GET, projectId, "", 0, false)
         ),
-      create: (name, instructions = "") =>
+      create: (name, instructions = "", opts = {}) =>
         wrapAsync(
           native.clientAsyncCall(
             this._handle,
             ASYNC_OP.PROJECTS_CREATE,
             name,
-            instructions || "",
+            instructions,
             0,
-            false
+            typeof opts?.memoryShare === "boolean" ? opts.memoryShare : undefined
           )
         ),
       update: (projectId, name = "", instructions = "") =>
@@ -739,10 +948,10 @@ class Client {
             this._handle,
             ASYNC_OP.PROJECTS_UPDATE,
             projectId,
-            name || "",
+            name,
             0,
             false,
-            instructions || ""
+            instructions
           )
         ),
       delete: (projectId) =>
@@ -762,7 +971,7 @@ class Client {
             filename,
             0,
             false,
-            mimeType || "application/octet-stream",
+            mimeType,
             asBuffer(data)
           )
         ),
@@ -792,9 +1001,10 @@ class Client {
           if (opts.delivery != null && !["callback", "iterator"].includes(opts.delivery)) {
             throw new TypeError("Invalid audio delivery mode");
           }
-          const eq = opts.delivery === "callback"
-            ? audioSink(opts.onEvent, () => tokenInfo.token.cancel())
-            : createEventQueue(opts.onEvent || null);
+          const eq =
+            opts.delivery === "callback"
+              ? audioSink(opts.onEvent, () => tokenInfo.token.cancel())
+              : createEventQueue(opts.onEvent || null);
           const handle = await wrapAsync(
             native.audioOpenStream(
               this._handle,
@@ -826,11 +1036,11 @@ class Client {
       },
       transcribeStream: async (audioBytes, config = {}, onEvent = () => {}, opts = {}) => {
         const tokenInfo = streamToken(opts || {});
-        const reader = opts?.[audioReader];
+        const rdr = opts?.[audioReader];
         try {
-          if (reader) {
+          if (rdr) {
             readers.add(tokenInfo.token);
-            reader(tokenInfo.token);
+            rdr(tokenInfo.token);
           }
           return await wrapAsync(
             native.audioTranscribeStream(
@@ -839,11 +1049,11 @@ class Client {
               normalizeAudioConfig(config),
               onEvent,
               tokenInfo.token._handle,
-              Boolean(reader)
+              Boolean(rdr)
             )
           );
         } finally {
-          if (reader) readers.delete(tokenInfo.token);
+          if (rdr) readers.delete(tokenInfo.token);
           if (tokenInfo.cleanup) tokenInfo.cleanup();
         }
       },
@@ -950,18 +1160,21 @@ class Client {
 }
 
 class WebAIProvider extends EventEmitter {
-  addHook(hook) { return registerHook(this._hooks, hook); }
+  addHook(hook) {
+    return registerHook(this._hooks, hook);
+  }
 
-  constructor(client, account) {
+  constructor(nativeClient, account) {
     super();
-    this.client = client;
+    this._client = nativeClient;
     this.account = account;
 
     const self = this;
 
-    this.events = new SDKEvents();
+    this.events = new EventBus();
     this._operations = new Set();
     this._hooks = new Set();
+
     const sendOutcome = (ev) => {
       if (ev?.kind === StreamEventKind.StatusTerminal) {
         if (ev.operationState === OperationState.Failed) return "chat.send.failed";
@@ -969,11 +1182,12 @@ class WebAIProvider extends EventEmitter {
       }
       return "chat.send.completed";
     };
+
     const collectStream = async (prompt, options = {}, events = [], record) => {
       this.emit("send", { prompt, options });
       if (!record) this.events.publish("chat.send.started", options.chatId);
       try {
-        const timing = await this.client.chats.sendStream(
+        const timing = await this._client.chats.sendStream(
           prompt,
           (ev) => {
             if (record) {
@@ -986,10 +1200,17 @@ class WebAIProvider extends EventEmitter {
           options
         );
         const response = Response.fromEvents(events, timing, StreamEventKind, this, options.chatId);
-        if (!record) this.events.publish(sendOutcome(events.at(-1)), response.chatId || options.chatId);
+        if (!record) {
+          this.events.publish(sendOutcome(events.at(-1)), response.chatId || options.chatId);
+        }
         return response;
       } catch (err) {
-        if (!record) this.events.publish(err?.status === 7 ? "chat.send.cancelled" : "chat.send.failed", options.chatId);
+        if (!record) {
+          this.events.publish(
+            err?.status === 7 ? "chat.send.cancelled" : "chat.send.failed",
+            options.chatId
+          );
+        }
         if (this.listenerCount("error") > 0) this.emit("error", err);
         throw err;
       }
@@ -998,35 +1219,50 @@ class WebAIProvider extends EventEmitter {
     this.chats = {
       send: (prompt, options = {}) => collectStream(prompt, options),
       ask: (prompt, options = {}) => this.chats.chat(options.chatId ?? "").ask(prompt, options),
-      _operation: (message, options, onSuccess) => new MessageOperation(
-        message, options.signal, onSuccess, this._operations,
-        (signal, events, context, record) => collectStream(message.text, {
-          ...options, signal, model: context.model, effort: context.effort,
-        }, events, record), options
-      ),
-      stream: (prompt, options = {}) => reader(async function* (onStop) {
-        self.emit("send", { prompt, options });
-        self.events.publish("chat.send.started", options.chatId);
-        let terminal = "chat.send.cancelled";
-        try {
-          const stream = self.client.chats.stream(prompt, options);
-          onStop(() => stream[interrupt]?.());
-          let outcome = "chat.send.completed";
-          for await (const ev of stream) {
-            outcome = sendOutcome(ev);
-            route(self, ev, options.chatId);
-            yield ev;
+      _operation: (message, options, onSuccess) =>
+        new MessageOperation(
+          message,
+          options.signal,
+          onSuccess,
+          this._operations,
+          (signal, events, context, record) =>
+            collectStream(
+              message.text,
+              {
+                ...options,
+                signal,
+                model: context.model,
+                effort: context.effort,
+              },
+              events,
+              record
+            ),
+          options
+        ),
+      stream: (prompt, options = {}) =>
+        reader(async function* (onStop) {
+          self.emit("send", { prompt, options });
+          self.events.publish("chat.send.started", options.chatId);
+          let terminal = "chat.send.cancelled";
+          try {
+            const stream = self._client.chats.stream(prompt, options);
+            onStop(() => stream[interrupt]?.());
+            let outcome = "chat.send.completed";
+            for await (const ev of stream) {
+              outcome = sendOutcome(ev);
+              route(self, ev, options.chatId);
+              yield ev;
+            }
+            terminal = outcome;
+          } catch (err) {
+            if (err?.status !== 7) terminal = "chat.send.failed";
+            if (self.listenerCount("error") > 0) self.emit("error", err);
+            throw err;
+          } finally {
+            onStop(null);
+            self.events.publish(terminal, options.chatId);
           }
-          terminal = outcome;
-        } catch (err) {
-          if (err?.status !== 7) terminal = "chat.send.failed";
-          if (self.listenerCount("error") > 0) self.emit("error", err);
-          throw err;
-        } finally {
-          onStop(null);
-          self.events.publish(terminal, options.chatId);
-        }
-      }),
+        }),
       edit: (chatId, messageId, newPrompt, options = {}) =>
         collectStream(newPrompt, {
           ...options,
@@ -1043,17 +1279,17 @@ class WebAIProvider extends EventEmitter {
         }),
       chat: (chatId) => new Chat(this, { id: chatId }),
       prepare: async (chatId = "") =>
-        Chat.fromJson(this, await this.client.chats.prepare(chatId)),
-      get: async (chatId) => Chat.fromJson(this, await this.client.chats.get(chatId), chatId),
+        Chat.fromJson(this, await this._client.chats.prepare(chatId)),
+      get: async (chatId) => Chat.fromJson(this, await this._client.chats.get(chatId), chatId),
       list: async ({ cursor = "", limit = 50 } = {}) =>
-        parseChatPageFromRaw(this, await this.client.chats.listPage(cursor, limit)),
-      rename: (chatId, title) => this.client.chats.rename(chatId, title),
-      delete: (chatId) => this.client.chats.delete(chatId),
+        parseChatPageFromRaw(this, await this._client.chats.listPage(cursor, limit)),
+      rename: (chatId, title) => this._client.chats.rename(chatId, title),
+      delete: (chatId) => this._client.chats.delete(chatId),
       branch: async (chatId, messageId) =>
-        Chat.fromJson(this, await this.client.chats.branch(chatId, messageId)),
+        Chat.fromJson(this, await this._client.chats.branch(chatId, messageId)),
       moveToProject: (chatId, projectId = null) =>
-        this.client.chats.moveToProject(chatId, projectId || ""),
-      download: (chatId, resourceUri) => this.client.chats.downloadResource(chatId, resourceUri),
+        this._client.chats.moveToProject(chatId, projectId || ""),
+      download: (chatId, resourceUri) => this._client.chats.downloadResource(chatId, resourceUri),
     };
 
     const observe = (group, key, name, ids) => {
@@ -1078,23 +1314,25 @@ class WebAIProvider extends EventEmitter {
 
     this.models = {
       catalog: async (forceRefresh = false) =>
-        ModelCatalog.fromJson(await this.client.models.list(forceRefresh)),
+        ModelCatalog.fromJson(await this._client.models.list(forceRefresh)),
       list: async (forceRefresh = false) => {
-        const cat = ModelCatalog.fromJson(await this.client.models.list(forceRefresh));
+        const cat = ModelCatalog.fromJson(await this._client.models.list(forceRefresh));
         return cat.models;
       },
       find: async (query = "", forceRefresh = false) => {
-        const cat = ModelCatalog.fromJson(await this.client.models.list(forceRefresh));
+        const cat = ModelCatalog.fromJson(await this._client.models.list(forceRefresh));
         return cat.find(query);
       },
     };
 
     this.projects = {
       list: async ({ cursor = "", limit = 50 } = {}) => {
-        const raw = await this.client.projects.listPage(cursor, limit);
+        const raw = await this._client.projects.listPage(cursor, limit);
         const parsed = safeParseJson(raw, {});
-        const arr = [parsed, parsed?.items, parsed?.workspaces, parsed?.projects]
-          .find(value => Array.isArray(value) && value.length) || [];
+        const arr =
+          [parsed, parsed?.items, parsed?.workspaces, parsed?.projects].find(
+            (value) => Array.isArray(value) && value.length
+          ) || [];
         const items = arr.map((entry) => Project.fromJson(this, entry)).filter((p) => p.id);
         return {
           items,
@@ -1103,22 +1341,22 @@ class WebAIProvider extends EventEmitter {
         };
       },
       listChats: async (projectId, { cursor = "", limit = 50 } = {}) =>
-        parseChatPageFromRaw(this, await this.client.projects.listChats(projectId, cursor, limit)),
-      options: async () => safeParseJson(await this.client.projects.options(), {}),
-      get: async (projectId) => Project.fromJson(this, await this.client.projects.get(projectId)),
-      create: async (name, instructions = "") =>
-        Project.fromJson(this, await this.client.projects.create(name, instructions)),
+        parseChatPageFromRaw(this, await this._client.projects.listChats(projectId, cursor, limit)),
+      options: async () => safeParseJson(await this._client.projects.options(), {}),
+      get: async (projectId) => Project.fromJson(this, await this._client.projects.get(projectId)),
+      create: async (name, instructions = "", options = {}) =>
+        Project.fromJson(this, await this._client.projects.create(name, instructions, options)),
       update: async (projectId, { name = "", instructions = "" } = {}) =>
-        Project.fromJson(this, await this.client.projects.update(projectId, name, instructions)),
-      delete: (projectId) => this.client.projects.delete(projectId),
+        Project.fromJson(this, await this._client.projects.update(projectId, name, instructions)),
+      delete: (projectId) => this._client.projects.delete(projectId),
       listAttachments: async (projectId) =>
-        parseAttachmentList(await this.client.projects.listAttachments(projectId)),
+        parseAttachmentList(await this._client.projects.listAttachments(projectId)),
       uploadAttachment: async (projectId, filename, data, mimeType = "application/octet-stream") =>
         parseAttachment(
-          await this.client.projects.uploadAttachment(projectId, filename, data, mimeType)
+          await this._client.projects.uploadAttachment(projectId, filename, data, mimeType)
         ),
       deleteAttachment: (projectId, attachmentId) =>
-        this.client.projects.deleteAttachment(projectId, attachmentId),
+        this._client.projects.deleteAttachment(projectId, attachmentId),
     };
 
     observe(this.projects, "create", "project.created", (value) => [value.id]);
@@ -1128,73 +1366,38 @@ class WebAIProvider extends EventEmitter {
     observe(this.projects, "deleteAttachment", "project.attachment.removed", (_, id, file) => [id, file]);
     Object.assign(this.projects, collection(this.projects.list));
 
-    this.audio = {
-      limits: async () => parseAudioLimits(await this.client.audio.limits()),
-      openStream: (config = {}, onEventOrOptions = {}) => {
-        const opts =
-          typeof onEventOrOptions === "function"
-            ? { onEvent: onEventOrOptions, _parseResult: true }
-            : { ...onEventOrOptions, _parseResult: true };
-        return this.client.audio.openStream(config, opts);
-      },
-      transcribe: async (audioBytes, config = {}, options = {}) =>
-        parseTranscriptionResult(await this.client.audio.transcribe(audioBytes, config, options)),
-      transcribeStream: (audioBytes, config = {}, options = {}) => reader(async function* (onStop) {
-        const queue = createEventQueue(options?.onEvent);
-        let consumed, token, output, failed = false;
-        const cancel = () => token?.cancel();
-        const dispatch = (ev) => {
-          if (failed) return;
-          try {
-            queue.push(ev);
-          } catch (error) {
-            failed = true;
-            queue.finish(error);
-            cancel();
-          }
-        };
-        const run = self.client.audio.transcribeStream(audioBytes, config, dispatch, {
-          ...options,
-          [audioReader](child) {
-            token = child;
-            consumed = acknowledge(child);
-            onStop(cancel);
-          },
-        }).then((raw) => { output = raw; queue.finish(); }, (error) => queue.finish(error));
-        try {
-          yield* queue.iterate(cancel, () => consumed?.());
-          return parseTranscriptionResult(output);
-        } finally {
-          onStop(null);
-          await run;
-        }
-      }),
-    };
+    this.audio = new Audio(this._client);
 
     this.research = {
       start: async (prompt, options = {}) =>
-        parseResearchSession(await this.client.research.start(prompt, options)),
+        parseResearchSession(await this._client.research.start(prompt, options)),
       approve: async (sessionId, options = {}) =>
-        parseResearchSession(await this.client.research.approve(sessionId, options)),
+        parseResearchSession(await this._client.research.approve(sessionId, options)),
       poll: async (sessionId, options = {}) =>
-        parseResearchSession(await this.client.research.poll(sessionId, options)),
-      cancel: (sessionId) => this.client.research.cancel(sessionId),
+        parseResearchSession(await this._client.research.poll(sessionId, options)),
+      cancel: (sessionId) => this._client.research.cancel(sessionId),
       wait: (session, options) => waitResearch(this.research, session, options),
     };
   }
 
   async verifyAccount() {
-    return safeParseJson(await this.client.verifyAccount(), {});
+    return safeParseJson(await this._client.verifyAccount(), {});
   }
 
-  static create(provider, cookies, options = {}) {
+  static _instantiate(provider, cookies, options = {}) {
     const rt = options.runtime || Runtime.shared();
     const account =
       cookies instanceof Account
         ? cookies
         : new Account(rt, provider, cookies, options.accountOptions);
-    const client = new Client(rt, account, options);
-    return new WebAIProvider(client, account);
+    const client = new _NativeClient(rt, account, options);
+    const pname = account.provider;
+    const Sub = CONCRETE_PROVIDERS[pname] || WebAIProvider;
+    return new Sub(client, account);
+  }
+
+  static create(provider, cookies, options = {}) {
+    return WebAIProvider._instantiate(provider, cookies, options);
   }
 
   static async open(provider, cookies, options = {}) {
@@ -1230,26 +1433,26 @@ class WebAIProvider extends EventEmitter {
   }
 
   async open() {
-    await this.client.open();
+    await this._client.open();
     this.emit("open", { provider: this.provider() });
   }
 
   async close() {
     for (const op of this._operations) op.cancel();
-    await this.client.close();
+    await this._client.close();
     this.emit("close", { provider: this.provider() });
   }
 
   lifecycleState() {
-    return this.client.lifecycleState();
+    return this._client.lifecycleState();
   }
 
   provider() {
-    return this.client.provider();
+    return this._client.provider();
   }
 
   hasCapability(cap) {
-    return this.client.hasCapability(cap);
+    return this._client.hasCapability?.(cap);
   }
 
   async [Symbol.asyncDispose]() {
@@ -1259,6 +1462,18 @@ class WebAIProvider extends EventEmitter {
   }
 }
 
+const ChatGPTWebAIProvider = defineChatGPTProvider(WebAIProvider);
+const ClaudeWebAIProvider = defineClaudeProvider(WebAIProvider);
+const GeminiWebAIProvider = defineGeminiProvider(WebAIProvider);
+const GrokWebAIProvider = defineGrokProvider(WebAIProvider);
+
+const CONCRETE_PROVIDERS = {
+  chatgpt: ChatGPTWebAIProvider,
+  claude: ClaudeWebAIProvider,
+  gemini: GeminiWebAIProvider,
+  grok: GrokWebAIProvider,
+};
+
 const abiVersion = () => native.abiVersion();
 const versionString = () => native.versionString();
 const cookiePolicyInfo = wrapSync((p) => native.cookiePolicyInfo(p));
@@ -1266,10 +1481,12 @@ const cookiePolicyValidate = wrapSync((p, c) => native.cookiePolicyValidate(p, c
 const parseRetryAfterMs = wrapSync((v, now) =>
   now === undefined ? native.parseRetryAfterMs(v) : native.parseRetryAfterMs(v, now)
 );
-const asBuffer = (bytes) => Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
 const lz4Compress = wrapSync((bytes) => native.lz4Compress(asBuffer(bytes)));
 const lz4Decompress = wrapSync((bytes, max) => native.lz4Decompress(asBuffer(bytes), max));
 const sentinelFnv1aUtf8 = wrapSync((s) => native.sentinelFnv1aUtf8(s));
+const markdownScanLinks = wrapSync((md, maxLinks = 100, maxLabelChars = 256) =>
+  safeParseJson(native.markdownScanLinks(String(md), maxLinks, maxLabelChars), [])
+);
 
 module.exports = {
   ProviderType,
@@ -1282,13 +1499,24 @@ module.exports = {
   AudioFormat,
   TranscriptionEventKind,
   ResearchStatus,
+  ErrorPolicy,
+  EventBus,
+  Models,
+  ChatGPTModels,
+  ClaudeModels,
+  GeminiModels,
+  GrokModels,
   Runtime,
   CancelToken,
   Account,
-  Client,
+  Audio,
   AudioStream,
   SentinelRuntime,
   WebAIProvider,
+  ChatGPTWebAIProvider,
+  ClaudeWebAIProvider,
+  GeminiWebAIProvider,
+  GrokWebAIProvider,
   Chat,
   Project,
   Message,
@@ -1308,5 +1536,7 @@ module.exports = {
   lz4Compress,
   lz4Decompress,
   sentinelFnv1aUtf8,
+  markdownScanLinks,
+  streamEvents,
   ...require("./errors"),
 };

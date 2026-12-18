@@ -14,6 +14,14 @@
       "types": "./bindings/nodejs/webaiprovider/errors.d.ts",
       "default": "./bindings/nodejs/webaiprovider/errors.js"
     },
+    "./events": {
+      "types": "./bindings/nodejs/webaiprovider/events.d.ts",
+      "default": "./bindings/nodejs/webaiprovider/events.js"
+    },
+    "./providers": {
+      "types": "./bindings/nodejs/webaiprovider/providers/index.d.ts",
+      "default": "./bindings/nodejs/webaiprovider/providers/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -25,7 +33,9 @@
     "prebuilds/",
     "bindings/nodejs/webaiprovider/*.c",
     "bindings/nodejs/webaiprovider/*.js",
-    "bindings/nodejs/webaiprovider/*.d.ts"
+    "bindings/nodejs/webaiprovider/*.d.ts",
+    "bindings/nodejs/webaiprovider/providers/*.js",
+    "bindings/nodejs/webaiprovider/providers/*.d.ts"
   ],
   "scripts": {
     "install": "node bindings/nodejs/webaiprovider/install.js",

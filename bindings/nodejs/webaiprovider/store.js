@@ -1,11 +1,29 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
+const native = require("./native");
+const { translateNativeError } = require("./errors");
 
-class MemoryCredentialStore {
-  constructor() {
-    this._entries = new Map();
+function wrapSync(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    throw translateNativeError(err);
+  }
+}
+
+function normalizeEntry(account) {
+  return {
+    provider: String(account.provider).toLowerCase(),
+    id: String(account.id),
+    name: account.name ? String(account.name) : "",
+    cookies: { ...(account.cookies || {}) },
+  };
+}
+
+class NativeCredentialStore {
+  constructor(handle) {
+    this._handle = handle;
   }
 
   _key(provider, id) {
@@ -13,109 +31,62 @@ class MemoryCredentialStore {
   }
 
   async save(account) {
-    const entry = {
-      provider: String(account.provider).toLowerCase(),
-      id: String(account.id),
-      name: account.name ? String(account.name) : "",
-      cookies: { ...(account.cookies || {}) },
-    };
-    this._entries.set(this._key(entry.provider, entry.id), entry);
+    const entry = normalizeEntry(account);
+    const key = this._key(entry.provider, entry.id);
+    wrapSync(() => native.storeSave(this._handle, key, JSON.stringify(entry)));
   }
 
   async load(provider, id) {
-    const found = this._entries.get(this._key(provider, id));
-    return found ? { ...found, cookies: { ...found.cookies } } : null;
+    const key = this._key(provider, id);
+    const raw = wrapSync(() => native.storeLoad(this._handle, key));
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    return {
+      provider: String(parsed.provider || provider).toLowerCase(),
+      id: String(parsed.id || id),
+      name: parsed.name ? String(parsed.name) : "",
+      cookies: { ...(parsed.cookies || {}) },
+    };
   }
 
   async delete(provider, id) {
-    return this._entries.delete(this._key(provider, id));
+    const key = this._key(provider, id);
+    const existed = wrapSync(() => native.storeLoad(this._handle, key)) !== null;
+    wrapSync(() => native.storeDelete(this._handle, key));
+    return existed;
   }
 
   async list(provider) {
     const filter = provider ? String(provider).toLowerCase() : null;
+    const keys = JSON.parse(wrapSync(() => native.storeListKeys(this._handle)));
     const out = [];
-    for (const item of this._entries.values()) {
-      if (!filter || item.provider === filter) {
-        out.push({ ...item, cookies: { ...item.cookies } });
-      }
+    for (const key of keys) {
+      if (filter && !key.startsWith(`${filter}:`)) continue;
+      const raw = wrapSync(() => native.storeLoad(this._handle, key));
+      if (raw === null) continue;
+      const parsed = JSON.parse(raw);
+      out.push({
+        provider: String(parsed.provider || "").toLowerCase(),
+        id: String(parsed.id || ""),
+        name: parsed.name ? String(parsed.name) : "",
+        cookies: { ...(parsed.cookies || {}) },
+      });
     }
     return out;
   }
 }
 
-class FileCredentialStore {
+class MemoryCredentialStore extends NativeCredentialStore {
+  constructor() {
+    super(wrapSync(() => native.storeCreateMemory(null)));
+  }
+}
+
+class FileCredentialStore extends NativeCredentialStore {
   constructor(filePath) {
-    this.path = path.resolve(filePath);
-  }
-
-  _readAll() {
-    if (!fs.existsSync(this.path)) return new Map();
-    const raw = fs.readFileSync(this.path, "utf8");
-    const parsed = JSON.parse(raw);
-    const map = new Map();
-    if (Array.isArray(parsed.accounts)) {
-      for (const item of parsed.accounts) {
-        if (!item || !item.provider || !item.id) continue;
-        const entry = {
-          provider: String(item.provider).toLowerCase(),
-          id: String(item.id),
-          name: item.name ? String(item.name) : "",
-          cookies: { ...(item.cookies || {}) },
-        };
-        map.set(`${entry.provider}:${entry.id}`, entry);
-      }
-    }
-    return map;
-  }
-
-  _writeAll(map) {
-    const dir = path.dirname(this.path);
-    if (dir) fs.mkdirSync(dir, { recursive: true });
-    const payload = JSON.stringify(
-      { schema_version: 1, accounts: Array.from(map.values()) },
-      null,
-      2
-    );
-    const tmp = `${this.path}.tmp`;
-    fs.writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, this.path);
-  }
-
-  async save(account) {
-    const map = this._readAll();
-    const entry = {
-      provider: String(account.provider).toLowerCase(),
-      id: String(account.id),
-      name: account.name ? String(account.name) : "",
-      cookies: { ...(account.cookies || {}) },
-    };
-    map.set(`${entry.provider}:${entry.id}`, entry);
-    this._writeAll(map);
-  }
-
-  async load(provider, id) {
-    const map = this._readAll();
-    const found = map.get(`${String(provider).toLowerCase()}:${id}`);
-    return found ? { ...found, cookies: { ...found.cookies } } : null;
-  }
-
-  async delete(provider, id) {
-    const map = this._readAll();
-    const removed = map.delete(`${String(provider).toLowerCase()}:${id}`);
-    if (removed) this._writeAll(map);
-    return removed;
-  }
-
-  async list(provider) {
-    const filter = provider ? String(provider).toLowerCase() : null;
-    const map = this._readAll();
-    const out = [];
-    for (const item of map.values()) {
-      if (!filter || item.provider === filter) {
-        out.push({ ...item, cookies: { ...item.cookies } });
-      }
-    }
-    return out;
+    const resolved = path.resolve(filePath);
+    super(wrapSync(() => native.storeCreateFile(null, resolved)));
+    this.path = resolved;
   }
 }
 

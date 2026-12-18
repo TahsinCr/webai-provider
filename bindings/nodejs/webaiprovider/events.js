@@ -30,44 +30,142 @@ const StreamEventKind = Object.freeze({
   StatusTerminal: 17,
 });
 
-const eventNames = new Map(Object.entries(StreamEventKind).map(([name, kind]) =>
-  [kind, name.replace(/([a-z])([A-Z])/g, "$1.$2").toLowerCase()]));
+const ErrorPolicy = Object.freeze({
+  ISOLATE: "isolate",
+  RAISE: "raise",
+});
 
-// Scoped delivery is independent of EventEmitter's legacy listener contract.
-// Take a snapshot before invoking user code so an unsubscribe can reenter safely.
-class SDKEvents {
+const eventNames = new Map(
+  Object.entries(StreamEventKind).map(([name, kind]) => [
+    kind,
+    name.replace(/([a-z])([A-Z])/g, "$1.$2").toLowerCase(),
+  ])
+);
+
+// Lightweight flowevent-compatible EventBus with snapshot delivery, sync predicate
+// checks, isolated/raising error policies, and one-shot subscriptions.
+class EventBus {
   #handlers = new Set();
+  #closed = false;
+  #errorPolicy;
 
-  subscribe({ name, resourceId, predicate, onError } = {}, listener) {
-    if (typeof listener !== "function" || (predicate != null && typeof predicate !== "function") ||
-        (onError != null && typeof onError !== "function")) throw new TypeError("Invalid event handler");
+  constructor({ errorPolicy = ErrorPolicy.ISOLATE } = {}) {
+    if (errorPolicy !== ErrorPolicy.ISOLATE && errorPolicy !== ErrorPolicy.RAISE) {
+      throw new TypeError("Invalid errorPolicy; expected 'isolate' or 'raise'");
+    }
+    this.#errorPolicy = errorPolicy;
+  }
+
+  get errorPolicy() {
+    return this.#errorPolicy;
+  }
+
+  subscribe(filterOrListener, maybeListener) {
+    let filter = {};
+    let listener = maybeListener;
+    if (typeof filterOrListener === "function") {
+      listener = filterOrListener;
+    } else if (filterOrListener && typeof filterOrListener === "object") {
+      filter = filterOrListener;
+    } else if (filterOrListener != null) {
+      throw new TypeError("Invalid event filter");
+    }
+
+    const { name, resourceId, predicate, onError } = filter;
+    if (
+      typeof listener !== "function" ||
+      (predicate != null && typeof predicate !== "function") ||
+      (onError != null && typeof onError !== "function")
+    ) {
+      throw new TypeError("Invalid event handler");
+    }
+    if (this.#closed) return () => false;
+
     const report = (error) => {
-      try { Promise.resolve(onError?.(error)).catch(() => {}); } catch {}
-    };
-    const handle = (event) => {
-      if ((name != null && event.name !== name) ||
-          (resourceId != null && event.resourceId !== resourceId)) return;
       try {
-        if (predicate) {
-          const match = predicate(event);
-          if (match?.then) {
-            Promise.resolve(match).catch(() => {});
-            throw new TypeError("Event predicates must be synchronous");
-          }
-          if (!match) return;
+        Promise.resolve(onError?.(error)).catch(() => {});
+      } catch {}
+    };
+
+    const handle = (event) => {
+      if (
+        (name != null && event.name !== name) ||
+        (resourceId != null && event.resourceId !== resourceId)
+      ) {
+        return;
+      }
+      if (predicate) {
+        const match = predicate(event);
+        if (match?.then) {
+          Promise.resolve(match).catch(() => {});
+          const err = new TypeError("Event predicates must be synchronous");
+          if (this.#errorPolicy === ErrorPolicy.RAISE) throw err;
+          report(err);
+          return;
         }
+        if (!match) return;
+      }
+      try {
         const result = listener(event);
         if (result?.then) Promise.resolve(result).catch(report);
-      } catch (error) { report(error); }
+      } catch (error) {
+        if (this.#errorPolicy === ErrorPolicy.RAISE) throw error;
+        report(error);
+      }
     };
+
     this.#handlers.add(handle);
     return () => this.#handlers.delete(handle);
   }
 
-  publish(name, resourceId = "", relatedId = null, stream = null) {
-    if (!this.#handlers.size) return;
-    const event = Object.freeze({ name, resourceId, relatedId, stream });
-    for (const handle of [...this.#handlers]) handle(event);
+  once(filterOrListener, maybeListener) {
+    let filter = {};
+    let listener = maybeListener;
+    if (typeof filterOrListener === "function") {
+      listener = filterOrListener;
+    } else if (filterOrListener && typeof filterOrListener === "object") {
+      filter = filterOrListener;
+    } else if (filterOrListener != null) {
+      throw new TypeError("Invalid event filter");
+    }
+    if (typeof listener !== "function") {
+      throw new TypeError("Invalid event handler");
+    }
+    let unsubscribe = () => false;
+    let fired = false;
+    unsubscribe = this.subscribe(filter, (event) => {
+      if (fired) return;
+      fired = true;
+      unsubscribe();
+      return listener(event);
+    });
+    return unsubscribe;
+  }
+
+  publish(name, resourceId = "", relatedId = null, stream = null, payload = null) {
+    if (this.#closed || !this.#handlers.size) return;
+    const envelope = Object.freeze({
+      name,
+      resourceId,
+      relatedId,
+      stream,
+      payload,
+      timestampMs: Date.now(),
+    });
+    for (const handle of [...this.#handlers]) handle(envelope);
+  }
+
+  subscriberCount() {
+    return this.#handlers.size;
+  }
+
+  clear() {
+    this.#handlers.clear();
+  }
+
+  close() {
+    this.#closed = true;
+    this.#handlers.clear();
   }
 }
 
@@ -84,4 +182,11 @@ function registerHook(hooks, hook) {
   return () => hooks.delete(hook);
 }
 
-module.exports = { SDKEvents, OperationState, StreamEventKind, registerHook, route };
+module.exports = {
+  EventBus,
+  ErrorPolicy,
+  OperationState,
+  StreamEventKind,
+  registerHook,
+  route,
+};

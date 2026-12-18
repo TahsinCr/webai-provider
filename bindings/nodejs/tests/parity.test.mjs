@@ -114,12 +114,12 @@ test("history follows one branch and binds edits, retries and project sends", as
     calls.push([opts.chatId, opts.projectId, opts.action, opts.targetMessageId, text]);
     emit({ ...event(6, "r", "ok"), metadataJson: '{"message_id":"out","user_message_id":"in"}' });
   });
-  provider.client.chats.get = async () => JSON.stringify({ id: "c", current_node: "b", mapping: {
+  provider._client.chats.get = async () => JSON.stringify({ id: "c", current_node: "b", mapping: {
     b: { parent: "a", message: { id: "r", author: { role: "assistant" }, content: { parts: ["yes"] } } },
     a: { parent: "b", message: { id: "u", author: { role: "user" }, content: { parts: ["hi"] } } },
     other: { message: { id: "hidden", author: { role: "assistant" } } },
   } });
-  provider.client.projects = {
+  provider._client.projects = {
     get: async () => '{"id":"project","name":"One"}',
     listChats: async (id) => JSON.stringify({ items: [{ id: "c", project_id: id }] }),
     update: async (id, name, instructions) => JSON.stringify({ id, name, instructions }),
@@ -145,7 +145,7 @@ test("history follows one branch and binds edits, retries and project sends", as
     ["c", undefined, 1, "u", "new"], ["c", undefined, 2, "r", ""],
     ["", "project", undefined, undefined, "start"],
   ]);
-  provider.client.chats.get = async () => '{"id":"c","messages":[{"uuid":"x","sender":"human","content":[{"text":"abc"}]}]}';
+  provider._client.chats.get = async () => '{"id":"c","messages":[{"uuid":"x","sender":"human","content":[{"text":"abc"}]}]}';
   assert.equal((await chat.responses.history())[0].text, "abc");
 });
 
@@ -158,7 +158,7 @@ test("parts, follow-up IDs, terminal failure and pre-aborted waiters", async () 
     emit(event(2, "first", "thought"));
     emit({ ...event(9, "", ""), metadataJson: '{"message_id":"reply","user_message_id":"prompt"}' });
   });
-  provider.client.chats.branch = async (chat, id) => JSON.stringify({ id: chat + "-" + id });
+  provider._client.chats.branch = async (chat, id) => JSON.stringify({ id: chat + "-" + id });
   const op = provider.chats.chat("c").ask("new");
   const first = await op.wait();
   assert.equal(first.text, "begin");
@@ -257,8 +257,8 @@ test("project aggregation paginates, enriches duplicates, drains siblings and ho
   const provider = mock();
   const calls = [];
   let active = 0, peak = 0;
-  provider.client.chats.listPage = async () => '{"items":[{"id":"a"},{"id":"shared","title":"top"}]}';
-  provider.client.projects = {
+  provider._client.chats.listPage = async () => '{"items":[{"id":"a"},{"id":"shared","title":"top"}]}';
+  provider._client.projects = {
     listPage: async (cursor) => JSON.stringify(cursor ? { projects: [{id:"q"}] }
       : { items: [{id:"p"}], next_cursor: "more" }),
     listChats: async (id, cursor) => {
@@ -280,7 +280,7 @@ test("project aggregation paginates, enriches duplicates, drains siblings and ho
   const ctrl = new AbortController();
   ctrl.abort();
   await assert.rejects(provider.chats.allWithProjects({ signal:ctrl.signal }), wp.OperationCancelledError);
-  provider.client.projects.listChats = async (id) => {
+  provider._client.projects.listChats = async (id) => {
     if (id === "p") throw Error("project failed");
     active++;
     await new Promise((resolve) => setImmediate(resolve));
@@ -289,7 +289,7 @@ test("project aggregation paginates, enriches duplicates, drains siblings and ho
   };
   await assert.rejects(provider.chats.allWithProjects(), /project failed/);
   assert.equal(active, 0);
-  provider.client.projects.listChats = async () => '{"items":[],"next_cursor":"loop"}';
+  provider._client.projects.listChats = async () => '{"items":[],"next_cursor":"loop"}';
   await assert.rejects(provider.chats.allWithProjects(), { code:"invalid_cursor" });
 });
 
@@ -310,7 +310,7 @@ test("inline and remote artifacts, normalized sources and no implicit download",
 test("research wait stops for approval and does not poll beyond its deadline", async () => {
   const provider = mock();
   const starts = [];
-  provider.client.research = {
+  provider._client.research = {
     poll: async (id, options) => {
       starts.push([id, options.chatId]);
       return starts.length === 1 ? '{"status":2}' : '{"status":"waiting_for_approval"}';
@@ -325,12 +325,12 @@ test("research wait stops for approval and does not poll beyond its deadline", a
   ctrl.abort();
   await assert.rejects(provider.research.wait(session, { signal:ctrl.signal }),wp.OperationCancelledError);
   assert.deepEqual(starts,[["s","c"],["s","c"]]);
-  provider.client.research.poll = async () => '{"session_id":"other","status":"completed"}';
+  provider._client.research.poll = async () => '{"session_id":"other","status":"completed"}';
   await assert.rejects(provider.research.wait(session), /session ID changed/);
 });
 
 test("stream queue releases on early return and drains in order before reporting failure", async () => {
-  const { streamEvents } = await import("../webaiprovider/stream.js");
+  const { streamEvents } = wp;
   let finish;
   const it = streamEvents(async (emit) => {
     emit(1);
@@ -376,7 +376,7 @@ test("partial research events keep plan IDs and stalled requests obey deadlines"
   assert.equal(session.plan.title, "Plan");
   const provider = mock();
   let signal;
-  provider.client.research = { poll: (_, options) => {
+  provider._client.research = { poll: (_, options) => {
     signal = options.signal;
     return new Promise(() => {});
   }};
@@ -403,8 +403,8 @@ test("existing send, edit and retry keep immediate dispatch and typed response r
   assert.ok(await chat.edit("u", "edit") instanceof wp.Response);
   assert.ok(await chat.retry("r") instanceof wp.Response);
   assert.deepEqual(sent, [["prompt","c",undefined,undefined], ["edit","c",1,"u"], ["","c",2,"r"]]);
-  provider.client.hasCapability = () => false;
-  provider.client.chats.listPage = async () => '[{"id":"plain"}]';
+  provider._client.hasCapability = () => false;
+  provider._client.chats.listPage = async () => '[{"id":"plain"}]';
   assert.equal((await provider.chats.allWithProjects())[0].id, "plain");
 });
 
@@ -446,13 +446,13 @@ test("array turns, analysis, fallback ID and flat file metadata through chats.ge
   const provider = mock();
   const candidate = ["rc_1", ["Reply text"]];
   candidate[37] = [[" thought "]];
-  provider.client.chats.get = async () => JSON.stringify([[[["c_1", "r_1"], null, [["Prompt text"]], [[candidate]]]]]);
+  provider._client.chats.get = async () => JSON.stringify([[[["c_1", "r_1"], null, [["Prompt text"]], [[candidate]]]]]);
   const chat = await provider.chats.get("c_1");
   assert.equal(chat.id, "c_1");
   assert.deepEqual(chat.messages.map(m => [m.id, m.text, m.channel]), [
     ["r_1:user","Prompt text",null], ["r_1:model:thoughts","thought","analysis"], ["r_1:model","Reply text","final"],
   ]);
-  provider.client.chats.get = async () => '{"messages":[{"id":12,"files":[{"file_id":"f","file_type":"text/plain"}]}]}';
+  provider._client.chats.get = async () => '{"messages":[{"id":12,"files":[{"file_id":"f","file_type":"text/plain"}]}]}';
   const [m] = await chat.responses.history();
   assert.equal(m.id, "12");
   assert.equal(m.attachments[0].mimeType, "text/plain");
@@ -475,12 +475,12 @@ test("nested sources and split Markdown references deduplicate without fetching"
 
 test("row pages, cursor, project metadata and stable resource IDs", async () => {
   const provider = mock();
-  provider.client.chats.listPage = async cursor => cursor
+  provider._client.chats.listPage = async cursor => cursor
     ? '[[null, [["c_456", "Nested Gem"]]]]' : '[null, "next-cur", [["c_123", "Gemini Chat"]]]';
   assert.deepEqual((await provider.chats.all()).map(chat => chat.id), ["c_123", "c_456"]);
   const raw = JSON.stringify({ gizmo: { id: "p", display: { name: "Project" } },
     docs: [{ uuid: "doc" }], files: [{ uuid: "doc" }, { assetId: "asset", path: "/local" }] });
-  provider.client.projects = { get: async () => raw, listAttachments: async () => raw };
+  provider._client.projects = { get: async () => raw, listAttachments: async () => raw };
   const p = await provider.projects.get("p");
   assert.equal((await p.refresh()).name, "Project");
   assert.deepEqual(p.resources.map(item => item.id), ["doc", "asset"]);
@@ -489,7 +489,7 @@ test("row pages, cursor, project metadata and stable resource IDs", async () => 
 
 test("scoped project subscriptions observe successful mutations and isolate failures", async () => {
   const api = mock();
-  api.client.projects = {
+  api._client.projects = {
     create: async () => '{"id":"p"}',
     update: async () => '{"id":"p","name":"next"}',
     delete: async () => { throw new Error("denied"); },
