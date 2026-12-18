@@ -27,7 +27,7 @@ flowchart TB
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
             PY_SDK["Python 3.10+ (webai-provider ince _core cephesi)"]
-            RS_SDK["Rust (webai-provider Senkron + AsyncClient)"]
+            RS_SDK["Rust (webai-provider Senkron + AsyncWebAIProvider)"]
             JS_SDK["Node.js 18+ (webai-provider WebAIProvider N-API + TS)"]
         end
         subgraph AuthAddons["İsteğe Bağlı Masaüstü Eklentileri (WP_BUILD_ADDONS)"]
@@ -128,11 +128,11 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 
 ## Diller Arası Yüzey Denkliği (C, Python, Rust, Node.js)
 
-**C99 ABI (`libwebaiprovider`)**; C, C++20, Rust, Node.js ve Python’daki `webaiprovider._core` hızlandırma köprüsü tarafından paylaşılan taşınabilir yerel tabandır. **Python (`webai-provider`)** SDK’sı bu tabanın üzerine ek olarak nesne yönelimli kapsamlı kaynak sınıflarını (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`) ekler.
+**C99 ABI (`libwebaiprovider`)**; C, C++20, Rust, Node.js ve Python’daki `webaiprovider._core` hızlandırma köprüsü tarafından paylaşılan taşınabilir yerel tabandır. Bu temel üzerinde dört SDK’nın tamamı birleşik ve sıkı tipli **`WebAIProvider` / `AsyncWebAIProvider`** cephelerini, somut sağlayıcı alt sınıflarını (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`), elle yazılmış statik model kataloglarını (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`, `Models`), birleşik `Audio` / `AsyncAudio` arayüzünü ve `EventBus` yapısını sunar.
 
 | Özellik Alanı | C99 ABI | Python | Rust | Node.js |
 | --- | --- | --- | --- | --- |
-| **Yaşam Döngüsü** | `wp_runtime_t` / `wp_client_t` | `WebAIProvider` | `Client` / `AsyncClient` | `WebAIProvider` |
+| **Yaşam Döngüsü** | `wp_runtime_t` / `wp_client_t` | `WebAIProvider` | `WebAIProvider` / `AsyncWebAIProvider` | `WebAIProvider` |
 | **Çerez ve Parmak İzi** | `wp_cookie_policy_*` | `fingerprint_for` | `cookie_policy_*` | `cookiePolicy*` |
 | **Akış ve İptal** | `wp_chats_send_stream` | `op.stream()` | `send()` + `ChatStream` | `chats.stream()` |
 | **Sohbet CRUD ve Dal** | `wp_chats_*` | `ChatsCollection` | `chats().*` | `chats.*` |
@@ -146,8 +146,8 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 
 #### Alana Göre API Ayrıntıları
 
-- **Runtime, Account ve Client Yaşam Döngüsü:**
-  C99 (`wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t`) · Python (`WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider`) · Rust (`Runtime`, `Account`, `Client` / `AsyncClient`, `verify_account`) · Node.js (`Runtime`, `Account`, `Client`, `WebAIProvider`, `verifyAccount`).
+- **Runtime, Account ve Provider Yaşam Döngüsü:**
+  C99 (`wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t`) · C++20 (`WebAIProvider` / `AsyncWebAIProvider`) · Python (`WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider`) · Rust (`Runtime`, `Account`, `WebAIProvider<P>` / `AsyncWebAIProvider<P>`, `verify_account`) · Node.js (`Runtime`, `Account`, `WebAIProvider<P>`, `verifyAccount`).
 - **Çerez Politikası ve SHA-256 Parmak İzi:**
   C99 (`wp_cookie_policy_*`, `wp_account_session_fingerprint`) · Python (`WebAIAccount.fingerprint_for`) · Rust (`cookie_policy_*`, `account.session_fingerprint()`) · Node.js (`cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()`).
 - **Canlı Akış, Ekler ve İşbirlikli İptal:**
@@ -214,9 +214,9 @@ Tüm rehberlerde ortak iş akışları tutarlı biçimde alt alta **C (`C99 ABI`
 - **Python (`webai-provider`):**
   - *İnce Yerel Cephe:* Hem senkron (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) hem `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) katmanları tüm protokol yürütmeyi, Sentinel PoW/VM hesaplarını, konuşmadan metne ses motorlarını, HTTP/WebSocket taşımayı ve çerez çözmeyi doğrudan derlenmiş `webaiprovider._core` ve `webaiprovider_browser_auth._native` C uzantılarına devreder; nesne modelini, tipli hataları ve `flowevent` tabanlı `EventBus` / `AsyncEventBus` yapısını bozmadan korur.
 - **Rust (`webai-provider`):**
-  Hem **senkron (`Client`, `AudioStream`)** hem de harici çalıştırıcı bağımlılığı olmadan **motordan bağımsız asenkron (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** `Send + Sync` API'leri, zincirleme builder'ları (`ChatSendBuilder` / `AsyncChatSendBuilder`), gömülü `webaiprovider::sys` modülünü ve `Result<T, WebAIError>` dönüşlerini sunar. Yalnızca standart `std::future::Future` + `std::task::Waker` ve `CancelToken` (`Drop` üzerinde anında iptal) kullandığı için `tokio`, `smol`, `async-std`, `tauri` ve tüm GUI döngülerinde `.await` doğrudan çalışır.
+  Harici crate bağımlılığı olmadan hem **senkron (`WebAIProvider<P>`, `Audio`)** hem de **motordan bağımsız asenkron A2 (`AsyncWebAIProvider<P>`, `AsyncAudio`, `AsyncMessageOperation`)** `Send + Sync` API'leri, mühürlü yetenek trait'leri (`SupportsBranch`, `SupportsMoveToProject`, `SupportsMemoryShare`, `SupportsProjects`, `SupportsWebSearch`, `SupportsImageGen`, `SupportsDeepResearch`, `SupportsAudio`), statik tipli model katalogları, bağımsız `EventBus` ve `Result<T, WebAIError>` dönüşlerini sunar. Asenkron G/Ç paylaşımlı C A2 reaktöründe (`Reactor::shared()`) çalışır ve `tokio`, `smol`, `async-std`, `tauri` ve tüm GUI döngülerinde `.await` doğrudan çalışır.
 - **Node.js (`webai-provider`):**
-  Hem alt seviye `Client` hem de üst seviye `WebAIProvider` (`EventEmitter` olayları, `AbortSignal`, `[Symbol.asyncDispose]`, `AudioStream`, `SentinelRuntime`, tipli modeller ve kimlik bilgi depoları) sunar. Tüm G/Ç işlemleri Node-API (`napi_async_work` + akışlar için `napi_threadsafe_function`) üzerinden **libuv işçi havuzunda** yürür ve V8 olay döngüsünü kilitlemez.
+  Birleşik jenerik `WebAIProvider<P>` ve somut alt sınıflar (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`), statik tipli model katalogları (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`, `Models`), bağımsız `EventBus` (`ErrorPolicy`), `AbortSignal`, `[Symbol.asyncDispose]`, C99 `inspect()` destekli `Audio`, `SentinelRuntime`, C99 tabanlı `MemoryCredentialStore` / `FileCredentialStore` (`0o600` + `O_NOFOLLOW`) ve tam TypeScript tanımları sunar. Tüm asenkron HTTP/SSE/WebSocket G/Ç işlemleri yerel **A2 harici reaktörü** (`uv_poll_init_socket` + `uv_timer_t` + `unref`'li `uv_async_t`) üzerinden doğrudan Node.js'in kendi **libuv olay döngüsünde** istek başına **sıfır ek OS thread** ile yürür.
 
 [Yukarı dön](#konu-dizini)
 

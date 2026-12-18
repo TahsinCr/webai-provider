@@ -174,52 +174,61 @@ Bloklayan kodda `ChatGPTWebAIProvider(account)` arka planda ayrı bir olay döng
 ### Rust (`webai-provider` + `webai-provider-browser-auth`)
 
 ```rust
-use webaiprovider::{Account, AsyncClient, Client, ProviderType, StreamEventKind, ToolKind};
+use webaiprovider::{
+    Account, AsyncChatGPTWebAIProvider, ChatGPTModels, ChatGPTWebAIProvider,
+    StreamEventKind, ToolKind,
+};
 use webaiprovider_browser_auth::prelude::*;
 
 // İsteğe bağlı: profilleri listeleyin (`Account::list_profiles(Some("firefox"))`)
 let _profiles = Account::list_profiles(None)?;
 
 // Bloklayan (çağıran iş parçacığı; None/None varsayılan tarayıcı & profili kullanır):
-let client = Client::from_browser(ProviderType::ChatGPT, None, None)?;
+let provider = ChatGPTWebAIProvider::from_browser(None, None)?;
 // Belirli bir tarayıcı/profil seçmek için:
-// let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), Some("default-release"))?;
-client.open()?;
-let reply = client
+// let provider = ChatGPTWebAIProvider::from_browser(Some("firefox"), Some("default-release"))?;
+provider.open()?;
+let reply = provider
     .chats()
     .send("Merhaba!")
+    .model(ChatGPTModels::GPT_6_2_AUTO)
     .tool(ToolKind::WebSearch)
     .collect()?;
 println!("{}", reply.text);
-client.close()?;
+provider.close()?;
 
-// Asenkron (çalışma zamanından bağımsız: tokio, smol, async-std, tauri vb.):
-let async_client = AsyncClient::from_browser_async(ProviderType::ChatGPT, None, None).await?;
-async_client.open().await?;
-let mut stream = async_client.chats().send("Merhaba!").stream();
+// Asenkron (çalışma zamanından bağımsız A2 reaktörü: tokio, smol, async-std, tauri vb.):
+let async_provider = AsyncChatGPTWebAIProvider::from_browser_async(None, None).await?;
+async_provider.open().await?;
+let mut stream = async_provider.chats().send("Merhaba!").stream();
 while let Some(item) = stream.next().await {
     let ev = item?;
     if ev.kind == StreamEventKind::OutputDelta { print!("{}", ev.text); }
 }
-async_client.close().await?;
+async_provider.close().await?;
 ```
 
 ### Node.js (`webai-provider` + `@webai-provider/browser-auth`)
 
 ```ts
-import { Account, ProviderType, StreamEventKind, WebAIProvider } from "webai-provider";
+import {
+  Account,
+  ChatGPTModels,
+  ChatGPTWebAIProvider,
+  StreamEventKind,
+} from "webai-provider";
 
 // İsteğe bağlı: profilleri listeleyin (`await Account.listProfiles("firefox")`)
 const _profiles = await Account.listProfiles();
 
 // Varsayılan olarak OS varsayılan tarayıcı & profilini kullanır; seçmek için `{ browser, profile }` verin:
-await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT);
-// await using provider = await WebAIProvider.fromBrowser(ProviderType.ChatGPT, {
+await using provider = await ChatGPTWebAIProvider.fromBrowser();
+// await using provider = await ChatGPTWebAIProvider.fromBrowser({
 //   browser: "firefox",
 //   profile: "default-release",
 // });
 
-for await (const ev of provider.chats.stream("Merhaba!")) {
+for await (const ev of provider.chats.stream("Merhaba!", { model: ChatGPTModels.GPT_6_2_AUTO })) {
   if (ev.kind === StreamEventKind.OutputDelta) process.stdout.write(ev.text);
 }
 ```
@@ -229,13 +238,13 @@ for await (const ev of provider.chats.stream("Merhaba!")) {
 ## Mimari
 
 - **Ortak C99 / C++20 Çekirdeği (`libwebaiprovider`):**
-  - Yerel `Runtime` (`CURLSH*` paylaşımlı bağlantı/DNS/çerez havuzu), hiyerarşik `CancelToken` (`curl_multi_wakeup()` anlık iptal), `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` ve kökene bağlı `Client` yaşam döngüsü (`Created` → `Opening` → `Open` → `Closing` → `Closed`).
-  - **ChatGPT** (SSE + C++ Sentinel VM + PoW/FNV-1a/XOR), **Claude** (SSE + organizasyon keşfi), **Gemini** (UTF-16 JSPB + anti-XSSI öneki) ve **Grok** (NDJSON) için ortak `BoundedCache` + `SingleFlight` model kataloğu, `verify_account`, `chats` CRUD (`prepare`, `edit`, `retry`, `branch`, `move_to_project`, `download_resource`), ek dosyalar (`attachments`), tam `projects` CRUD (`list_chats`, `options`, `attachments`), Derin Araştırma (`start`, `approve`, `poll`, `cancel`) ve birleşik konuşmadan metne ses motorları (`audio.open_stream`, `transcribe`, `transcribe_stream`, `limits`).
-  - Bağımsız artımlı `SseDecoder` ve `JspbDecoder`, sınırlı `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, kökene sabitlenmiş HTTP ve WebSocket taşıma katmanı (`wp_transport_*`, RFC 6455 ham yedekli `wp_ws_*`), `SentinelRuntime` ile takılabilir `wp_allocator_t` / `wp_transport_vtable_t`.
+  - Bloklamayan yerel **A2 reaktörü** (`wp_reactor_*`, `libcurl` multi socket/timer geri çağrıları), birleşik akış motoru (`wp_operation_*`, gözlemci tekrarı ve `CURLPAUSE_RECV` geri basınç), atomik C99 kimlik bilgisi deposu (`wp_store_*`, `0o600` + `O_NOFOLLOW`), hiyerarşik `CancelToken`, `Account` + `CookiePolicy` + SHA-256 `session_fingerprint` ve kökene bağlı istemci yaşam döngüsü (`Created` → `Opening` → `Open` → `Closing` → `Closed`).
+  - **ChatGPT** (SSE + C++ Sentinel VM + PoW/FNV-1a/XOR), **Claude** (SSE + organizasyon keşfi), **Gemini** (UTF-16 JSPB + anti-XSSI öneki) ve **Grok** (NDJSON) için ortak `BoundedCache` + `SingleFlight` model kataloğu, `verify_account`, `chats` CRUD (`prepare`, `edit`, `retry`, `branch`, `move_to_project`, `download_resource`), ek dosyalar (`attachments`), tam `projects` CRUD (`list_chats`, `options`, `memory_share`, `attachments`), Derin Araştırma (`start`, `approve`, `poll`, `cancel`) ve birleşik konuşmadan metne ses motorları (`audio_open_stream`, `transcribe`, `transcribe_stream`, `inspect`, `limits`).
+  - Bağımsız artımlı `SseDecoder` ve `JspbDecoder`, sınırlı `lz4_compress` / `lz4_decompress`, HTTP `parse_retry_after_ms`, Markdown/kaynak/artifakt/dosya çıkarıcıları (`details.h`), kökene sabitlenmiş HTTP ve WebSocket taşıma katmanı (`wp_transport_*`, RFC 6455 ham yedekli `wp_ws_*`), `SentinelRuntime` ile takılabilir `wp_allocator_t` / `wp_transport_vtable_t`.
 - **İsteğe Bağlı `browser-auth` Masaüstü Eklentileri:**
   - C, Python, Rust ve Node.js'te profil keşfi (`list_profiles`), Chromium `Local State` ve Firefox SQLite anlık görüntü çerez çıkarma (`extract_cookies`, `extract_cookies_from_profile`), canlı loopback CDP çerez yakalama (`cdp_extract_cookies`) ve etkileşimli tarayıcı girişi (`login_interactive`).
-- **İdiyomatik Dil SDK'ları (`Python`, `Rust`, `Node.js`):**
-  - Yalnızca `libwebaiprovider` üzerinde çalışan ince ve tekrarsız dil cepheleri; **C/C++20**, **Python** (senkron/`asyncio` OOP API + `flowevent` `EventBus`), **Rust** (`Client` / runtime-bağımsız `AsyncClient` + `AudioStream`) ve **Node.js** (`WebAIProvider`, `EventEmitter`, `AbortSignal`, `Symbol.asyncDispose`, `AudioStream`, TypeScript) genelinde tam özellik eşitliği sunar.
+- **İdiyomatik Dil SDK'ları (`C++20`, `Python`, `Rust`, `Node.js`):**
+  - İnce ve sıkı tipli `WebAIProvider` / `AsyncWebAIProvider` cepheleri, somut sağlayıcı alt sınıfları (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`), elle yazılmış statik model/effort katalogları (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`, `Models`), birleşik `Audio` / `AsyncAudio` ve `EventBus` (Python'da `flowevent`; C++20, Rust ve Node.js'te sıfır bağımlılıklı `flowevent` uyumlu `EventBus`). Asenkron I/O her dilin kendi reaktöründe (Python `asyncio`, Node.js `libuv`, Rust paylaşımlı C reaktörü) istek başına thread açmadan çalışır.
 
 Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma Katmanı ve Hatalar][events-docs] belgelerine bakın.
 

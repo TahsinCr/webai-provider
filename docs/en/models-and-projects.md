@@ -76,7 +76,7 @@ let mut send_opts = ChatSendOptions::default();
 send_opts.model = Some("gpt-5");
 send_opts.effort = Some("high");
 
-// Async (`AsyncClient`) — identical signature with `.await`:
+// Async (`AsyncWebAIProvider<P>`) — identical signature with `.await`:
 // let models_json = async_client.models().list(false).await?;
 // let async_opts = AsyncChatSendOptions::from(&send_opts);
 ```
@@ -163,7 +163,7 @@ for proj in provider.projects.list(limit=20):
 
 ```rust
 let projects_json = client.projects().list_page(None, 20)?;
-// Or async (`AsyncClient`):
+// Or async (`AsyncWebAIProvider<P>`):
 // let projects_json = async_client.projects().list_page(None, 20).await?;
 println!("Projects: {projects_json}");
 ```
@@ -243,7 +243,7 @@ with GeminiWebAIProvider(account) as provider:
 Project CRUD, project options, listing chats inside a project, and project attachments are also native across C, Rust, and Node.js:
 
 - **C (`C99 ABI`):** `wp_projects_{list_page,list_chats,options,get,create,update,delete}` and `wp_projects_attachments_{list,upload,delete}`
-- **Rust (`webai-provider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (both sync `Client` and `AsyncClient`)
+- **Rust (`webai-provider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (both sync `WebAIProvider<P>` and `AsyncWebAIProvider<P>`)
 - **Node.js (`webai-provider`):** `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` and `project.listChats()` / `project.attachments.*`
 
 [Back to top](#contents)

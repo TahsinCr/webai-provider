@@ -185,7 +185,7 @@ async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
 ### Rust ve Node.js İstemci Transport Yapılandırması
 
 - **Rust (`ClientOptions`):** `origin_override`, `allow_private_ips` (`false`), `verify_tls` (`true`), `connect_timeout_ms`, `read_timeout_ms`, `proxy_url`.
-- **Node.js (`new Client(runtime, account, options)`):** `originOverride`, `allowPrivateIps` (`false`), `verifyTls` (`true`), `connectTimeoutMs`, `readTimeoutMs`.
+- **Node.js (`WebAIProvider.create(provider, cookies, options)`):** `originOverride`, `allowPrivateIps` (`false`), `verifyTls` (`true`), `connectTimeoutMs`, `readTimeoutMs`, `proxyUrl`.
 
 [Yukarı dön](#konu-dizini)
 

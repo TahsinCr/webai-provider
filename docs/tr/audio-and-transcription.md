@@ -45,7 +45,7 @@ print(limits.formats, limits.default_sample_rate, limits.max_duration_seconds, l
 
 ```rust
 let limits = client.audio().limits_info()?;
-// Veya asenkron (`AsyncClient`):
+// Veya asenkron (`AsyncWebAIProvider<P>`):
 // let limits = async_client.audio().limits_info().await?;
 println!("Biçimler: {:?}, varsayılan hız: {}", limits.supported_formats, limits.default_sample_rate);
 ```

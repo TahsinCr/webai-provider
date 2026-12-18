@@ -27,7 +27,7 @@ flowchart TB
             direction TB
             C_SDK["C / C++20 (webaiprovider.h / .hpp)"]
             PY_SDK["Python 3.10+ (webai-provider thin facade over _core)"]
-            RS_SDK["Rust (webai-provider Sync + AsyncClient)"]
+            RS_SDK["Rust (webai-provider Sync + AsyncWebAIProvider)"]
             JS_SDK["Node.js 18+ (webai-provider WebAIProvider N-API + TS)"]
         end
         subgraph AuthAddons["Optional Desktop Add-ons (WP_BUILD_ADDONS)"]
@@ -128,11 +128,11 @@ Throughout every chapter, shared workflows are presented side-by-side in consist
 
 ## Surface Parity Across Languages (C, Python, Rust, Node.js)
 
-The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, the **Python (`webai-provider`) SDK** additionally provides a rich object-oriented resource model (`Chat`, `Message`, `Response`, `Project`, `AudioCollection`, `EventBus`, `OperationHooks`).
+The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared identically by C, C++20, Rust, Node.js, and the `webaiprovider._core` CPython acceleration bridge. On top of that foundation, all four SDKs provide unified, strictly typed **`WebAIProvider` / `AsyncWebAIProvider`** facades, concrete provider subclasses (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`), static typed model catalogs (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`, `Models`), unified `Audio` / `AsyncAudio`, and `EventBus`.
 
 | Feature Area | C99 ABI | Python | Rust | Node.js |
 | --- | --- | --- | --- | --- |
-| **Lifecycle** | `wp_runtime_t` / `wp_client_t` | `WebAIProvider` | `Client` / `AsyncClient` | `WebAIProvider` |
+| **Lifecycle** | `wp_runtime_t` / `wp_client_t` | `WebAIProvider` | `WebAIProvider` / `AsyncWebAIProvider` | `WebAIProvider` |
 | **Cookies & FP** | `wp_cookie_policy_*` | `fingerprint_for` | `cookie_policy_*` | `cookiePolicy*` |
 | **Streaming & Cancel** | `wp_chats_send_stream` | `op.stream()` | `send()` + `ChatStream` | `chats.stream()` |
 | **Chat CRUD & Branch** | `wp_chats_*` | `ChatsCollection` | `chats().*` | `chats.*` |
@@ -147,7 +147,7 @@ The **C99 ABI (`libwebaiprovider`)** defines the portable native baseline shared
 #### API Surface Details by Area
 
 - **Lifecycle:**
-  C99 (`wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t`) · Python (`WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider`) · Rust (`Runtime`, `Account`, `Client` / `AsyncClient`, `verify_account`) · Node.js (`Runtime`, `Account`, `Client`, `WebAIProvider`, `verifyAccount`).
+  C99 (`wp_runtime_t`, `wp_account_t`, `wp_account_verify`, `wp_client_t`) · C++20 (`WebAIProvider` / `AsyncWebAIProvider`) · Python (`WebAIAccount`, `WebAIProvider` / `AsyncWebAIProvider`) · Rust (`Runtime`, `Account`, `WebAIProvider<P>` / `AsyncWebAIProvider<P>`, `verify_account`) · Node.js (`Runtime`, `Account`, `WebAIProvider<P>`, `verifyAccount`).
 - **Cookies & Fingerprint:**
   C99 (`wp_cookie_policy_*`, `wp_account_session_fingerprint`) · Python (`WebAIAccount.fingerprint_for`) · Rust (`cookie_policy_*`, `account.session_fingerprint()`) · Node.js (`cookiePolicyInfo`, `cookiePolicyValidate`, `account.sessionFingerprint()`).
 - **Streaming, Attachments & Cancellation:**
@@ -216,9 +216,9 @@ Pick the binding and concurrency style that fits your host application:
 - **Python (`webai-provider`):**
   - *Thin Native Facade:* Both blocking (`WebAIProvider`, `ChatGPTWebAIProvider`, ...) and `asyncio` (`AsyncWebAIProvider`, `AsyncChatGPTWebAIProvider`, ...) interfaces delegate all protocol execution, Sentinel PoW/VM, speech-to-text engines, HTTP/WebSocket transport, and decryption directly to the compiled `webaiprovider._core` and `webaiprovider_browser_auth._native` C extensions while preserving Python's full object model, typed exceptions, and `flowevent`-backed `EventBus` / `AsyncEventBus`.
 - **Rust (`webai-provider`):**
-  Provides **both synchronous (`Client`, `AudioStream`) and runtime-agnostic asynchronous (`AsyncClient`, `AsyncAudioStream`, `ChatStream`)** thread-safe (`Send + Sync`) APIs with zero external async-runtime dependencies (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), fluent builders (`ChatSendBuilder` / `AsyncChatSendBuilder`), bundled `webaiprovider::sys`, and `Result<T, WebAIError>`. Because async futures depend only on `std`, `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops.
+  Provides **both synchronous (`WebAIProvider<P>`, `Audio`) and runtime-agnostic A2 asynchronous (`AsyncWebAIProvider<P>`, `AsyncAudio`, `AsyncMessageOperation`)** thread-safe (`Send + Sync`) APIs with zero external crates (`std::future::Future` + `std::task::Waker` + `Drop` cancellation via `CancelToken`), sealed capability traits (`SupportsBranch`, `SupportsMoveToProject`, `SupportsMemoryShare`, `SupportsProjects`, `SupportsWebSearch`, `SupportsImageGen`, `SupportsDeepResearch`, `SupportsAudio`), static typed model catalogs, standalone `EventBus`, and `Result<T, WebAIError>`. Async I/O runs on the shared C A2 reactor (`Reactor::shared()`) and `.await` works identically across `tokio`, `smol`, `async-std`, `futures`, `tauri`, and custom GUI event loops.
 - **Node.js (`webai-provider`):**
-  Exposes both low-level `Client` and high-level `WebAIProvider` (`EventEmitter` hooks, `AbortSignal`, `[Symbol.asyncDispose]`, `AudioStream`, `SentinelRuntime`, typed models, and credential stores). All native I/O executes asynchronously on Node's **libuv worker pool** via Node-API (`napi_async_work` + `napi_threadsafe_function` for chat and audio streams), keeping V8 completely non-blocking.
+  Exposes unified generic `WebAIProvider<P>` and concrete subclasses (`ChatGPTWebAIProvider`, `ClaudeWebAIProvider`, `GeminiWebAIProvider`, `GrokWebAIProvider`) with static typed model catalogs (`ChatGPTModels`, `ClaudeModels`, `GeminiModels`, `GrokModels`, `Models`), standalone `EventBus` (`ErrorPolicy`), `AbortSignal`, `[Symbol.asyncDispose]`, `Audio` (with C99 `inspect()`), `SentinelRuntime`, C99-backed `MemoryCredentialStore` / `FileCredentialStore` (`0o600` + `O_NOFOLLOW`), and full TypeScript definitions. All async HTTP/SSE/WebSocket I/O runs directly on Node's own **libuv event loop** via the native **A2 external reactor** (`uv_poll_init_socket` + `uv_timer_t` + unref'd `uv_async_t`) with **zero extra OS threads per request**.
 
 [Back to top](#contents)
 

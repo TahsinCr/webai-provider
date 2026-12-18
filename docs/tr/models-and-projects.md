@@ -74,7 +74,7 @@ let mut send_opts = ChatSendOptions::default();
 send_opts.model = Some("gpt-5");
 send_opts.effort = Some("high");
 
-// Asenkron (`AsyncClient`) — `.await` dışında aynı imza:
+// Asenkron (`AsyncWebAIProvider<P>`) — `.await` dışında aynı imza:
 // let models_json = async_client.models().list(false).await?;
 // let async_opts = AsyncChatSendOptions::from(&send_opts);
 ```
@@ -156,7 +156,7 @@ for proj in provider.projects.list(limit=20):
 
 ```rust
 let projects_json = client.projects().list_page(None, 20)?;
-// Veya asenkron (`AsyncClient`):
+// Veya asenkron (`AsyncWebAIProvider<P>`):
 // let projects_json = async_client.projects().list_page(None, 20).await?;
 println!("Projeler: {projects_json}");
 ```
@@ -214,7 +214,7 @@ with ClaudeWebAIProvider(account) as provider:
 Proje CRUD, proje seçenekleri, projedeki sohbetleri listeleme ve proje ekleri C, Rust ve Node.js katmanlarında da doğrudan sunulur:
 
 - **C (`C99 ABI`):** `wp_projects_{list_page,list_chats,options,get,create,update,delete}` ve `wp_projects_attachments_{list,upload,delete}`
-- **Rust (`webai-provider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (senkron `Client` ve `AsyncClient`)
+- **Rust (`webai-provider`):** `projects().{list_projects,list_chats,options,get,create,update,delete,list_attachments,upload_attachment,delete_attachment}` (senkron `WebAIProvider<P>` ve `AsyncWebAIProvider<P>`)
 - **Node.js (`webai-provider`):** `provider.projects.{list,listChats,options,get,create,update,delete,listAttachments,uploadAttachment,deleteAttachment}` ile `project.listChats()` / `project.attachments.*`
 
 [Yukarı dön](#konu-dizini)

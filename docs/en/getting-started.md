@@ -230,28 +230,24 @@ fn main() -> webaiprovider::Result<()> {
         &[("__Secure-next-auth.session-token", "<your-token>")],
     )?;
 
-    let mut client = Client::create(&rt, &account)?;
-    client.open()?;
+    let provider = ChatGPTWebAIProvider::create(account, Default::default())?;
+    provider.open()?;
 
-    let opts = ChatSendOptions::default();
-    let timing = client.chats().send_stream("Hello! Briefly introduce yourself.", &opts, |ev| {
-        if ev.kind == StreamEventKind::OutputDelta {
-            print!("{}", ev.text);
-        }
-        true // true = continue streaming; false = abort (ErrorKind::Cancelled)
-    })?;
-
-    println!("\nCompleted in {:.1} ms", timing.total_ms);
-    client.close()?;
+    let reply = provider
+        .chats()
+        .send("Hello! Briefly introduce yourself.")
+        .collect()?;
+    println!("{}", reply.text);
+    provider.close()?;
     Ok(())
 }
 ```
 
-Asynchronous, runtime-agnostic (`AsyncClient` — works identically in `tokio`, `smol`, `async-std`, `tauri`, etc., with zero crates.io async-runtime dependencies):
+Asynchronous, runtime-agnostic (`AsyncWebAIProvider` / `AsyncChatGPTWebAIProvider` — runs on the shared C A2 reactor and works identically in `tokio`, `smol`, `async-std`, `tauri`, etc., with zero external crates):
 
 ```rust
 use webaiprovider::{
-    Account, AsyncChatSendOptions, AsyncClient, ProviderType, Runtime, StreamEventKind,
+    Account, AsyncChatGPTWebAIProvider, ChatGPTModels, ProviderType, Runtime, StreamEventKind,
 };
 
 async fn run() -> webaiprovider::Result<()> {
@@ -262,12 +258,14 @@ async fn run() -> webaiprovider::Result<()> {
         &[("__Secure-next-auth.session-token", "<your-token>")],
     )?;
 
-    let client = AsyncClient::create(&rt, &account)?;
-    client.open().await?;
+    let provider = AsyncChatGPTWebAIProvider::create(account, Default::default())?;
+    provider.open().await?;
 
-    let mut stream = client
+    let mut stream = provider
         .chats()
-        .stream("Hello! Briefly introduce yourself.", &AsyncChatSendOptions::default());
+        .send("Hello! Briefly introduce yourself.")
+        .model(ChatGPTModels::GPT_6_2_AUTO)
+        .stream();
     while let Some(item) = stream.next().await {
         let ev = item?;
         if ev.kind == StreamEventKind::OutputDelta {
@@ -275,7 +273,7 @@ async fn run() -> webaiprovider::Result<()> {
         }
     }
 
-    client.close().await?;
+    provider.close().await?;
     Ok(())
 }
 ```
@@ -283,26 +281,17 @@ async fn run() -> webaiprovider::Result<()> {
 ### 4. Node.js (`webai-provider`)
 
 ```js
-import { Account, Client, ProviderType, Runtime, StreamEventKind } from "webai-provider";
+import { ChatGPTModels, ChatGPTWebAIProvider, StreamEventKind } from "webai-provider";
 
-const runtime = new Runtime(0);
-const account = new Account(
-  runtime,
-  ProviderType.ChatGPT,
-  { "__Secure-next-auth.session-token": "<your-token>" },
-  { id: "personal" }
-);
-
-const client = new Client(runtime, account);
-await client.open();
-try {
-  for await (const ev of client.chats.stream("Hello! Briefly introduce yourself.")) {
-    if (ev.kind === StreamEventKind.OutputDelta) {
-      process.stdout.write(ev.text);
-    }
+await using provider = await ChatGPTWebAIProvider.open({
+  "__Secure-next-auth.session-token": "<your-token>",
+});
+for await (const ev of provider.chats.stream("Hello! Briefly introduce yourself.", {
+  model: ChatGPTModels.GPT_6_2_AUTO,
+})) {
+  if (ev.kind === StreamEventKind.OutputDelta) {
+    process.stdout.write(ev.text);
   }
-} finally {
-  await client.close();
 }
 ```
 
@@ -408,16 +397,16 @@ except ProfileKeyringError:
 use webaiprovider::{Account, ProviderType};
 use webaiprovider_browser_auth::prelude::*;
 
-// One-line Account / Client / AsyncClient directly via BrowserAuth traits:
+// One-line Account / WebAIProvider / AsyncWebAIProvider directly via BrowserAuth traits:
 let account = Account::from_browser(ProviderType::ChatGPT, Some("firefox"), None)?;
-let client = Client::from_browser(ProviderType::ChatGPT, Some("firefox"), None)?;
+let provider = ChatGPTWebAIProvider::from_browser(Some("firefox"), None)?;
 
-// Async (runtime-agnostic):
+// Async (runtime-agnostic A2 reactor):
 // let account = Account::from_browser_async(ProviderType::ChatGPT, Some("firefox"), None).await?;
-// let async_client = AsyncClient::from_browser_async(ProviderType::ChatGPT, Some("firefox"), None).await?;
+// let async_provider = AsyncChatGPTWebAIProvider::from_browser_async(Some("firefox"), None).await?;
 ```
 
-Also available: `extract_cookies`, `extract_cookies_from_profile`, `list_profiles`, `default_browser`, `from_cdp`, `from_login`, and `Account::from_store` / `Client::from_store` / `AsyncClient::from_store`.
+Also available: `extract_cookies`, `extract_cookies_from_profile`, `list_profiles`, `default_browser`, `from_cdp`, `from_login`, and `Account::from_store` / `WebAIProvider::from_store` / `AsyncWebAIProvider::from_store`.
 
 #### 4. Node.js (`webai-provider` & `@webai-provider/browser-auth`)
 
@@ -452,9 +441,9 @@ When Chromium encrypts cookies on disk (such as Windows v20 App-Bound Encryption
   use webaiprovider_browser_auth::prelude::*;
 
   let acc = Account::from_cdp(ProviderType::ChatGPT, "http://127.0.0.1:9222", 10_000, None)?;
-  let client = Client::from_login(ProviderType::ChatGPT, Some("chrome"), None, 120_000, false)?;
-  // Async (runtime-agnostic):
-  // let async_client = AsyncClient::from_login_async(ProviderType::ChatGPT, Some("chrome"), None, 120_000, false).await?;
+  let provider = ChatGPTWebAIProvider::from_login(Some("chrome"), None, 120_000, false)?;
+  // Async (runtime-agnostic A2 reactor):
+  // let async_provider = AsyncChatGPTWebAIProvider::from_login_async(Some("chrome"), None, 120_000, false).await?;
   ```
 - **Node.js (`webai-provider` & `@webai-provider/browser-auth`):**
   ```js

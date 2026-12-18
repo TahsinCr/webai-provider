@@ -131,7 +131,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 - **Sync:** `list_profiles(Option<&str>)`, `extract_cookies(ProviderType, Option<&str>, Option<&str>)`, `extract_cookies_from_profile(ProviderType, &str, &str, Option<&str>)`, `cdp_extract_cookies(&Runtime, ProviderType, &str, u32, Option<&CancelToken>)`, `login_interactive(&Runtime, ProviderType, Option<&str>, Option<&str>, u32, bool, Option<&CancelToken>)`
 - Extension traits (`use webaiprovider_browser_auth::prelude::*;`):
   - `BrowserAccountExt` on `Account`: `default_browser()`, `from_browser`, `from_browser_with_runtime`, `from_cdp`, `from_login` (plus `_async` variants)
-  - `BrowserClientExt` on `Client` & `AsyncClient` + `BrowserAsyncClientExt`: `from_browser`, `from_cdp`, `from_login`, `from_*_async` (alongside core `Account::{from_shared_cookies,from_store,from_file}`)
+  - `BrowserProviderExt` on `WebAIProvider<P>` & `BrowserAsyncProviderExt` on `AsyncWebAIProvider<P>`: `from_browser`, `from_cdp`, `from_login`, `from_*_async` (alongside core `Account::{from_shared_cookies,from_store,from_file}`)
 
 ### 4. Node.js (`@webai-provider/browser-auth`)
 
@@ -178,12 +178,12 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ### 3. Rust (`webai-provider`)
 
-- **Sync (`Client` — `Send + Sync`):** `ClientOptions`, `Client::create(&rt, &account)`, `Client::create_with_options`, `open(&mut self)`, `close(&mut self)`, `into_async(self)`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, sub-views `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
-- **Async (`AsyncClient` — `Clone + Send + Sync + 'static`, runtime-agnostic):** `AsyncClient::create(&rt, &account)`, `AsyncClient::create_with_options`, `AsyncClient::from_client`, `open(&self).await`, `close(&self).await`, `sync_client()`, `into_sync(self)`, sub-views returning `'static` futures / `ChatStream`: `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
+- **Sync (`WebAIProvider<P>` — `Send + Sync`):** `ProviderOptions`, `WebAIProvider::create(account, opts)`, `ChatGPTWebAIProvider` / `ClaudeWebAIProvider` / `GeminiWebAIProvider` / `GrokWebAIProvider`, `open()`, `close()`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, sub-views `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
+- **Async (`AsyncWebAIProvider<P>` — `Clone + Send + Sync + 'static`, runtime-agnostic A2 reactor):** `AsyncWebAIProvider::create(account, opts)`, `AsyncChatGPTWebAIProvider` / `AsyncClaudeWebAIProvider` / `AsyncGeminiWebAIProvider` / `AsyncGrokWebAIProvider`, `open().await`, `close().await`, sub-views returning `'static` futures / `AsyncMessageOperation`: `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
 
 ### 4. Node.js (`webai-provider`)
 
-- `new Client(runtime, account, options?: { originOverride?, allowPrivateIps?, verifyTls?, connectTimeoutMs?, readTimeoutMs? })`
+- `WebAIProvider.create(provider, cookies, options?)` / `WebAIProvider.open(...)` / `ChatGPTWebAIProvider` / `ClaudeWebAIProvider` / `GeminiWebAIProvider` / `GrokWebAIProvider` (public `Client` removed)
 - `await client.open()` · `await client.close()`
 - `lifecycleState()` · `provider()` · `hasCapability(cap)`
 - Sub-views: `.chats`, `.models`, `.projects`, `.audio`, `.research`
@@ -222,8 +222,8 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 
 ### 3. Rust (`webai-provider`)
 
-- **Sync:** `Client::from_cookies`, `verify_account()`, `ChatSendOptions<'a>` + `ChatSendBuilder` (`model`, `effort`, `tool`, `tool_timeout_ms`, `temporary`, `project_id`, `attachment`, `attachments`), `client.chats()` (`prepare`, `send`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
-- **Async (runtime-agnostic):** `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()`:
+- **Sync:** `WebAIProvider::from_cookies`, `verify_account()`, `ChatSendOptions`, `provider.chats()` (`prepare`, `send`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `ChatHandle`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+- **Async (runtime-agnostic A2 reactor):** `AsyncWebAIProvider::from_cookies`, `verify_account().await`, `async_provider.chats()`:
   - `stream(prompt, &AsyncChatSendOptions) -> ChatStream` (`next().await`, `collect_text().await`, `finish().await`, `try_next()`, `cancel()`, `timing()`, auto-cancels on `Drop`)
   - `prepare`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`
 
@@ -243,7 +243,7 @@ All desktop browser extraction functions are cleanly isolated outside core for m
 The examples take an open client or provider. Each operation sends once, on first use. Replacing one output or thinking part leaves its siblings in first-seen order. Nonempty parts in each channel are joined with a newline. The original events and timing remain available.
 
 ```rust
-use webaiprovider::{AsyncClient, Client, Result, StreamEventKind};
+use webaiprovider::{AsyncWebAIProvider, Result, StreamEventKind, WebAIProvider};
 
 fn blocking(client: &Client) -> Result<()> {
     let chat = client.chats().chat("chat-id");
@@ -253,7 +253,7 @@ fn blocking(client: &Client) -> Result<()> {
     Ok(())
 }
 
-async fn asynchronous(client: &AsyncClient) -> Result<()> {
+async fn asynchronous(client: &AsyncWebAIProvider) -> Result<()> {
     let project = client.projects().project("project-id");
     let op = project.ask("Summarize")?;
     let first = op.wait_for_timeout(
@@ -463,7 +463,7 @@ fn watch_project(client: &Client, id: String) -> Subscription {
 
 - **C (`C99 ABI`):** `wp_audio_format_t`, `wp_transcription_event_kind_t`, `wp_audio_config_t`, `wp_transcription_event_t`, `wp_audio_{limits,open_stream,stream_push,stream_finish,stream_cancel,stream_destroy,transcribe,transcribe_stream}`
 - **Python (`webai-provider`):**
-  - `provider.audio` (`AudioCollection` / `AsyncAudioCollection`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
+  - `provider.audio` (`Audio` / `AsyncAudio`): `limits`, `inspect()`, `validate()`, `transcribe()`, `transcribe_stream()`, `session()`
   - Types: `AudioFormat`, `AudioSource`, `AudioLimits`, `AudioInfo`, `TranscriptionEvent`, `TranscriptionEventType`, `TranscriptionResult`, `TranscriptionSession`, `AsyncTranscriptionSession`
 - **Rust (`webai-provider`):** `AudioFormat`, `AudioConfig`, `AudioLimits`, `TranscriptionEventKind`, `TranscriptionEvent`, `TranscriptionResult`, `AudioStream`, `AsyncAudioStream`, `audio().{limits,limits_info,open_stream,transcribe,transcribe_stream}`
 - **Node.js (`webai-provider`):** `AudioFormat`, `TranscriptionEventKind`, `AudioStream`, `provider.audio.{limits,openStream,transcribe,transcribeStream}`

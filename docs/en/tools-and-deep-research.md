@@ -90,7 +90,7 @@ client.chats().send_stream("Summarize WASI 0.2 with citations.", &opts, |ev| {
 })?;
 client.research().cancel("<session_id>")?;
 
-// Async (`AsyncClient`) — `From<&ChatSendOptions>` preserves `tool`, `temporary`, and `cancel_token`:
+// Async (`AsyncWebAIProvider<P>`) — preserves `tool`, `temporary`, and `cancel_token`:
 // let mut stream = async_client.chats().stream("Summarize WASI 0.2.", &AsyncChatSendOptions::from(&opts));
 // while let Some(ev) = stream.next().await { ... }
 // async_client.research().cancel("<session_id>").await?;

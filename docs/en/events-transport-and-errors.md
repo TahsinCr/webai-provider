@@ -200,7 +200,7 @@ async with AsyncClaudeWebAIProvider(account, transport=transport) as provider:
 In Rust (`ClientOptions`) and Node.js (`Client` options), configure transport policies directly when creating a `Client`:
 
 - **Rust (`ClientOptions`):** `origin_override`, `allow_private_ips` (`false`), `verify_tls` (`true`), `connect_timeout_ms`, `read_timeout_ms`, `proxy_url`.
-- **Node.js (`new Client(runtime, account, options)`):** `originOverride`, `allowPrivateIps` (`false`), `verifyTls` (`true`), `connectTimeoutMs`, `readTimeoutMs`.
+- **Node.js (`WebAIProvider.create(provider, cookies, options)`):** `originOverride`, `allowPrivateIps` (`false`), `verifyTls` (`true`), `connectTimeoutMs`, `readTimeoutMs`, `proxyUrl`.
 
 [Back to top](#contents)
 

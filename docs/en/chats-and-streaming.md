@@ -128,11 +128,11 @@ asyncio.run(main())
 
 ### 3. Rust (`webai-provider`)
 
-Sync (`Client`) and runtime-agnostic async (`AsyncClient` / `ChatStream`, where dropping `ChatStream` early automatically triggers `CancelToken::cancel()`):
+Sync (`WebAIProvider<P>`) and runtime-agnostic async (`AsyncWebAIProvider<P>` / `AsyncMessageOperation`, running on the shared C A2 reactor):
 
 ```rust
 use webaiprovider::{
-    AsyncChatSendOptions, AsyncClient, ChatSendOptions, Client, StreamEventKind, ToolKind,
+    AsyncWebAIProvider, StreamEventKind, ToolKind, WebAIProvider,
 };
 
 pub fn run_stream(client: &Client) -> webaiprovider::Result<()> {
@@ -160,7 +160,7 @@ pub fn run_stream(client: &Client) -> webaiprovider::Result<()> {
     Ok(())
 }
 
-pub async fn run_stream_async(client: &AsyncClient) -> webaiprovider::Result<()> {
+pub async fn run_stream_async(provider: &AsyncWebAIProvider) -> webaiprovider::Result<()> {
     let opts = AsyncChatSendOptions {
         model: Some("gpt-5".to_string()),
         temporary: true,
@@ -326,7 +326,7 @@ await chat.delete()
 
 ### 3. Rust (`webai-provider`)
 
-Sync (`Client`) — and identical methods on `AsyncClient` simply with `.await`:
+Sync (`WebAIProvider<P>`) — and identical methods on `AsyncWebAIProvider<P>` simply with `.await`:
 
 ```rust
 let page_json = client.chats().list_page(None, 20)?;
@@ -335,7 +335,7 @@ client.chats().rename("<chat_id>", "Renamed Chat")?;
 let branched_json = client.chats().branch("<chat_id>", "<message_id>")?;
 client.chats().delete("<chat_id>")?;
 
-// Async equivalent (`AsyncClient`):
+// Async equivalent (`AsyncWebAIProvider<P>`):
 // let page_json = async_client.chats().list_page(None, 20).await?;
 // let chat_json = async_client.chats().get("<chat_id>").await?;
 // async_client.chats().rename("<chat_id>", "Renamed Chat").await?;

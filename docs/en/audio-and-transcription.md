@@ -47,7 +47,7 @@ print(limits.formats, limits.default_sample_rate, limits.max_duration_seconds, l
 
 ```rust
 let limits = client.audio().limits_info()?;
-// Or async (`AsyncClient`):
+// Or async (`AsyncWebAIProvider<P>`):
 // let limits = async_client.audio().limits_info().await?;
 println!("Formats: {:?}, default rate: {}", limits.supported_formats, limits.default_sample_rate);
 ```

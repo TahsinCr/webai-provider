@@ -129,11 +129,11 @@ asyncio.run(main())
 
 ### 3. Rust (`webai-provider`)
 
-Senkron (`Client`) ve motordan bağımsız asenkron (`AsyncClient` / `ChatStream` — erken `drop` veya `cancel()` soketi anında iptal eder):
+Senkron (`WebAIProvider<P>`) ve motordan bağımsız asenkron (`AsyncWebAIProvider<P>` / `AsyncMessageOperation`, paylaşımlı C A2 reaktörü üzerinde):
 
 ```rust
 use webaiprovider::{
-    AsyncChatSendOptions, AsyncClient, ChatSendOptions, Client, StreamEventKind, ToolKind,
+    AsyncWebAIProvider, StreamEventKind, ToolKind, WebAIProvider,
 };
 
 pub fn run_stream(client: &Client) -> webaiprovider::Result<()> {
@@ -161,7 +161,7 @@ pub fn run_stream(client: &Client) -> webaiprovider::Result<()> {
     Ok(())
 }
 
-pub async fn run_stream_async(client: &AsyncClient) -> webaiprovider::Result<()> {
+pub async fn run_stream_async(provider: &AsyncWebAIProvider) -> webaiprovider::Result<()> {
     let opts = AsyncChatSendOptions {
         model: Some("gpt-5".to_string()),
         temporary: true,
@@ -312,7 +312,7 @@ await chat.delete()
 
 ### 3. Rust (`webai-provider`)
 
-Senkron (`Client`) ve `.await` ekleyen birebir aynı `AsyncClient` metotları:
+Senkron (`WebAIProvider<P>`) ve `.await` ekleyen birebir aynı `AsyncWebAIProvider<P>` metotları:
 
 ```rust
 let page_json = client.chats().list_page(None, 20)?;
@@ -321,7 +321,7 @@ client.chats().rename("<chat_id>", "Yeni Başlık")?;
 let branched_json = client.chats().branch("<chat_id>", "<message_id>")?;
 client.chats().delete("<chat_id>")?;
 
-// Asenkron eşdeğeri (`AsyncClient`):
+// Asenkron eşdeğeri (`AsyncWebAIProvider<P>`):
 // let page_json = async_client.chats().list_page(None, 20).await?;
 // let chat_json = async_client.chats().get("<chat_id>").await?;
 // async_client.chats().rename("<chat_id>", "Yeni Başlık").await?;

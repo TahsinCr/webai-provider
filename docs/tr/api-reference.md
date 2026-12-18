@@ -112,7 +112,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 - **Senkron:** `abi_version()`, `BrowserProfile`, `BrowserCookie`, `list_profiles(...)`, `extract_cookies(...)`, `extract_cookies_from_profile(...)`, `cdp_extract_cookies(...)`, `login_interactive(...)`
 - **Asenkron (motordan bağımsız):** `list_profiles_async(...)`, `extract_cookies_async(...)`, `extract_cookies_from_profile_async(...)`, `cdp_extract_cookies_async(...)`, `login_interactive_async(...)`
-- **Tek Satır Uzantı Trait'leri (`use webaiprovider_browser_auth::prelude::*;`):** `Account` / `Client` / `AsyncClient` üzerinde `from_browser`, `from_cdp`, `from_login` (`_async` dahil), `default_browser` ile çekirdekte `from_shared_cookies` / `from_store` / `from_file`
+- **Tek Satır Uzantı Trait'leri (`use webaiprovider_browser_auth::prelude::*;`):** `Account` / `WebAIProvider<P>` / `AsyncWebAIProvider<P>` üzerinde `from_browser`, `from_cdp`, `from_login` (`_async` dahil), `default_browser` ile çekirdekte `from_shared_cookies` / `from_store` / `from_file`
 
 ### 4. Node.js (`@webai-provider/browser-auth`)
 
@@ -150,12 +150,12 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ### 3. Rust (`webai-provider`)
 
-- **Senkron (`Client` — `Send + Sync`):** `ClientOptions`, `Client::create`, `Client::create_with_options`, `open()`, `close()`, `into_async()`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
-- **Asenkron (`AsyncClient` — `Clone + Send + Sync + 'static`, motordan bağımsız):** `AsyncClient::create`, `AsyncClient::create_with_options`, `AsyncClient::from_client`, `open().await`, `close().await`, `sync_client()`, `into_sync()`, `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
+- **Senkron (`WebAIProvider<P>` — `Send + Sync`):** `ProviderOptions`, `WebAIProvider::create`, `ChatGPTWebAIProvider` / `ClaudeWebAIProvider` / `GeminiWebAIProvider` / `GrokWebAIProvider`, `open()`, `close()`, `lifecycle_state()`, `provider()`, `capability_mask()`, `has_capability(Capability)`, `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
+- **Asenkron (`AsyncWebAIProvider<P>` — `Clone + Send + Sync + 'static`, motordan bağımsız A2 reaktörü):** `AsyncWebAIProvider::create`, `AsyncChatGPTWebAIProvider` / `AsyncClaudeWebAIProvider` / `AsyncGeminiWebAIProvider` / `AsyncGrokWebAIProvider`, `open().await`, `close().await`, `.chats()`, `.models()`, `.projects()`, `.audio()`, `.research()`
 
 ### 4. Node.js (`webai-provider`)
 
-- `new Client(runtime, account, options?)`, `await client.open()`, `await client.close()`, `lifecycleState()`, `provider()`, `hasCapability(cap)`, `.chats`, `.models`, `.projects`, `.audio`, `.research`
+- `WebAIProvider.create(provider, cookies, options?)` / `WebAIProvider.open(...)` / `ChatGPTWebAIProvider` / `ClaudeWebAIProvider` / `GeminiWebAIProvider` / `GrokWebAIProvider` (public `Client` kaldırıldı), `await provider.open()`, `await provider.close()`, `lifecycleState()`, `provider()`, `hasCapability(cap)`, `.chats`, `.models`, `.projects`, `.audio` (`inspect()` dahil), `.research`
 
 ### Ortak Numaralandırmalar (`Capability` ve `LifecycleState`)
 
@@ -171,8 +171,8 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 - **C (`C99 ABI`):** `wp_chat_send_options_t` (`attachments`, `attachment_count`, `project_id`, `tool_timeout_ms`, `action`, `target_message_id`), `wp_account_verify`, `wp_chats_{send_stream,prepare,list_page,get,rename,delete,branch,move_to_project,download_resource}`, `wp_stream_event_t`, `wp_timing_snapshot_t`
 - **Python (`webai-provider`):** `ChatsCollection` / `AsyncChatsCollection` (`create`, `get`, `get_with_responses`, `list`, `update`, `delete`, `first`, `last`, `single`, `find`, `search`), `Chat` / `AsyncChat` (`ask`, `stream`, `prepare`, `get`, `rename`, `delete`, `download`, `branch`, `move_to`), `MessageOperation` / `AsyncMessageOperation`, `OperationHooks`, `EventBus` / `AsyncEventBus`
 - **Rust (`webai-provider`):**
-  - Senkron: `Client::from_cookies`, `verify_account`, `ChatSendOptions` + `ChatSendBuilder`, `client.chats()` (`prepare`, `send`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
-  - Asenkron: `AsyncClient::from_cookies`, `verify_account().await`, `AsyncChatSendOptions` + `AsyncChatSendBuilder`, `async_client.chats()` (`stream` → `ChatStream`, `prepare`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`)
+  - Senkron: `WebAIProvider::from_cookies`, `verify_account`, `ChatSendOptions`, `provider.chats()` (`prepare`, `send`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`), `AttachmentInput`, `Response`, `StreamEvent`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
+  - Asenkron (A2 reaktörü): `AsyncWebAIProvider::from_cookies`, `verify_account().await`, `async_provider.chats()` (`stream` → `AsyncMessageOperation`, `prepare`, `send_stream`, `list_page`, `list_chats`, `get`, `rename`, `delete`, `branch`, `move_to_project`, `download_resource`)
 - **Node.js (`webai-provider`):** `WebAIProvider` (`verifyAccount`, `chats.{send,stream,edit,retry,chat,prepare,get,list,rename,delete,branch,moveToProject,download}`, `attachments`, `projectId`, `toolTimeoutMs`, `AbortSignal`), `client.chats`, `StreamEventKind`, `OperationState`, `TimingSnapshot`
 
 [Yukarı dön](#konu-dizini)
@@ -184,7 +184,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 Örnekler açık bir istemci veya sağlayıcı kullanır. İlk kullanımda tek bir gönderim yapılır. Bir metin ya da düşünce parçası değiştiğinde diğer parçalar korunur. Aynı kanaldaki boş olmayan parçalar ilk görülme sırasıyla ve satır sonuyla birleştirilir.
 
 ```rust
-use webaiprovider::{AsyncClient, Client, Result, StreamEventKind};
+use webaiprovider::{AsyncWebAIProvider, Result, StreamEventKind, WebAIProvider};
 
 fn blocking(client: &Client) -> Result<()> {
     let chat = client.chats().chat("chat-id");
@@ -194,7 +194,7 @@ fn blocking(client: &Client) -> Result<()> {
     Ok(())
 }
 
-async fn asynchronous(client: &AsyncClient) -> Result<()> {
+async fn asynchronous(client: &AsyncWebAIProvider) -> Result<()> {
     let project = client.projects().project("project-id");
     let op = project.ask("Summarize")?;
     let first = op.wait_for_timeout(

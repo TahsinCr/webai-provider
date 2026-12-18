@@ -90,7 +90,7 @@ client.chats().send_stream("WASI 0.2 yol haritasını kaynaklarıyla özetle.", 
 })?;
 client.research().cancel("<session_id>")?;
 
-// Asenkron (`AsyncClient`) — `From<&ChatSendOptions>` araç, temporary ve cancel_token'ı korur:
+// Asenkron (`AsyncWebAIProvider<P>`) — araç, temporary ve cancel_token'ı korur:
 // let mut stream = async_client.chats().stream("WASI 0.2 özeti", &AsyncChatSendOptions::from(&opts));
 // while let Some(ev) = stream.next().await { ... }
 // async_client.research().cancel("<session_id>").await?;
