@@ -43,6 +43,9 @@ set(WP_CORE_CXX_SOURCES
     src/models_resolver.cpp
     src/store.cpp
     src/pager.cpp
+    src/operation.cpp
+    src/async/reactor.cpp
+    src/async/dns_resolver.cpp
     src/sentinel_bridge.cpp
     src/sentinel/sentinel_vm.cpp
     src/audio/audio_pcm.cpp
@@ -218,6 +221,20 @@ if(WP_BUILD_TESTS AND WP_BUILD_STATIC)
     target_compile_options(test_core_engines PRIVATE ${WP_TEST_UNDEF_NDEBUG})
     target_link_libraries(test_core_engines PRIVATE webaiprovider_static)
     add_test(NAME core_engines COMMAND test_core_engines)
+
+    add_executable(test_reactor tests/test_reactor.cpp)
+    target_include_directories(test_reactor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    wp_apply_target_flags(test_reactor)
+    target_compile_options(test_reactor PRIVATE ${WP_TEST_UNDEF_NDEBUG})
+    target_link_libraries(test_reactor PRIVATE webaiprovider_static)
+    add_test(NAME core_reactor COMMAND test_reactor)
+
+    add_executable(test_operation tests/test_operation.cpp)
+    target_include_directories(test_operation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    wp_apply_target_flags(test_operation)
+    target_compile_options(test_operation PRIVATE ${WP_TEST_UNDEF_NDEBUG})
+    target_link_libraries(test_operation PRIVATE webaiprovider_static)
+    add_test(NAME core_operation COMMAND test_operation)
 endif()
 
 if(WP_BUILD_ADDONS)

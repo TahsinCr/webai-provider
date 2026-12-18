@@ -87,6 +87,18 @@ static void test_abi_and_allocator(void) {
     assert(strcmp(wp_status_code_name(WP_ERR_RATE_LIMITED), "rate_limited") == 0);
     assert(strcmp(wp_status_code_name(WP_ERR_CHAT_RATE_LIMIT), "chat_rate_limit") == 0);
     assert(strcmp(wp_status_code_name(WP_ERR_PROMPT_TOO_LONG), "prompt_too_long") == 0);
+    assert(strcmp(wp_status_code_name(WP_ERR_TIMEOUT), "timeout") == 0);
+
+    wp_reactor_vtable_t rvt;
+    wp_reactor_vtable_init(&rvt);
+    assert(rvt.struct_size == sizeof(wp_reactor_vtable_t));
+
+    wp_operation_options_t oopts;
+    wp_operation_options_init(&oopts);
+    assert(oopts.struct_size == sizeof(wp_operation_options_t));
+    assert(oopts.high_watermark == 64u);
+    assert(oopts.low_watermark == 16u);
+    assert(oopts.replay_enabled == 1u);
 
     custom_alloc_stats_t stats = {0, 0};
     wp_allocator_t alloc = {
