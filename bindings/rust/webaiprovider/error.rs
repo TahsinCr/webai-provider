@@ -18,6 +18,7 @@ pub enum ErrorKind {
     Cancelled,
     UnsupportedOperation,
     AmbiguousMatch,
+    Timeout,
     Provider,
     RequestNotSent,
     Stream,
@@ -58,6 +59,7 @@ impl ErrorKind {
             sys::WP_ERR_CANCELLED => Self::Cancelled,
             sys::WP_ERR_UNSUPPORTED_OPERATION => Self::UnsupportedOperation,
             sys::WP_ERR_AMBIGUOUS_MATCH => Self::AmbiguousMatch,
+            sys::WP_ERR_TIMEOUT => Self::Timeout,
             sys::WP_ERR_PROVIDER => Self::Provider,
             sys::WP_ERR_REQUEST_NOT_SENT => Self::RequestNotSent,
             sys::WP_ERR_STREAM => Self::Stream,
@@ -224,6 +226,73 @@ pub fn view_to_string(v: sys::wp_str_view_t) -> String {
     } else {
         let bytes = unsafe { slice::from_raw_parts(v.data as *const u8, v.len) };
         String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+pub(crate) fn from_raw_error(status: sys::wp_status_t, err: *const sys::wp_error_t) -> WebAIError {
+    if err.is_null() {
+        let code = unsafe { CStr::from_ptr(sys::wp_status_code_name(status)) }
+            .to_string_lossy()
+            .into_owned();
+        return WebAIError {
+            status,
+            kind: ErrorKind::from_status(status),
+            message: code.clone(),
+            code,
+            provider: String::new(),
+            http_status: 0,
+            retry_after_ms: None,
+            message_submitted: None,
+            capability: 0,
+            fatal: true,
+        };
+    }
+    let e = unsafe { &*err };
+    let effective_status = if e.status != sys::WP_OK {
+        e.status
+    } else {
+        status
+    };
+    let code = unsafe { CStr::from_ptr(e.code.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    let provider = if e.provider[0] != 0 {
+        unsafe { CStr::from_ptr(e.provider.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        String::new()
+    };
+    let message = if !e.message.is_null() && e.message_len > 0 {
+        let bytes = unsafe { slice::from_raw_parts(e.message as *const u8, e.message_len) };
+        String::from_utf8_lossy(bytes).into_owned()
+    } else {
+        unsafe { CStr::from_ptr(sys::wp_status_code_name(effective_status)) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let submitted = match e.message_submitted {
+        sys::WP_TRISTATE_TRUE => Some(true),
+        sys::WP_TRISTATE_FALSE => Some(false),
+        _ => None,
+    };
+    WebAIError {
+        status: effective_status,
+        kind: ErrorKind::from_status(effective_status),
+        code: if code.is_empty() {
+            unsafe { CStr::from_ptr(sys::wp_status_code_name(effective_status)) }
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            code
+        },
+        provider,
+        http_status: e.http_status,
+        retry_after_ms: (e.retry_after_ms >= 0).then_some(e.retry_after_ms),
+        message_submitted: submitted,
+        capability: e.capability,
+        fatal: e.fatal != 0,
+        message,
     }
 }
 

@@ -752,9 +752,9 @@ fn high_level_ergonomic_sdk_models_builders_and_stores() {
                     "application/json",
                     br#"{"files":[{"id":"att-9","name":"spec.md","mime_type":"text/markdown"}]}"#,
                 );
-            } else if first.starts_with("DELETE /backend-api/projects/p-1/files/att-9") {
-                send_resp(&mut sock, "204 No Content", "application/json", b"");
-            } else if first.starts_with("DELETE /backend-api/gizmos/p-1 ") {
+            } else if first.starts_with("DELETE /backend-api/projects/p-1/files/att-9")
+                || first.starts_with("DELETE /backend-api/gizmos/p-1 ")
+            {
                 send_resp(&mut sock, "204 No Content", "application/json", b"");
             } else if first.starts_with("GET /backend-api/files/f-1/download") {
                 send_resp(&mut sock, "200 OK", "text/plain", b"rust-download-ok");

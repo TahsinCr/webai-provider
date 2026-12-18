@@ -1,10 +1,13 @@
 pub mod async_client;
 mod client;
 pub mod error;
+pub mod events;
 mod lifecycle;
 mod markdown;
 pub mod models;
 mod operation;
+pub mod providers;
+pub mod reactor;
 mod resources;
 pub use lifecycle::{Artifact, FileReference, Source};
 pub use operation::{
@@ -37,6 +40,16 @@ pub use client::{
     Runtime, SentinelRuntime,
 };
 pub use error::{ErrorKind, Result, WebAIError};
+pub use events::{ErrorPolicy, EventBus, EventEnvelope, EventFilter, Subscription as EventSubscription};
+pub use providers::chatgpt::ChatGPTModels;
+pub use providers::claude::ClaudeModels;
+pub use providers::gemini::GeminiModels;
+pub use providers::grok::GrokModels;
+pub use providers::{
+    ChatGPT, Claude, EffortRef, Gemini, Generic, Grok, ModelRef, ModelSelection, Models,
+    ProviderSpec,
+};
+pub use reactor::{Reactor, ReactorFuture};
 pub use models::{
     AccountInfo, AttachmentInfo, AttachmentInput, AudioConfig, AudioFormat, AudioLimits, ChatPage,
     ChatSummary, DownloadedResource, MessageAction, ModelCatalog, ModelInfo, ProjectInfo,
