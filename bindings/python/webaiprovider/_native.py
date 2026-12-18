@@ -195,9 +195,16 @@ def _attachment_dicts(attachments: Sequence[Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for item in attachments:
         if isinstance(item, Mapping):
-            out.append(dict(item))
+            entry = dict(item)
+            if "data" not in entry and "bytes" in entry:
+                raw = entry.pop("bytes")
+                if isinstance(raw, (bytes, bytearray, memoryview)):
+                    entry["data"] = bytes(raw)
+                elif isinstance(raw, str):
+                    entry["data"] = raw.encode("utf-8")
+            out.append(entry)
             continue
-        entry: dict[str, Any] = {}
+        entry = {}
         if getattr(item, "path", None) is not None:
             entry["path"] = str(item.path)
         content = getattr(item, "_content", None)
@@ -239,8 +246,73 @@ def parse_models_catalog(provider_name: str, raw: str) -> ModelCatalog:
     if isinstance(data, list):
         items, default_model = data, None
     elif isinstance(data, dict):
-        items = data.get("models") or data.get("items") or []
-        default_model = data.get("default_model") or data.get("default")
+        if isinstance(data.get("model_selector_config"), list):
+            config = next(
+                (
+                    x
+                    for x in data["model_selector_config"]
+                    if isinstance(x, dict) and x.get("id") == "chat"
+                ),
+                None,
+            )
+            state_cfg = next(
+                (
+                    x
+                    for x in (data.get("model_selector_state") or [])
+                    if isinstance(x, dict) and x.get("id") == "chat"
+                ),
+                {},
+            )
+            raw_items = config.get("models", []) if isinstance(config, dict) else []
+            default_model = (
+                (state_cfg.get("model") if isinstance(state_cfg, dict) else None)
+                or data.get("default_model")
+                or data.get("default")
+            )
+            items = []
+            for entry in raw_items:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("disabled_reason") or entry.get("inactive"):
+                    continue
+                thinking = entry.get("thinking")
+                if isinstance(thinking, dict) and not entry.get("thinking_efforts"):
+                    effort_opts = [
+                        x
+                        for x in (thinking.get("effort_options") or [])
+                        if isinstance(x, dict) and x.get("id") and not x.get("disabled")
+                    ]
+                    mode_opts = [
+                        x
+                        for x in (thinking.get("mode_options") or [])
+                        if isinstance(x, dict) and x.get("id") and not x.get("disabled")
+                    ]
+                    normalized_efforts = []
+                    for opt in effort_opts or ([None] if mode_opts else []):
+                        for mopt in mode_opts or [None]:
+                            eid = opt.get("id") if opt else None
+                            mid = mopt.get("id") if mopt else None
+                            ident = (
+                                eid
+                                if eid and len(mode_opts) <= 1
+                                else f"{eid}:{mid}"
+                                if eid
+                                else mid
+                            )
+                            title = (
+                                str(opt.get("name") or opt.get("title") or eid)
+                                if opt
+                                else str(mopt.get("name") or mopt.get("title") or mid)
+                            )
+                            if opt and len(mode_opts) > 1:
+                                title += " · " + str(mopt.get("name") or mopt.get("title") or mid)
+                            normalized_efforts.append({"id": ident, "title": title})
+                    if normalized_efforts:
+                        entry = {**entry, "thinking_efforts": normalized_efforts}
+                items.append(entry)
+        else:
+            items = data.get("models") or data.get("items") or []
+            default_model = data.get("default_model") or data.get("default")
     else:
         return ModelCatalog(ModelCatalogState.UNAVAILABLE, reason="invalid_payload")
 
@@ -309,6 +381,7 @@ def _conversation_from_entry(entry: dict[str, Any]) -> Conversation | None:
         or entry.get("project_uuid")
         or entry.get("workspaceId")
         or entry.get("gizmo_id")
+        or entry.get("conversation_template_id")
     )
     project = ProjectData(str(pid), "") if isinstance(pid, str) and pid else None
     return Conversation(id=cid, title=title, project=project, metadata=dict(entry))
@@ -324,8 +397,20 @@ def parse_chats_page(raw: str) -> Page[Conversation]:
             next_cursor = cursor
         raw_list = data.get("items") or data.get("conversations") or data.get("chats") or []
     elif isinstance(data, list):
-        if data and isinstance(data[0], list):
-            for row in data[0]:
+        if any(isinstance(x, dict) for x in data):
+            raw_list = data
+        else:
+            if len(data) > 1 and isinstance(data[1], str) and data[1]:
+                next_cursor = data[1]
+            rows: list[Any] = []
+            if len(data) > 2 and isinstance(data[2], list):
+                rows = data[2]
+            elif data and isinstance(data[0], list):
+                if len(data[0]) > 1 and data[0][0] is None and isinstance(data[0][1], list):
+                    rows = data[0][1]
+                else:
+                    rows = data[0]
+            for row in rows:
                 if isinstance(row, list) and row and isinstance(row[0], str):
                     items.append(
                         Conversation(
@@ -336,10 +421,7 @@ def parse_chats_page(raw: str) -> Page[Conversation]:
                             metadata={"native": row},
                         )
                     )
-            if len(data) > 1 and isinstance(data[1], str) and data[1]:
-                next_cursor = data[1]
             return Page(tuple(items), next_cursor)
-        return Page(())
     else:
         return Page(())
 
@@ -414,14 +496,18 @@ def _extract_generic_messages(data: dict[str, Any]) -> tuple[MessageData, ...]:
         sender = str(entry.get("sender") or entry.get("role") or "").lower()
         role = "user" if sender in ("human", "user") else "assistant"
         text = entry.get("text") or entry.get("message")
-        parts = ([Content("text", text=text)] if isinstance(text, str) and text else []) + (
-            _text_parts(entry.get("content")) if isinstance(entry.get("content"), list) else []
-        )
-        attachments = tuple(
-            Attachment(
-                id=str(att.get("id") or att.get("file_id") or ""),
-                name=str(att.get("file_name") or att.get("name") or "file"),
-                media_type=att.get("file_type") or att.get("mime_type"),
+        raw_content = entry.get("content")
+        parts = _text_parts(raw_content) if isinstance(raw_content, list) else []
+        if not parts and isinstance(text, str) and text:
+            parts = [Content("text", text=text)]
+        resource_parts = tuple(
+            Content(
+                "resource",
+                resource=Attachment(
+                    id=str(att.get("id") or att.get("file_id") or ""),
+                    name=str(att.get("file_name") or att.get("name") or "file"),
+                    mime_type=att.get("file_type") or att.get("mime_type"),
+                ),
             )
             for att in (entry.get("attachments") or entry.get("files") or ())
             if isinstance(att, dict)
@@ -430,8 +516,7 @@ def _extract_generic_messages(data: dict[str, Any]) -> tuple[MessageData, ...]:
             MessageData(
                 id=mid,
                 role=role,
-                content=tuple(parts),
-                attachments=attachments,
+                content=tuple(parts) + resource_parts,
                 metadata={"native_message": entry},
             )
         )
@@ -443,17 +528,95 @@ def parse_conversation(raw: str, fallback_id: str = "") -> Conversation:
     if isinstance(data, list):
         messages: list[MessageData] = []
         turns = data[0] if data and isinstance(data[0], list) else []
-        for idx, turn in enumerate(turns):
+        for idx, turn in enumerate(reversed(turns)):
             if not isinstance(turn, list):
                 continue
-            mid = (
+            rid = (
                 turn[0][1]
                 if isinstance(turn[0], list) and len(turn[0]) > 1 and isinstance(turn[0][1], str)
                 else f"turn-{idx}"
             )
-            messages.append(
-                MessageData(id=mid, role="assistant", content=(), metadata={"native": turn})
-            )
+            user_text: str | None = None
+            if (
+                len(turn) > 2
+                and isinstance(turn[2], list)
+                and turn[2]
+                and isinstance(turn[2][0], list)
+                and turn[2][0]
+                and isinstance(turn[2][0][0], str)
+            ):
+                user_text = turn[2][0][0]
+            if user_text:
+                messages.append(
+                    MessageData(
+                        id=f"{rid}:user",
+                        role="user",
+                        content=(Content("text", text=user_text),),
+                        metadata={"native": turn, "turn_id": rid},
+                    )
+                )
+            model_text: str | None = None
+            thoughts_text: str | None = None
+            cand_id: str | None = None
+            if (
+                len(turn) > 3
+                and isinstance(turn[3], list)
+                and turn[3]
+                and isinstance(turn[3][0], list)
+                and turn[3][0]
+                and isinstance(turn[3][0][0], list)
+            ):
+                cand = turn[3][0][0]
+                if cand and isinstance(cand[0], str):
+                    cand_id = cand[0]
+                if (
+                    len(cand) > 1
+                    and isinstance(cand[1], list)
+                    and cand[1]
+                    and isinstance(cand[1][0], str)
+                ):
+                    model_text = cand[1][0]
+                if (
+                    isinstance(model_text, str)
+                    and (
+                        model_text.startswith("http://googleusercontent.com/card_content/")
+                        or model_text.startswith("https://googleusercontent.com/card_content/")
+                    )
+                    and len(cand) > 22
+                    and isinstance(cand[22], list)
+                    and cand[22]
+                    and isinstance(cand[22][0], str)
+                ):
+                    model_text = cand[22][0]
+                if (
+                    len(cand) > 37
+                    and isinstance(cand[37], list)
+                    and cand[37]
+                    and isinstance(cand[37][0], list)
+                    and cand[37][0]
+                    and isinstance(cand[37][0][0], str)
+                ):
+                    thoughts_text = cand[37][0][0].strip() or None
+            if thoughts_text:
+                messages.append(
+                    MessageData(
+                        id=f"{rid}:model:thoughts",
+                        role="assistant",
+                        content=(Content("text", text=thoughts_text),),
+                        channel="analysis",
+                        metadata={"native": turn, "turn_id": rid, "candidate_id": cand_id},
+                    )
+                )
+            if model_text is not None or (not user_text and not thoughts_text):
+                messages.append(
+                    MessageData(
+                        id=f"{rid}:model" if model_text is not None else rid,
+                        role="assistant",
+                        content=(Content("text", text=model_text),) if model_text else (),
+                        channel="final",
+                        metadata={"native": turn, "turn_id": rid, "candidate_id": cand_id},
+                    )
+                )
         return Conversation(id=fallback_id, title=DEFAULT_CHAT_TITLE, messages=tuple(messages))
     if not isinstance(data, dict):
         return Conversation(id=fallback_id, title=DEFAULT_CHAT_TITLE)
@@ -465,7 +628,13 @@ def parse_conversation(raw: str, fallback_id: str = "") -> Conversation:
         or fallback_id
     )
     title = str(data.get("title") or data.get("name") or DEFAULT_CHAT_TITLE)
-    pid = data.get("project_id") or data.get("project_uuid") or data.get("workspaceId")
+    pid = (
+        data.get("project_id")
+        or data.get("project_uuid")
+        or data.get("workspaceId")
+        or data.get("gizmo_id")
+        or data.get("conversation_template_id")
+    )
     project = ProjectData(str(pid), "") if isinstance(pid, str) and pid else None
     return Conversation(
         id=cid,
@@ -489,17 +658,48 @@ def _project_from_dict(data: dict[str, Any]) -> ProjectData:
         instr = (
             data.get("instructions")
             or data.get("prompt_template")
+            or data.get("customPersonality")
             or data.get("customInstructions")
         )
+    raw_items: list[dict[str, Any]] = []
+    seen_res_ids: set[str] = set()
+    for group in (data.get("docs") or (), data.get("files") or ()):
+        if not isinstance(group, (list, tuple)):
+            continue
+        for f in group:
+            if not isinstance(f, dict):
+                continue
+            rid = str(
+                f.get("id")
+                or f.get("uuid")
+                or f.get("file_id")
+                or f.get("assetId")
+                or f.get("path")
+                or f.get("fileName")
+                or ""
+            )
+            if rid and rid in seen_res_ids:
+                continue
+            if rid:
+                seen_res_ids.add(rid)
+            raw_items.append(f)
+
     resources = tuple(
         Attachment(
-            id=str(f.get("id") or f.get("uuid") or f.get("file_id") or ""),
+            id=str(
+                f.get("id")
+                or f.get("uuid")
+                or f.get("file_id")
+                or f.get("assetId")
+                or f.get("path")
+                or f.get("fileName")
+                or ""
+            ),
             name=str(f.get("name") or f.get("file_name") or f.get("fileName") or "file"),
             mime_type=f.get("mime_type") or f.get("mimeType"),
             metadata=dict(f),
         )
-        for f in (data.get("files") or data.get("docs") or ())
-        if isinstance(f, dict)
+        for f in raw_items
     )
     return ProjectData(
         id=pid,
@@ -512,6 +712,9 @@ def _project_from_dict(data: dict[str, Any]) -> ProjectData:
 
 def parse_projects_page(raw: str) -> Page[ProjectData]:
     data = _loads_json(raw)
+    if isinstance(data, list):
+        projects = tuple(_project_from_dict(entry) for entry in data if isinstance(entry, dict))
+        return Page(projects, None)
     if not isinstance(data, dict):
         return Page(())
     cursor = data.get("cursor") or data.get("next_cursor")
@@ -643,9 +846,8 @@ class _StreamTranslatorState:
         part_id = str(ev.get("part_id") or "") or None
         text = str(ev.get("text") or "")
         meta_raw = str(ev.get("metadata_json") or "")
-        meta = _loads_json(meta_raw) if meta_raw else {}
-        if not isinstance(meta, dict):
-            meta = {}
+        raw_meta = _loads_json(meta_raw) if meta_raw else {}
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
         out: list[ProviderStreamEvent] = []
 
         cid = meta.get("conversation_id") or meta.get("chat_id")
@@ -673,6 +875,15 @@ class _StreamTranslatorState:
             out.append(ResponseVerifying())
         elif kind == core.WP_EVENT_GENERATION_END:
             out.append(ResponseComplete())
+            if meta.get("message_id") or meta.get("user_message_id") or meta.get("model"):
+                out.append(
+                    MessageMetadata(
+                        message_id=meta.get("message_id"),
+                        user_message_id=meta.get("user_message_id"),
+                        model=meta.get("model"),
+                        effort=meta.get("effort"),
+                    )
+                )
         elif kind == core.WP_EVENT_RESPONSE_PARTS_RESOLVED:
             out.append(
                 MessageMetadata(
@@ -686,12 +897,43 @@ class _StreamTranslatorState:
                 )
             )
         elif kind == core.WP_EVENT_SOURCE_DISCOVERED:
-            if meta or text:
+            if isinstance(raw_meta, list):
+                sources: list[dict[str, Any]] = []
+                for item in raw_meta:
+                    if isinstance(item, dict):
+                        sources.append(dict(item))
+                    elif isinstance(item, str) and item:
+                        sources.append({"url": item})
+                if sources:
+                    out.append(MessageMetadata(sources=tuple(sources)))
+            elif meta or text:
                 src = dict(meta)
                 if text and "url" not in src:
                     src["url"] = text
                 out.append(MessageMetadata(sources=(src,)))
         elif kind == core.WP_EVENT_ARTIFACT_DISCOVERED:
+            files: list[dict[str, Any]] = []
+            if isinstance(raw_meta, list):
+                for item in raw_meta:
+                    if isinstance(item, dict):
+                        files.append(dict(item))
+                    elif isinstance(item, str) and item:
+                        files.append(
+                            {
+                                "kind": "image",
+                                "name": text or "generated-image",
+                                "url": item,
+                                "download_url": item,
+                                "mime_type": "image/png",
+                            }
+                        )
+            elif meta or text:
+                fentry = dict(meta)
+                if text and not fentry.get("name"):
+                    fentry["name"] = text
+                files.append(fentry)
+            if files:
+                out.append(MessageMetadata(files=tuple(files)))
             out.append(
                 ProviderToolEvent(
                     part_id=part_id,

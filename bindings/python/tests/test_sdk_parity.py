@@ -4,6 +4,7 @@ import json
 import re
 import unittest
 
+from webaiprovider._native import parse_conversation
 from webaiprovider.core.hooks import OperationHooks
 from webaiprovider.core.types import OperationContext
 from webaiprovider.resources.response.artifact import FileTargetRule, files_from
@@ -24,6 +25,19 @@ class SdkReferenceTests(unittest.TestCase):
         prepared = hooks.run_before([hooks], "chat.send", request)
         self.assertEqual(
             (prepared.prompt, prepared.model, prepared.metadata), ("hello!", "edited", {"step": 1})
+        )
+
+    def test_array_channels(self):
+        candidate = ["rc_1", ["Reply text"], *([None] * 35), [[" thought "]]]
+        raw = [[["c_1", "r_1"], None, [["Prompt text"]], [[candidate]]]]
+        history = parse_conversation(json.dumps([raw]), "c_1")
+        self.assertEqual(
+            [(m.id, m.content[0].text, m.channel) for m in history.messages],
+            [
+                ("r_1:user", "Prompt text", None),
+                ("r_1:model:thoughts", "thought", "analysis"),
+                ("r_1:model", "Reply text", "final"),
+            ],
         )
 
     def test_nested_citations_and_explicit_markdown_rule(self):

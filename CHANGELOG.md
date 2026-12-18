@@ -17,6 +17,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- Python now preserves attachment bytes, normalizes model and project lists, and reads nested chat turns and streamed source and file metadata.
 - Replacing an output or thinking part preserves adjacent parts in both SDKs.
 - Node.js chat and batch transcription iterators pause the native producer at 64 unread events. Returning an iterator interrupts a pending read. Rust callers can select a bounded async stream explicitly. Shared operations retain history for replay.
 

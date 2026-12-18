@@ -123,6 +123,7 @@ def _stream_milestone_steps(case, operation, events, response):
         parts = {
             part.id: "thinking" if isinstance(part, ThinkingPart) else "output"
             for part in response.parts
+            if isinstance(part, (ThinkingPart, TextPart))
         }
         case.assertTrue(
             list(parts.items())
