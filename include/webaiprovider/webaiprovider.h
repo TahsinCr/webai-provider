@@ -116,6 +116,13 @@ WP_API wp_status_t wp_client_create(
     wp_client_t **out_client,
     wp_error_t *err
 );
+WP_API wp_status_t wp_client_attach_reactor(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_error_t *err
+);
+WP_API wp_reactor_t *wp_client_reactor(const wp_client_t *client);
+
 WP_API wp_status_t wp_client_open(wp_client_t *client, wp_error_t *err);
 WP_API wp_status_t wp_client_close(wp_client_t *client, wp_error_t *err);
 WP_API wp_lifecycle_state_t wp_client_lifecycle_state(const wp_client_t *client);
@@ -432,6 +439,316 @@ WP_API wp_status_t wp_sentinel_runtime_solve_challenge(
     wp_error_t *err
 );
 WP_API wp_status_t wp_sentinel_runtime_clear(wp_sentinel_runtime_t *rt);
+
+/* --- Reactor-bound Asynchronous Entrypoints --- */
+
+typedef void (*wp_async_status_cb)(
+    wp_status_t status,
+    const wp_error_t *err,
+    void *userdata
+);
+typedef void (*wp_async_str_cb)(
+    wp_status_t status,
+    wp_str_view_t result,
+    const wp_error_t *err,
+    void *userdata
+);
+typedef void (*wp_async_bytes_cb)(
+    wp_status_t status,
+    wp_bytes_view_t bytes,
+    wp_str_view_t mime_type,
+    const wp_error_t *err,
+    void *userdata
+);
+typedef void (*wp_async_audio_stream_cb)(
+    wp_status_t status,
+    wp_audio_stream_t *stream,
+    const wp_error_t *err,
+    void *userdata
+);
+
+WP_API wp_status_t wp_client_open_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_client_close_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_chats_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t cursor,
+    uint32_t limit,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_get_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_rename_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t title,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_delete_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_branch_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t message_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_move_to_project_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t project_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_prepare_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_chats_download_resource_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t resource_uri,
+    wp_async_bytes_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_models_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    uint8_t force_refresh,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_projects_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t cursor,
+    uint32_t limit,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_get_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_create_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_update_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_delete_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_attachments_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_attachments_upload_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_str_view_t filename,
+    wp_str_view_t mime_type,
+    wp_bytes_view_t data,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_attachments_delete_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_str_view_t attachment_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_list_chats_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    uint32_t limit,
+    wp_str_view_t cursor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_projects_options_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_account_verify_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_research_start_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t prompt,
+    wp_str_view_t chat_id,
+    wp_str_view_t model_id,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_research_approve_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_research_poll_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+
+WP_API wp_status_t wp_audio_open_stream_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_async_audio_stream_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_stream_push_async(
+    wp_audio_stream_t *stream,
+    wp_reactor_t *reactor,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_stream_finish_async(
+    wp_audio_stream_t *stream,
+    wp_reactor_t *reactor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_stream_cancel_async(
+    wp_audio_stream_t *stream,
+    wp_reactor_t *reactor,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_transcribe_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_transcribe_stream_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+);
 
 /* --- Native Sentinel PoW & Hashing Primitives --- */
 

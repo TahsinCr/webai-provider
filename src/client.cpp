@@ -9,9 +9,10 @@
 #include "json/json.hpp"
 
 struct wp_audio_stream {
-    std::unique_ptr<wp::core::audio::AudioStreamSession> session;
+    std::shared_ptr<wp::core::audio::AudioStreamSession> session;
     wp::core::Allocator allocator;
     wp_provider_type_t provider = WP_PROVIDER_UNKNOWN;
+    wp_reactor_t *reactor = nullptr;
 };
 
 namespace {
@@ -82,6 +83,311 @@ wp::core::providers::ProviderEngine *require_open_engine(
     }
     *out_rc = WP_OK;
     return client->engine.get();
+}
+
+std::string sv_to_owned(wp_str_view_t v) {
+    return (v.data != nullptr && v.len > 0) ? std::string(v.data, v.len) : std::string();
+}
+
+std::vector<uint8_t> bytes_to_vec(const uint8_t *data, size_t len) {
+    std::vector<uint8_t> out;
+    if (data != nullptr && len > 0) out.assign(data, data + len);
+    return out;
+}
+
+wp_reactor_t *resolve_client_reactor(
+    wp_client_t *client, wp_reactor_t *reactor, wp_error_t *err
+) {
+    wp_reactor_t *r = reactor;
+    if (r == nullptr && client != nullptr) {
+        std::lock_guard<std::mutex> lock(client->mu);
+        r = client->reactor;
+    }
+    if (r == nullptr || !r->impl) {
+        wp::core::set_error(
+            err, WP_ERR_INVALID_ARG,
+            "reactor must not be null (pass explicitly or attach via wp_client_attach_reactor)"
+        );
+        return nullptr;
+    }
+    return r;
+}
+
+wp_reactor_t *resolve_stream_reactor(
+    wp_audio_stream_t *stream, wp_reactor_t *reactor, wp_error_t *err
+) {
+    wp_reactor_t *r = reactor ? reactor : (stream ? stream->reactor : nullptr);
+    if (r == nullptr || !r->impl) {
+        wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "reactor must not be null for async audio stream operation"
+        );
+        return nullptr;
+    }
+    return r;
+}
+
+template <typename CoroFn>
+wp::core::async::Task<void> run_status_coro(
+    wp::core::providers::ProviderEngine *eng,
+    wp_async_status_cb on_done,
+    void *userdata,
+    CoroFn fn
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    wp_status_t rc = co_await fn(eng, &local_err);
+    if (on_done != nullptr) {
+        on_done(rc, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+template <typename CoroFn>
+wp::core::async::Task<void> run_str_coro(
+    wp::core::providers::ProviderEngine *eng,
+    wp_async_str_cb on_done,
+    void *userdata,
+    CoroFn fn
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    std::string out_json;
+    wp_status_t rc = co_await fn(eng, out_json, &local_err);
+    if (on_done != nullptr) {
+        wp_str_view_t view{
+            (rc == WP_OK && !out_json.empty()) ? out_json.data() : nullptr,
+            rc == WP_OK ? out_json.size() : 0
+        };
+        on_done(rc, view, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+template <typename CoroFn>
+wp::core::async::Task<void> run_bytes_coro(
+    wp::core::providers::ProviderEngine *eng,
+    wp_async_bytes_cb on_done,
+    void *userdata,
+    CoroFn fn
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    std::vector<uint8_t> bytes;
+    std::string mime;
+    wp_status_t rc = co_await fn(eng, bytes, mime, &local_err);
+    if (on_done != nullptr) {
+        wp_bytes_view_t bview{
+            (rc == WP_OK && !bytes.empty()) ? bytes.data() : nullptr,
+            rc == WP_OK ? bytes.size() : 0
+        };
+        wp_str_view_t mview{
+            (rc == WP_OK && !mime.empty()) ? mime.data() : nullptr,
+            rc == WP_OK ? mime.size() : 0
+        };
+        on_done(rc, bview, mview, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+template <typename CoroFn>
+wp_status_t submit_status_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_capability_t cap,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err,
+    CoroFn fn
+) {
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, cap, err, &rc);
+    if (eng == nullptr) return rc;
+    wp::core::async::spawn_task(
+        *r->impl,
+        run_status_coro(eng, on_done, userdata, std::move(fn)),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+template <typename CoroFn>
+wp_status_t submit_str_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_capability_t cap,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err,
+    CoroFn fn
+) {
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, cap, err, &rc);
+    if (eng == nullptr) return rc;
+    wp::core::async::spawn_task(
+        *r->impl,
+        run_str_coro(eng, on_done, userdata, std::move(fn)),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp::core::async::Task<void> client_open_coro(
+    wp_client_t *client,
+    wp::core::providers::ProviderEngine *eng,
+    wp_async_status_cb on_done,
+    void *userdata
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    wp_status_t rc = eng ? co_await eng->open_async(&local_err) : WP_ERR_INVALID_STATE;
+    {
+        std::lock_guard<std::mutex> lock(client->mu);
+        if (rc == WP_OK) {
+            client->lifecycle.transition(WP_LIFECYCLE_OPEN);
+        } else {
+            client->lifecycle.transition(WP_LIFECYCLE_OPEN_FAILED);
+        }
+    }
+    if (on_done != nullptr) {
+        on_done(rc, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+wp::core::async::Task<void> client_close_coro(
+    wp_client_t *client,
+    wp::core::providers::ProviderEngine *eng,
+    wp_async_status_cb on_done,
+    void *userdata
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    wp_status_t rc = eng ? co_await eng->close_async(&local_err) : WP_OK;
+    {
+        std::lock_guard<std::mutex> lock(client->mu);
+        if (rc == WP_OK) {
+            client->lifecycle.transition(WP_LIFECYCLE_CLOSED);
+        } else {
+            client->lifecycle.transition(WP_LIFECYCLE_CLOSE_FAILED);
+        }
+    }
+    if (on_done != nullptr) {
+        on_done(rc, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+wp::core::async::Task<void> client_already_ok_coro(wp_async_status_cb on_done, void *userdata) {
+    if (on_done != nullptr) on_done(WP_OK, nullptr, userdata);
+    co_return;
+}
+
+wp::core::async::Task<void> audio_open_coro(
+    std::unique_ptr<wp_audio_stream> handle,
+    wp_async_audio_stream_cb on_done,
+    void *userdata
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    wp_status_t rc = co_await handle->session->open_async(&local_err);
+    if (rc != WP_OK) {
+        (void)co_await handle->session->cancel_async(nullptr);
+        if (on_done != nullptr) on_done(rc, nullptr, &local_err, userdata);
+        wp_error_reset(&local_err);
+        co_return;
+    }
+    if (on_done != nullptr) {
+        on_done(WP_OK, handle.release(), nullptr, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+wp::core::async::Task<void> audio_push_coro(
+    std::shared_ptr<wp::core::audio::AudioStreamSession> sess,
+    std::vector<uint8_t> bytes,
+    wp_async_status_cb on_done,
+    void *userdata
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    wp_status_t rc = co_await sess->push_async(std::move(bytes), &local_err);
+    if (on_done != nullptr) on_done(rc, rc == WP_OK ? nullptr : &local_err, userdata);
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+wp::core::async::Task<void> audio_finish_coro(
+    std::shared_ptr<wp::core::audio::AudioStreamSession> sess,
+    wp_async_str_cb on_done,
+    void *userdata
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    std::string json;
+    wp_status_t rc = co_await sess->finish_async(json, &local_err);
+    if (on_done != nullptr) {
+        wp_str_view_t view{
+            (rc == WP_OK && !json.empty()) ? json.data() : nullptr,
+            rc == WP_OK ? json.size() : 0
+        };
+        on_done(rc, view, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+wp::core::async::Task<void> audio_cancel_coro(
+    std::shared_ptr<wp::core::audio::AudioStreamSession> sess,
+    wp_async_status_cb on_done,
+    void *userdata
+) {
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    wp_status_t rc = co_await sess->cancel_async(&local_err);
+    if (on_done != nullptr) on_done(rc, rc == WP_OK ? nullptr : &local_err, userdata);
+    wp_error_reset(&local_err);
+    co_return;
+}
+
+wp::core::async::Task<void> audio_transcribe_coro(
+    wp::core::audio::SpeechAuthContext auth,
+    std::vector<uint8_t> bytes,
+    wp_audio_config_t cfg,
+    std::string lang_hint,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata
+) {
+    cfg.language_hint = wp_str_view_t{
+        lang_hint.empty() ? nullptr : lang_hint.data(), lang_hint.size()
+    };
+    wp_error_t local_err;
+    wp_error_init(&local_err);
+    std::string json;
+    wp_status_t rc = co_await wp::core::audio::transcribe_audio_bytes_async(
+        std::move(auth), std::move(bytes), cfg, on_event, user_data, cancel, json, &local_err
+    );
+    if (on_done != nullptr) {
+        wp_str_view_t view{
+            (rc == WP_OK && !json.empty()) ? json.data() : nullptr,
+            rc == WP_OK ? json.size() : 0
+        };
+        on_done(rc, view, rc == WP_OK ? nullptr : &local_err, userdata);
+    }
+    wp_error_reset(&local_err);
+    co_return;
 }
 
 }  // namespace
@@ -209,6 +515,28 @@ wp_status_t wp_client_create(
         return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to construct client");
     }
     return WP_OK;
+}
+
+wp_status_t wp_client_attach_reactor(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_error_t *err
+) {
+    if (client == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "client must not be null");
+    }
+    if (reactor != nullptr && !reactor->impl) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Invalid reactor handle");
+    }
+    std::lock_guard<std::mutex> lock(client->mu);
+    client->reactor = reactor;
+    return WP_OK;
+}
+
+wp_reactor_t *wp_client_reactor(const wp_client_t *client) {
+    if (client == nullptr) return nullptr;
+    std::lock_guard<std::mutex> lock(client->mu);
+    return client->reactor;
 }
 
 wp_status_t wp_client_open(wp_client_t *client, wp_error_t *err) {
@@ -875,6 +1203,9 @@ wp_status_t wp_audio_stream_cancel(
 }
 
 void wp_audio_stream_destroy(wp_audio_stream_t *stream) {
+    if (stream != nullptr && stream->session) {
+        stream->session->request_stop();
+    }
     delete stream;
 }
 
@@ -1109,6 +1440,747 @@ wp_status_t wp_research_cancel(
             : std::string_view{},
         err
     );
+}
+
+/* --- Reactor-bound Asynchronous Entrypoints --- */
+
+wp_status_t wp_client_open_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (client == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "client must not be null");
+    }
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp::core::providers::ProviderEngine *eng = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(client->mu);
+        if (!client->lifecycle.transition(WP_LIFECYCLE_OPENING)) {
+            return wp::core::set_error(
+                err,
+                WP_ERR_INVALID_STATE,
+                "Invalid transition to OPENING state",
+                wp_provider_type_name(client->provider)
+            );
+        }
+        eng = client->engine.get();
+    }
+    wp::core::async::spawn_task(
+        *r->impl, client_open_coro(client, eng, on_done, userdata), [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_client_close_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (client == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "client must not be null");
+    }
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp::core::providers::ProviderEngine *eng = nullptr;
+    bool already_closed = false;
+    {
+        std::lock_guard<std::mutex> lock(client->mu);
+        if (client->lifecycle.state() == WP_LIFECYCLE_CLOSED) {
+            already_closed = true;
+        } else if (!client->lifecycle.transition(WP_LIFECYCLE_CLOSING)) {
+            return wp::core::set_error(
+                err,
+                WP_ERR_INVALID_STATE,
+                "Invalid transition to CLOSING state",
+                wp_provider_type_name(client->provider)
+            );
+        } else {
+            eng = client->engine.get();
+        }
+    }
+    if (already_closed) {
+        wp::core::async::spawn_task(
+            *r->impl, client_already_ok_coro(on_done, userdata), [](std::exception_ptr) {}
+        );
+        return WP_OK;
+    }
+    wp::core::async::spawn_task(
+        *r->impl, client_close_coro(client, eng, on_done, userdata), [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_chats_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t cursor,
+    uint32_t limit,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    std::string c = sv_to_owned(cursor);
+    return submit_str_async(
+        client, reactor, WP_CAP_HISTORY, on_done, userdata, err,
+        [c = std::move(c), limit](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->list_chats_async(c, limit, out, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_get_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    std::string cid = sv_to_owned(chat_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_HISTORY, on_done, userdata, err,
+        [cid = std::move(cid)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->get_chat_async(cid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_rename_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t title,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    std::string cid = sv_to_owned(chat_id);
+    std::string ttl = sv_to_owned(title);
+    return submit_status_async(
+        client, reactor, WP_CAP_RENAME, on_done, userdata, err,
+        [cid = std::move(cid), ttl = std::move(ttl)](wp::core::providers::ProviderEngine *e, wp_error_t *er) {
+            return e->rename_chat_async(cid, ttl, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_delete_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    std::string cid = sv_to_owned(chat_id);
+    return submit_status_async(
+        client, reactor, WP_CAP_DELETE, on_done, userdata, err,
+        [cid = std::move(cid)](wp::core::providers::ProviderEngine *e, wp_error_t *er) {
+            return e->delete_chat_async(cid, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_branch_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t message_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    std::string cid = sv_to_owned(chat_id);
+    std::string mid = sv_to_owned(message_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_CHAT_BRANCH, on_done, userdata, err,
+        [cid = std::move(cid), mid = std::move(mid)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->branch_chat_async(cid, mid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_move_to_project_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t project_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!chat_id.data || chat_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty");
+    }
+    std::string cid = sv_to_owned(chat_id);
+    std::string pid = sv_to_owned(project_id);
+    return submit_status_async(
+        client, reactor, WP_CAP_PROJECT_MEMBERSHIP, on_done, userdata, err,
+        [cid = std::move(cid), pid = std::move(pid)](wp::core::providers::ProviderEngine *e, wp_error_t *er) {
+            return e->move_chat_to_project_async(cid, pid, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_prepare_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!chat_id.data || chat_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "chat_id is required");
+    }
+    std::string cid = sv_to_owned(chat_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_CHAT, on_done, userdata, err,
+        [cid = std::move(cid)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->prepare_chat_async(cid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_chats_download_resource_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t chat_id,
+    wp_str_view_t resource_uri,
+    wp_async_bytes_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!resource_uri.data || resource_uri.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "resource_uri must not be empty");
+    }
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_RESOURCES, err, &rc);
+    if (eng == nullptr) return rc;
+    std::string cid = sv_to_owned(chat_id);
+    std::string uri = sv_to_owned(resource_uri);
+    wp::core::async::spawn_task(
+        *r->impl,
+        run_bytes_coro(
+            eng, on_done, userdata,
+            [cid = std::move(cid), uri = std::move(uri)](
+                wp::core::providers::ProviderEngine *e,
+                std::vector<uint8_t> &out_bytes,
+                std::string &out_mime,
+                wp_error_t *er
+            ) {
+                return e->download_resource_async(cid, uri, out_bytes, out_mime, er);
+            }
+        ),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_models_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    uint8_t force_refresh,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    bool force = (force_refresh != 0);
+    return submit_str_async(
+        client, reactor, WP_CAP_MODELS, on_done, userdata, err,
+        [force](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->list_models_async(force, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t cursor,
+    uint32_t limit,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    std::string cur = sv_to_owned(cursor);
+    return submit_str_async(
+        client, reactor, WP_CAP_PROJECTS, on_done, userdata, err,
+        [cur = std::move(cur), limit](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->list_projects_async(cur, limit, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_get_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id is required");
+    }
+    std::string pid = sv_to_owned(project_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_PROJECTS, on_done, userdata, err,
+        [pid = std::move(pid)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->get_project_async(pid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_create_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!name.data || name.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "name is required");
+    }
+    std::string n = sv_to_owned(name);
+    std::string ins = sv_to_owned(instructions);
+    return submit_str_async(
+        client, reactor, WP_CAP_PROJECT_CREATE, on_done, userdata, err,
+        [n = std::move(n), ins = std::move(ins)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->create_project_async(n, ins, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_update_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_str_view_t name,
+    wp_str_view_t instructions,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id is required");
+    }
+    std::string pid = sv_to_owned(project_id);
+    std::string n = sv_to_owned(name);
+    std::string ins = sv_to_owned(instructions);
+    return submit_str_async(
+        client, reactor, WP_CAP_PROJECT_UPDATE, on_done, userdata, err,
+        [pid = std::move(pid), n = std::move(n), ins = std::move(ins)](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->update_project_async(pid, n, ins, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_delete_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id must not be empty");
+    }
+    std::string pid = sv_to_owned(project_id);
+    return submit_status_async(
+        client, reactor, WP_CAP_PROJECT_DELETE, on_done, userdata, err,
+        [pid = std::move(pid)](wp::core::providers::ProviderEngine *e, wp_error_t *er) {
+            return e->delete_project_async(pid, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_attachments_list_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id is required");
+    }
+    std::string pid = sv_to_owned(project_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_ATTACHMENTS, on_done, userdata, err,
+        [pid = std::move(pid)](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->list_project_attachments_async(pid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_attachments_upload_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_str_view_t filename,
+    wp_str_view_t mime_type,
+    wp_bytes_view_t data,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0 || !filename.data || filename.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id and filename are required");
+    }
+    std::string pid = sv_to_owned(project_id);
+    std::string fname = sv_to_owned(filename);
+    std::string mime = sv_to_owned(mime_type);
+    std::vector<uint8_t> buf = bytes_to_vec(data.data, data.len);
+    return submit_str_async(
+        client, reactor, WP_CAP_ATTACHMENTS, on_done, userdata, err,
+        [pid = std::move(pid), fname = std::move(fname), mime = std::move(mime), buf = std::move(buf)](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->upload_project_attachment_async(pid, fname, mime, buf, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_attachments_delete_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    wp_str_view_t attachment_id,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0 || !attachment_id.data || attachment_id.len == 0) {
+        return wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "project_id and attachment_id are required"
+        );
+    }
+    std::string pid = sv_to_owned(project_id);
+    std::string aid = sv_to_owned(attachment_id);
+    return submit_status_async(
+        client, reactor, WP_CAP_ATTACHMENTS, on_done, userdata, err,
+        [pid = std::move(pid), aid = std::move(aid)](wp::core::providers::ProviderEngine *e, wp_error_t *er) {
+            return e->delete_project_attachment_async(pid, aid, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_list_chats_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t project_id,
+    uint32_t limit,
+    wp_str_view_t cursor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (!project_id.data || project_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "project_id is required");
+    }
+    std::string pid = sv_to_owned(project_id);
+    std::string cur = sv_to_owned(cursor);
+    return submit_str_async(
+        client, reactor, WP_CAP_PROJECTS, on_done, userdata, err,
+        [pid = std::move(pid), limit, cur = std::move(cur)](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->list_project_chats_async(pid, limit, cur, out, er);
+        }
+    );
+}
+
+wp_status_t wp_projects_options_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    return submit_str_async(
+        client, reactor, WP_CAP_PROJECTS, on_done, userdata, err,
+        [](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->project_options_async(out, er);
+        }
+    );
+}
+
+wp_status_t wp_account_verify_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    return submit_str_async(
+        client, reactor, WP_CAP_AUTH, on_done, userdata, err,
+        [](wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er) {
+            return e->verify_account_async(out, er);
+        }
+    );
+}
+
+wp_status_t wp_research_start_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t prompt,
+    wp_str_view_t chat_id,
+    wp_str_view_t model_id,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    (void)cancel;
+    if (!prompt.data || prompt.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "prompt is required");
+    }
+    std::string pr = sv_to_owned(prompt);
+    std::string cid = sv_to_owned(chat_id);
+    std::string mid = sv_to_owned(model_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_DEEP_RESEARCH, on_done, userdata, err,
+        [pr = std::move(pr), cid = std::move(cid), mid = std::move(mid)](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->research_start_async(pr, cid, mid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_research_approve_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    (void)cancel;
+    if (!session_id.data || session_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "session_id is required");
+    }
+    std::string sid = sv_to_owned(session_id);
+    std::string cid = sv_to_owned(chat_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_DEEP_RESEARCH, on_done, userdata, err,
+        [sid = std::move(sid), cid = std::move(cid)](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->research_approve_async(sid, cid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_research_poll_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    wp_str_view_t session_id,
+    wp_str_view_t chat_id,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    (void)cancel;
+    if (!session_id.data || session_id.len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "session_id is required");
+    }
+    std::string sid = sv_to_owned(session_id);
+    std::string cid = sv_to_owned(chat_id);
+    return submit_str_async(
+        client, reactor, WP_CAP_DEEP_RESEARCH, on_done, userdata, err,
+        [sid = std::move(sid), cid = std::move(cid)](
+            wp::core::providers::ProviderEngine *e, std::string &out, wp_error_t *er
+        ) {
+            return e->research_poll_async(sid, cid, out, er);
+        }
+    );
+}
+
+wp_status_t wp_audio_open_stream_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_async_audio_stream_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_TRANSCRIBE, err, &rc);
+    if (eng == nullptr) return rc;
+
+    wp::core::audio::SpeechAuthContext auth;
+    rc = eng->speech_auth_context(auth, err);
+    if (rc != WP_OK) return rc;
+
+    auto sess = wp::core::audio::create_unopened_speech_session(
+        auth, config, on_event, user_data, cancel, err
+    );
+    if (!sess) return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
+
+    auto handle = std::make_unique<wp_audio_stream>();
+    handle->session = std::move(sess);
+    handle->allocator = client->allocator;
+    handle->provider = client->provider;
+    handle->reactor = r;
+    wp::core::async::spawn_task(
+        *r->impl,
+        audio_open_coro(std::move(handle), on_done, userdata),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_audio_stream_push_async(
+    wp_audio_stream_t *stream,
+    wp_reactor_t *reactor,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (stream == nullptr || !stream->session) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "stream must not be null");
+    }
+    wp_reactor_t *r = resolve_stream_reactor(stream, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    std::vector<uint8_t> buf = bytes_to_vec(audio_bytes, audio_len);
+    wp::core::async::spawn_task(
+        *r->impl,
+        audio_push_coro(stream->session, std::move(buf), on_done, userdata),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_audio_stream_finish_async(
+    wp_audio_stream_t *stream,
+    wp_reactor_t *reactor,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (stream == nullptr || !stream->session) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "stream must not be null");
+    }
+    wp_reactor_t *r = resolve_stream_reactor(stream, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp::core::async::spawn_task(
+        *r->impl,
+        audio_finish_coro(stream->session, on_done, userdata),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_audio_stream_cancel_async(
+    wp_audio_stream_t *stream,
+    wp_reactor_t *reactor,
+    wp_async_status_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (stream == nullptr || !stream->session) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "stream must not be null");
+    }
+    wp_reactor_t *r = resolve_stream_reactor(stream, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    stream->session->request_stop();
+    wp::core::async::spawn_task(
+        *r->impl,
+        audio_cancel_coro(stream->session, on_done, userdata),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
+}
+
+wp_status_t wp_audio_transcribe_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    return wp_audio_transcribe_stream_async(
+        client, reactor, audio_bytes, audio_len, config, nullptr, nullptr, cancel, on_done, userdata, err
+    );
+}
+
+wp_status_t wp_audio_transcribe_stream_async(
+    wp_client_t *client,
+    wp_reactor_t *reactor,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_async_str_cb on_done,
+    void *userdata,
+    wp_error_t *err
+) {
+    if (audio_bytes == nullptr || audio_len == 0) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Audio input must not be empty");
+    }
+    wp_reactor_t *r = resolve_client_reactor(client, reactor, err);
+    if (r == nullptr) return WP_ERR_INVALID_ARG;
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_TRANSCRIBE, err, &rc);
+    if (eng == nullptr) return rc;
+
+    wp::core::audio::SpeechAuthContext auth;
+    rc = eng->speech_auth_context(auth, err);
+    if (rc != WP_OK) return rc;
+
+    wp_audio_config_t cfg{};
+    if (config != nullptr) cfg = *config;
+    std::string lang_hint = sv_to_owned(cfg.language_hint);
+    cfg.language_hint = {};
+    std::vector<uint8_t> buf = bytes_to_vec(audio_bytes, audio_len);
+    wp::core::async::spawn_task(
+        *r->impl,
+        audio_transcribe_coro(
+            std::move(auth),
+            std::move(buf),
+            cfg,
+            std::move(lang_hint),
+            on_event,
+            user_data,
+            cancel,
+            on_done,
+            userdata
+        ),
+        [](std::exception_ptr) {}
+    );
+    return WP_OK;
 }
 
 }  // extern "C"

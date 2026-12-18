@@ -31,6 +31,7 @@ struct wp_client {
     wp_capability_mask_t capabilities = 0;
     wp::core::StateMachine<wp_lifecycle_state_t> lifecycle = wp::core::make_lifecycle_machine();
     std::unique_ptr<wp::core::providers::ProviderEngine> engine;
+    wp_reactor_t *reactor = nullptr;  /* non-owning */
     mutable std::mutex mu;
 };
 

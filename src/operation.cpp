@@ -6,7 +6,9 @@
 #include <limits>
 #include <utility>
 
+#include "async/reactor.hpp"
 #include "error.hpp"
+#include "handles.hpp"
 #include "json/json.hpp"
 #include "webaiprovider/details.h"
 
@@ -68,6 +70,87 @@ void copy_json_array_into_builder(
         }
     }
     jb.obj_add_val(obj, key, yyjson_mut_arr(jb.doc()));
+}
+
+void build_c_send_options(
+    const OwnedSendOptions &src,
+    wp_cancel_token_t *cancel,
+    std::vector<wp_attachment_input_t> &out_atts,
+    wp_chat_send_options_t &out_opts
+) {
+    out_atts.clear();
+    out_atts.reserve(src.attachments.size());
+    for (const auto &a : src.attachments) {
+        wp_attachment_input_t item{};
+        item.path = wp_str_view_t{a.path.empty() ? nullptr : a.path.data(), a.path.size()};
+        item.name = wp_str_view_t{a.name.empty() ? nullptr : a.name.data(), a.name.size()};
+        item.mime_type =
+            wp_str_view_t{a.mime_type.empty() ? nullptr : a.mime_type.data(), a.mime_type.size()};
+        item.data = a.data.empty() ? nullptr : a.data.data();
+        item.data_len = a.data.size();
+        out_atts.push_back(item);
+    }
+
+    wp_chat_send_options_init(&out_opts);
+    out_opts.chat_id = wp_str_view_t{src.chat_id.data(), src.chat_id.size()};
+    out_opts.prompt = wp_str_view_t{src.prompt.data(), src.prompt.size()};
+    out_opts.model = wp_str_view_t{src.model.data(), src.model.size()};
+    out_opts.effort = wp_str_view_t{src.effort.data(), src.effort.size()};
+    out_opts.tool = src.tool;
+    out_opts.tool_timeout_ms = src.tool_timeout_ms;
+    out_opts.temporary = src.temporary;
+    out_opts.cancel_token = cancel;
+    out_opts.action = src.action;
+    out_opts.target_message_id = wp_str_view_t{
+        src.target_message_id.data(), src.target_message_id.size()
+    };
+    out_opts.attachments = out_atts.empty() ? nullptr : out_atts.data();
+    out_opts.attachment_count = out_atts.size();
+    out_opts.project_id = wp_str_view_t{src.project_id.data(), src.project_id.size()};
+}
+
+int operation_stream_event_cb(const wp_stream_event_t *ev, void *ud) {
+    auto *eng = static_cast<OperationEngine *>(ud);
+    uint8_t pause_unused = 0;
+    wp_status_t prc = eng->push_event(ev, &pause_unused, nullptr);
+    return (prc == WP_OK) ? 0 : 1;
+}
+
+wp_capability_t required_send_capability(const OwnedSendOptions &opts) noexcept {
+    if (opts.tool == WP_TOOL_WEB_SEARCH) return WP_CAP_WEB_SEARCH;
+    if (opts.tool == WP_TOOL_IMAGE_GENERATION) return WP_CAP_IMAGE_GENERATION;
+    if (opts.tool == WP_TOOL_DEEP_RESEARCH) return WP_CAP_DEEP_RESEARCH;
+    return WP_CAP_CHAT;
+}
+
+async::Task<void> run_operation_async(
+    std::shared_ptr<OperationEngine> self,
+    wp_client_t *client,
+    OwnedSendOptions snapshot_opts,
+    std::shared_ptr<transport::BackpressureController> bp,
+    std::shared_ptr<concurrency::CancelTokenState> op_cancel
+) {
+    std::vector<wp_attachment_input_t> c_atts;
+    wp_cancel_token local_cancel{std::move(op_cancel), Allocator::system()};
+    wp_chat_send_options_t c_opts{};
+    build_c_send_options(snapshot_opts, &local_cancel, c_atts, c_opts);
+
+    wp_error_t call_err;
+    wp_error_init(&call_err);
+    wp_timing_snapshot_t timing{};
+    timing.struct_size = sizeof(timing);
+
+    wp_status_t rc = WP_ERR_INVALID_STATE;
+    if (client != nullptr && client->engine) {
+        rc = co_await client->engine->send_stream_async(
+            &c_opts, operation_stream_event_cb, bp.get(), self.get(), &timing, &call_err
+        );
+    } else {
+        set_error(&call_err, WP_ERR_INVALID_STATE, "Client engine is unavailable");
+    }
+    self->finish(rc, rc == WP_OK ? nullptr : &call_err, &timing);
+    wp_error_reset(&call_err);
+    co_return;
 }
 
 }  // namespace
@@ -299,6 +382,82 @@ wp_status_t OperationEngine::fail_prepare(
 }
 
 wp_status_t OperationEngine::start(wp_reactor_t *reactor, wp_error_t *err) {
+    wp_reactor_t *eff_reactor = reactor;
+    if (eff_reactor == nullptr && client_ != nullptr) {
+        std::lock_guard<std::mutex> clk(client_->mu);
+        eff_reactor = client_->reactor;
+    }
+
+    if (client_ != nullptr && eff_reactor != nullptr) {
+        if (!eff_reactor->impl) {
+            return set_error(err, WP_ERR_INVALID_ARG, "Invalid reactor handle");
+        }
+        OwnedSendOptions snapshot_opts;
+        std::shared_ptr<transport::BackpressureController> bp;
+        std::shared_ptr<concurrency::CancelTokenState> op_cancel;
+        wp_operation_t *handle = nullptr;
+        wp_operation_state_t st = WP_OP_SENDING;
+        uint64_t seq = 0;
+        std::vector<NotifySub> subs;
+
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (state_ == WP_OP_CANCELLED) {
+                return set_error(err, WP_ERR_CANCELLED, "Operation cancelled", {}, 0, -1, WP_TRISTATE_FALSE);
+            }
+            if (state_ != WP_OP_PENDING && state_ != WP_OP_PREPARING) {
+                return set_error(err, WP_ERR_INVALID_STATE, "Operation has already started");
+            }
+            {
+                std::lock_guard<std::mutex> clk(client_->mu);
+                const char *pname = wp_provider_type_name(client_->provider);
+                if (client_->lifecycle.state() != WP_LIFECYCLE_OPEN || !client_->engine) {
+                    return set_error(
+                        err,
+                        WP_ERR_INVALID_STATE,
+                        "Provider client must be open before starting operation",
+                        pname
+                    );
+                }
+                wp_capability_t req_cap = required_send_capability(send_opts_);
+                if ((client_->capabilities & WP_CAP_BIT(req_cap)) == 0) {
+                    return set_error(
+                        err,
+                        WP_ERR_FEATURE_UNAVAILABLE,
+                        "Requested capability is not supported by this provider",
+                        pname,
+                        0,
+                        -1,
+                        WP_TRISTATE_FALSE,
+                        req_cap,
+                        true
+                    );
+                }
+            }
+
+            snapshot_opts = send_opts_;
+            op_cancel = op_cancel_;
+            bp = std::make_shared<transport::BackpressureController>();
+            bp_ = bp;
+            if (backpressure_paused_) {
+                bp->request_pause();
+            }
+            state_ = WP_OP_SENDING;
+            cv_.notify_all();
+            collect_subscribers_locked(handle, st, seq, subs);
+        }
+
+        dispatch_subscribers(handle, st, seq, subs);
+        async::spawn_task(
+            *eff_reactor->impl,
+            run_operation_async(
+                shared_from_this(), client_, std::move(snapshot_opts), std::move(bp), std::move(op_cancel)
+            ),
+            [](std::exception_ptr) {}
+        );
+        return WP_OK;
+    }
+
     wp_operation_t *handle = nullptr;
     wp_operation_state_t st = WP_OP_SENDING;
     uint64_t seq = 0;
@@ -310,13 +469,6 @@ wp_status_t OperationEngine::start(wp_reactor_t *reactor, wp_error_t *err) {
             return set_error(err, WP_ERR_CANCELLED, "Operation cancelled", {}, 0, -1, WP_TRISTATE_FALSE);
         }
         if (state_ == WP_OP_PENDING || state_ == WP_OP_PREPARING) {
-            if (client_ != nullptr && reactor != nullptr) {
-                return set_error(
-                    err,
-                    WP_ERR_UNSUPPORTED_OPERATION,
-                    "Reactor-bound provider execution is enabled in Phase 3; use wp_operation_run_blocking or driver-fed mode"
-                );
-            }
             state_ = WP_OP_SENDING;
             did_transition = true;
             cv_.notify_all();
@@ -357,56 +509,18 @@ wp_status_t OperationEngine::run_blocking(wp_error_t *err) {
     dispatch_subscribers(handle, st, seq, subs);
 
     std::vector<wp_attachment_input_t> c_atts;
-    c_atts.reserve(snapshot_opts.attachments.size());
-    for (const auto &a : snapshot_opts.attachments) {
-        wp_attachment_input_t item{};
-        item.path = wp_str_view_t{a.path.empty() ? nullptr : a.path.data(), a.path.size()};
-        item.name = wp_str_view_t{a.name.empty() ? nullptr : a.name.data(), a.name.size()};
-        item.mime_type =
-            wp_str_view_t{a.mime_type.empty() ? nullptr : a.mime_type.data(), a.mime_type.size()};
-        item.data = a.data.empty() ? nullptr : a.data.data();
-        item.data_len = a.data.size();
-        c_atts.push_back(item);
-    }
-
     wp_cancel_token local_cancel{op_cancel_, Allocator::system()};
-
     wp_chat_send_options_t c_opts{};
-    wp_chat_send_options_init(&c_opts);
-    c_opts.chat_id =
-        wp_str_view_t{snapshot_opts.chat_id.data(), snapshot_opts.chat_id.size()};
-    c_opts.prompt =
-        wp_str_view_t{snapshot_opts.prompt.data(), snapshot_opts.prompt.size()};
-    c_opts.model =
-        wp_str_view_t{snapshot_opts.model.data(), snapshot_opts.model.size()};
-    c_opts.effort =
-        wp_str_view_t{snapshot_opts.effort.data(), snapshot_opts.effort.size()};
-    c_opts.tool = snapshot_opts.tool;
-    c_opts.tool_timeout_ms = snapshot_opts.tool_timeout_ms;
-    c_opts.temporary = snapshot_opts.temporary;
-    c_opts.cancel_token = &local_cancel;
-    c_opts.action = snapshot_opts.action;
-    c_opts.target_message_id = wp_str_view_t{
-        snapshot_opts.target_message_id.data(), snapshot_opts.target_message_id.size()
-    };
-    c_opts.attachments = c_atts.empty() ? nullptr : c_atts.data();
-    c_opts.attachment_count = c_atts.size();
-    c_opts.project_id =
-        wp_str_view_t{snapshot_opts.project_id.data(), snapshot_opts.project_id.size()};
+    build_c_send_options(snapshot_opts, &local_cancel, c_atts, c_opts);
 
     wp_error_t call_err;
     wp_error_init(&call_err);
     wp_timing_snapshot_t timing{};
     timing.struct_size = sizeof(timing);
 
-    auto on_ev = [](const wp_stream_event_t *ev, void *ud) -> int {
-        auto *eng = static_cast<OperationEngine *>(ud);
-        uint8_t pause_unused = 0;
-        wp_status_t prc = eng->push_event(ev, &pause_unused, nullptr);
-        return (prc == WP_OK) ? 0 : 1;
-    };
-
-    wp_status_t rc = wp_chats_send_stream(client, &c_opts, on_ev, this, &timing, &call_err);
+    wp_status_t rc = wp_chats_send_stream(
+        client, &c_opts, operation_stream_event_cb, this, &timing, &call_err
+    );
     finish(rc, rc == WP_OK ? nullptr : &call_err, &timing);
     if (rc != WP_OK) {
         copy_error(err);

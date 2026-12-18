@@ -713,6 +713,95 @@ static void test_c99_sentinel_pow(void) {
     wp_error_reset(&err);
 }
 
+static void noop_async_status_cb(wp_status_t status, const wp_error_t *err, void *userdata) {
+    (void)status;
+    (void)err;
+    (void)userdata;
+}
+
+static void noop_async_str_cb(
+    wp_status_t status,
+    wp_str_view_t result,
+    const wp_error_t *err,
+    void *userdata
+) {
+    (void)status;
+    (void)result;
+    (void)err;
+    (void)userdata;
+}
+
+static void test_c99_async_abi_guards(void) {
+    wp_error_t err;
+    wp_error_init(&err);
+
+    wp_runtime_t *rt = NULL;
+    assert(wp_runtime_create(NULL, &rt, &err) == WP_OK);
+
+    wp_kv_t cookies[1] = {{sv("sso"), sv("sso-val")}};
+    wp_account_options_t acc_opts;
+    wp_account_options_init(&acc_opts);
+    acc_opts.provider = WP_PROVIDER_GROK;
+    acc_opts.name = sv("c99-async-guard");
+    acc_opts.cookies.items = cookies;
+    acc_opts.cookies.count = 1;
+
+    wp_account_t *acc = NULL;
+    assert(wp_account_create(rt, &acc_opts, &acc, &err) == WP_OK);
+
+    wp_client_t *cli = NULL;
+    assert(wp_client_create(rt, acc, NULL, &cli, &err) == WP_OK);
+    assert(wp_client_reactor(cli) == NULL);
+
+    /* Without an attached or explicit reactor, async entrypoints reject with WP_ERR_INVALID_ARG. */
+    assert(wp_client_open_async(cli, NULL, noop_async_status_cb, NULL, &err) == WP_ERR_INVALID_ARG);
+    wp_error_reset(&err);
+
+    assert(
+        wp_chats_list_async(cli, NULL, sv(""), 0, noop_async_str_cb, NULL, &err) ==
+        WP_ERR_INVALID_ARG
+    );
+    wp_error_reset(&err);
+
+    assert(wp_models_list_async(cli, NULL, 0, noop_async_str_cb, NULL, &err) == WP_ERR_INVALID_ARG);
+    wp_error_reset(&err);
+
+    assert(wp_client_open_async(cli, NULL, NULL, NULL, &err) == WP_ERR_INVALID_ARG);
+    wp_error_reset(&err);
+
+    wp_reactor_t *reactor = NULL;
+    assert(wp_reactor_create_shared(rt, &reactor, &err) == WP_OK);
+    assert(reactor != NULL);
+
+    assert(wp_client_attach_reactor(cli, reactor, &err) == WP_OK);
+    assert(wp_client_reactor(cli) == reactor);
+
+    /* Null client and not-yet-open state guards do not dispatch background work. */
+    assert(wp_client_open_async(NULL, reactor, noop_async_status_cb, NULL, &err) == WP_ERR_INVALID_ARG);
+    wp_error_reset(&err);
+
+    assert(
+        wp_chats_list_async(cli, NULL, sv(""), 0, noop_async_str_cb, NULL, &err) ==
+        WP_ERR_INVALID_STATE
+    );
+    wp_error_reset(&err);
+
+    assert(wp_models_list_async(cli, NULL, 0, noop_async_str_cb, NULL, &err) == WP_ERR_INVALID_STATE);
+    wp_error_reset(&err);
+
+    assert(wp_client_attach_reactor(cli, NULL, &err) == WP_OK);
+    assert(wp_client_reactor(cli) == NULL);
+
+    assert(wp_client_open_async(cli, NULL, noop_async_status_cb, NULL, &err) == WP_ERR_INVALID_ARG);
+    wp_error_reset(&err);
+
+    wp_reactor_destroy(reactor);
+    wp_client_destroy(cli);
+    wp_account_destroy(acc);
+    wp_runtime_destroy(rt);
+    wp_error_reset(&err);
+}
+
 int main(void) {
     test_abi_and_allocator();
     test_account_client_and_capabilities();
@@ -720,6 +809,7 @@ int main(void) {
     test_abi_mismatch_enums_and_errors();
     test_c99_chatgpt_streaming_resources_and_leaks();
     test_c99_sentinel_pow();
+    test_c99_async_abi_guards();
     puts("All pure C99 ABI tests passed.");
     return 0;
 }

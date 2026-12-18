@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -1046,6 +1047,162 @@ void test_grok_provider(const wp::Runtime &rt) {
     assert(cli.close().has_value());
 }
 
+void test_shared_reactor_async_and_operation(const wp::Runtime &rt) {
+    const std::string ndjson_fixture = read_fixture("providers/grok_stream.ndjson");
+    LoopbackServer srv([&](const MockRequest &req) -> MockResponse {
+        if (req.method == "GET" && req.path == "/rest/user-settings") {
+            return {200, "application/json", R"({"userId":"grok-u1"})"};
+        }
+        if (req.method == "POST" && req.path == "/rest/modes") {
+            return {
+                200,
+                "application/json",
+                R"({"defaultModeId":"auto","modes":[{"id":"auto","title":"Auto","availability":{"available":{}}},{"id":"fast","title":"Fast","modelMode":"MODEL_MODE_FAST","availability":{"available":{}}}]})"
+            };
+        }
+        if (req.method == "POST" && req.path == "/rest/models") {
+            return {
+                200,
+                "application/json",
+                R"({"models":[{"modelId":"grok-3","modelMode":"MODEL_MODE_FAST","name":"Grok 3"}]})"
+            };
+        }
+        if (req.method == "GET" && req.path.starts_with("/rest/app-chat/conversations?")) {
+            return {200, "application/json", R"({"conversations":[{"conversationId":"grk-1"}]})"};
+        }
+        if (req.method == "POST" && req.path == "/rest/app-chat/conversations/new") {
+            return {200, "application/x-ndjson", ndjson_fixture};
+        }
+        return {404, "application/json", R"({"error":"not found"})"};
+    });
+
+    wp_reactor_t *reactor = nullptr;
+    wp_error_t err{};
+    wp_error_init(&err);
+    assert(wp_reactor_create_shared(rt.raw(), &reactor, &err) == WP_OK);
+    assert(reactor != nullptr);
+
+    {
+        auto acc = wp::Account::from_cookies(
+                       rt, WP_PROVIDER_GROK, {{"sso", "sso-val"}, {"sso-rw", "sso-rw-val"}}
+        )
+                       .value();
+        std::string origin = srv.base_url();
+        wp_client_options_t opts = make_loopback_opts(origin);
+        auto cli = wp::Client::create(rt, acc, &opts).value();
+
+        assert(wp_client_attach_reactor(cli.raw(), reactor, &err) == WP_OK);
+        assert(wp_client_reactor(cli.raw()) == reactor);
+
+        struct StatusResult {
+            wp_status_t status = WP_OK;
+        };
+        auto on_status = [](wp_status_t status, const wp_error_t *, void *ud) {
+            auto *prom = static_cast<std::promise<StatusResult> *>(ud);
+            prom->set_value(StatusResult{status});
+        };
+
+        struct StrResult {
+            wp_status_t status = WP_OK;
+            std::string payload;
+        };
+        auto on_str = [](wp_status_t status, wp_str_view_t res, const wp_error_t *, void *ud) {
+            auto *prom = static_cast<std::promise<StrResult> *>(ud);
+            std::string s;
+            if (res.data != nullptr && res.len > 0) {
+                s.assign(res.data, res.len);
+            }
+            prom->set_value(StrResult{status, std::move(s)});
+        };
+
+        std::promise<StatusResult> open_prom;
+        auto open_fut = open_prom.get_future();
+        assert(wp_client_open_async(cli.raw(), nullptr, on_status, &open_prom, &err) == WP_OK);
+        assert(open_fut.get().status == WP_OK);
+
+        std::promise<StrResult> chats_prom;
+        auto chats_fut = chats_prom.get_future();
+        assert(
+            wp_chats_list_async(cli.raw(), nullptr, wp_str_view_t{}, 0, on_str, &chats_prom, &err) ==
+            WP_OK
+        );
+        auto chats_res = chats_fut.get();
+        assert(chats_res.status == WP_OK);
+        assert(chats_res.payload.find("grk-1") != std::string::npos);
+
+        std::promise<StrResult> models_prom;
+        auto models_fut = models_prom.get_future();
+        assert(wp_models_list_async(cli.raw(), reactor, 0, on_str, &models_prom, &err) == WP_OK);
+        auto models_res = models_fut.get();
+        assert(models_res.status == WP_OK);
+        assert(models_res.payload.find("grok-3") != std::string::npos);
+
+        // Concurrent fan-out on the single shared C reactor
+        constexpr int kConcurrent = 4;
+        std::vector<std::promise<StrResult>> fan_proms(kConcurrent);
+        std::vector<std::future<StrResult>> fan_futs;
+        fan_futs.reserve(kConcurrent);
+        for (int i = 0; i < kConcurrent; ++i) {
+            fan_futs.push_back(fan_proms[i].get_future());
+        }
+        for (int i = 0; i < kConcurrent; ++i) {
+            assert(
+                wp_chats_list_async(
+                    cli.raw(), reactor, wp_str_view_t{}, 0, on_str, &fan_proms[i], &err
+                ) == WP_OK
+            );
+        }
+        for (int i = 0; i < kConcurrent; ++i) {
+            auto r = fan_futs[i].get();
+            assert(r.status == WP_OK);
+            assert(r.payload.find("grk-1") != std::string::npos);
+        }
+
+        // Reactor-bound OperationEngine::start using attached reactor
+        std::string prompt = "Hello reactor op";
+        wp_chat_send_options_t send_opts{};
+        wp_chat_send_options_init(&send_opts);
+        send_opts.prompt = wp_str_view_t{prompt.data(), prompt.size()};
+
+        wp_operation_options_t op_opts{};
+        wp_operation_options_init(&op_opts);
+
+        wp_operation_t *op = nullptr;
+        assert(wp_operation_create(cli.raw(), &send_opts, &op_opts, &op, &err) == WP_OK);
+        assert(wp_operation_start(op, nullptr, &err) == WP_OK);
+
+        wp_operation_state_t op_state = WP_OP_PENDING;
+        assert(wp_operation_wait_stage(op, WP_OP_COMPLETED, 5000, nullptr, &op_state, &err) == WP_OK);
+        assert(op_state == WP_OP_COMPLETED);
+        assert(wp_operation_is_done(op) == 1);
+        assert(wp_operation_error(op, &err) == WP_OK);
+
+        wp_owned_str_t resp_json{};
+        assert(wp_operation_snapshot_response(op, &resp_json, &err) == WP_OK);
+        assert(resp_json.data != nullptr);
+        assert(std::string_view(resp_json.data, resp_json.len).find("Answer!") != std::string_view::npos);
+        wp_owned_str_free(&resp_json);
+
+        wp_owned_str_t ev_json{};
+        uint64_t next_seq = 0;
+        uint8_t eof = 0;
+        assert(wp_operation_poll_events(op, 0, 64, &ev_json, &next_seq, &eof, &err) == WP_OK);
+        assert(ev_json.data != nullptr && ev_json.len > 2);
+        assert(eof == 1);
+        wp_owned_str_free(&ev_json);
+
+        wp_operation_destroy(op);
+
+        std::promise<StatusResult> close_prom;
+        auto close_fut = close_prom.get_future();
+        assert(wp_client_close_async(cli.raw(), nullptr, on_status, &close_prom, &err) == WP_OK);
+        assert(close_fut.get().status == WP_OK);
+    }
+
+    wp_reactor_destroy(reactor);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
@@ -1054,6 +1211,7 @@ int main() {
     test_claude_provider(rt);
     test_gemini_provider(rt);
     test_grok_provider(rt);
+    test_shared_reactor_async_and_operation(rt);
     std::cout << "All C++20 provider engine tests passed." << std::endl;
     return 0;
 }
