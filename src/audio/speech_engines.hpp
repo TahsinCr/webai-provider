@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "async/reactor.hpp"
+#include "async/task.hpp"
 #include "audio/audio_pcm.hpp"
 #include "webaiprovider/errors.h"
 #include "webaiprovider/transport.h"
@@ -30,17 +32,48 @@ struct SpeechAuthContext {
     wp_transport_t *transport = nullptr;  // optional existing transport for HTTP (Gemini)
 };
 
-class AudioStreamSession {
+class AudioStreamSession : public std::enable_shared_from_this<AudioStreamSession> {
 public:
     virtual ~AudioStreamSession() = default;
 
-    virtual wp_status_t open(wp_error_t *err) = 0;
-    virtual wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) = 0;
-    virtual wp_status_t finish(std::string &out_result_json, wp_error_t *err) = 0;
-    virtual wp_status_t cancel(wp_error_t *err) = 0;
+    // Single-implementation C++20 coroutine surface:
+    virtual async::Task<wp_status_t> open_async(wp_error_t *err) = 0;
+    virtual async::Task<wp_status_t> push_async(
+        std::vector<std::uint8_t> bytes, wp_error_t *err
+    ) = 0;
+    virtual async::Task<wp_status_t> finish_async(
+        std::string &out_result_json, wp_error_t *err
+    ) = 0;
+    virtual async::Task<wp_status_t> cancel_async(wp_error_t *err) = 0;
+    virtual void request_stop() noexcept {}
+
+    // Synchronous convenience wrappers (provided via SyncAudioStreamSession or blocking helpers):
+    virtual wp_status_t open(wp_error_t *err) {
+        return async::drive_blocking(open_async(err));
+    }
+    virtual wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) {
+        std::vector<std::uint8_t> buf;
+        if (bytes != nullptr && len > 0) buf.assign(bytes, bytes + len);
+        return async::drive_blocking(push_async(std::move(buf), err));
+    }
+    virtual wp_status_t finish(std::string &out_result_json, wp_error_t *err) {
+        return async::drive_blocking(finish_async(out_result_json, err));
+    }
+    virtual wp_status_t cancel(wp_error_t *err) {
+        return async::drive_blocking(cancel_async(err));
+    }
 };
 
 std::string provider_audio_limits_json(wp_provider_type_t provider);
+
+std::shared_ptr<AudioStreamSession> create_unopened_speech_session(
+    const SpeechAuthContext &auth,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_error_t *err
+);
 
 std::unique_ptr<AudioStreamSession> create_speech_session(
     const SpeechAuthContext &auth,
@@ -48,6 +81,17 @@ std::unique_ptr<AudioStreamSession> create_speech_session(
     wp_audio_event_fn on_event,
     void *user_data,
     wp_cancel_token_t *cancel,
+    wp_error_t *err
+);
+
+async::Task<wp_status_t> transcribe_audio_bytes_async(
+    SpeechAuthContext auth,
+    std::vector<std::uint8_t> audio_bytes,
+    wp_audio_config_t config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    std::string &out_result_json,
     wp_error_t *err
 );
 

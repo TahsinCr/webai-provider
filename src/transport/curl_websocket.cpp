@@ -599,8 +599,8 @@ async::Task<wp_status_t> ws_connect_async(
         *out_ws = new (raw) wp_ws{
             alloc,
             nullptr,
-            reactor->is_blocking() ? nullptr : reactor,
-            reactor->is_blocking() ? std::weak_ptr<async::ReactorInbox>{} : reactor->inbox(),
+            reactor,
+            reactor->inbox(),
             easy,
             cfg.max_response_bytes > 0 ? cfg.max_response_bytes : (64u * 1024u * 1024u),
             false,
@@ -893,7 +893,16 @@ void wp_ws_destroy(wp_ws_t *ws) {
             curl_easy_cleanup(ws->easy);
         } else if (auto inbox = ws->attached_inbox.lock();
                    inbox && ws->attached_reactor != nullptr) {
-            ws->attached_reactor->release_kept_easy(ws->easy, /*cleanup_easy=*/true);
+            bool reactor_alive = false;
+            {
+                std::lock_guard<std::mutex> lk(inbox->mu);
+                reactor_alive = inbox->alive;
+            }
+            if (reactor_alive) {
+                ws->attached_reactor->release_kept_easy(ws->easy, /*cleanup_easy=*/true);
+            } else {
+                curl_easy_cleanup(ws->easy);
+            }
         } else {
             curl_easy_cleanup(ws->easy);
         }

@@ -254,24 +254,24 @@ std::vector<std::pair<std::string, std::string>> GrokProviderEngine::default_hea
     };
 }
 
-wp_status_t GrokProviderEngine::open(wp_error_t *err) {
-    auto doc = http_send_json(
+async::Task<wp_status_t> GrokProviderEngine::open_async(wp_error_t *err) {
+    auto doc = co_await http_send_json_async(
         transport_.handle, "GET", "/rest/user-settings", default_headers(false), cookies_, {}, true, nullptr, err
     );
     if (!doc.has_value()) {
-        return err && err->status != WP_OK ? err->status : WP_ERR_ACCOUNT_PAUSED;
+        co_return err && err->status != WP_OK ? err->status : WP_ERR_ACCOUNT_PAUSED;
     }
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::close(wp_error_t *) {
+async::Task<wp_status_t> GrokProviderEngine::close_async(wp_error_t *) {
     continuations_.clear();
     std::lock_guard<std::mutex> lock(models_mu_);
     cached_models_json_.clear();
     default_model_id_.clear();
     mode_specs_.clear();
     models_expiry_ = {};
-    return WP_OK;
+    co_return WP_OK;
 }
 
 void GrokProviderEngine::resolve_model_spec(
@@ -306,7 +306,7 @@ void GrokProviderEngine::resolve_model_spec(
     out_name = key;
 }
 
-wp_status_t GrokProviderEngine::list_models(
+async::Task<wp_status_t> GrokProviderEngine::list_models_async(
     bool force_refresh,
     std::string &out_json,
     wp_error_t *err
@@ -316,30 +316,30 @@ wp_status_t GrokProviderEngine::list_models(
         if (!force_refresh && !cached_models_json_.empty() &&
             std::chrono::steady_clock::now() < models_expiry_) {
             out_json = cached_models_json_;
-            return WP_OK;
+            co_return WP_OK;
         }
     }
 
     static constexpr std::string_view kLocaleBody = R"({"locale":"en"})";
-    auto modes_doc = http_send_json(
+    auto modes_doc = co_await http_send_json_async(
         transport_.handle, "POST", "/rest/modes", default_headers(false), cookies_,
-        kLocaleBody, true, nullptr, err
+        std::string(kLocaleBody), true, nullptr, err
     );
     if (!modes_doc.has_value()) {
-        return (err && err->status != WP_OK) ? err->status : WP_ERR_PROVIDER;
+        co_return (err && err->status != WP_OK) ? err->status : WP_ERR_PROVIDER;
     }
-    auto models_doc = http_send_json(
+    auto models_doc = co_await http_send_json_async(
         transport_.handle, "POST", "/rest/models", default_headers(false), cookies_,
-        kLocaleBody, true, nullptr, err
+        std::string(kLocaleBody), true, nullptr, err
     );
     if (!models_doc.has_value()) {
-        return (err && err->status != WP_OK) ? err->status : WP_ERR_PROVIDER;
+        co_return (err && err->status != WP_OK) ? err->status : WP_ERR_PROVIDER;
     }
 
     yyjson_val *modes_arr = yyjson_obj_get(modes_doc->root(), "modes");
     yyjson_val *details_arr = yyjson_obj_get(models_doc->root(), "models");
     if (!yyjson_is_arr(modes_arr) || !yyjson_is_arr(details_arr)) {
-        return set_error(
+        co_return set_error(
             err, WP_ERR_COMPATIBILITY, "Grok model catalog response contract changed", "grok"
         );
     }
@@ -444,7 +444,7 @@ wp_status_t GrokProviderEngine::list_models(
     jb.obj_add_val(root, "models", out_arr);
     auto serialized = jb.dump();
     if (!serialized.has_value()) {
-        return set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to serialize Grok model catalog");
+        co_return set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to serialize Grok model catalog");
     }
 
     {
@@ -455,11 +455,11 @@ wp_status_t GrokProviderEngine::list_models(
         models_expiry_ = std::chrono::steady_clock::now() + std::chrono::seconds(300);
     }
     out_json = std::move(*serialized);
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::list_chats(
-    std::string_view cursor,
+async::Task<wp_status_t> GrokProviderEngine::list_chats_async(
+    std::string cursor,
     std::uint32_t limit,
     std::string &out_json,
     wp_error_t *err
@@ -468,24 +468,24 @@ wp_status_t GrokProviderEngine::list_chats(
     std::string path = "/rest/app-chat/conversations?pageSize=" + std::to_string(lim);
     if (!cursor.empty()) path += "&cursor=" + url_encode(cursor);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), false);
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::get_chat(
-    std::string_view chat_id,
+async::Task<wp_status_t> GrokProviderEngine::get_chat_async(
+    std::string chat_id,
     std::string &out_json,
     wp_error_t *err
 ) {
     if (chat_id.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "grok");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "grok");
     }
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "GET",
         "/rest/app-chat/conversations/" + url_encode(chat_id),
@@ -498,25 +498,25 @@ wp_status_t GrokProviderEngine::get_chat(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::rename_chat(
-    std::string_view chat_id,
-    std::string_view title,
+async::Task<wp_status_t> GrokProviderEngine::rename_chat_async(
+    std::string chat_id,
+    std::string title,
     wp_error_t *err
 ) {
     if (chat_id.empty() || title.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "chat_id and title must not be empty", "grok");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "chat_id and title must not be empty", "grok");
     }
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "title", title);
     auto payload = jb.dump();
     HttpRespGuard resp;
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "PATCH",
         "/rest/app-chat/conversations/" + url_encode(chat_id),
@@ -531,13 +531,13 @@ wp_status_t GrokProviderEngine::rename_chat(
     );
 }
 
-wp_status_t GrokProviderEngine::delete_chat(std::string_view chat_id, wp_error_t *err) {
+async::Task<wp_status_t> GrokProviderEngine::delete_chat_async(std::string chat_id, wp_error_t *err) {
     if (chat_id.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "grok");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "grok");
     }
-    continuations_.invalidate(std::string(chat_id));
+    continuations_.invalidate(chat_id);
     HttpRespGuard resp;
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "DELETE",
         "/rest/app-chat/conversations/" + url_encode(chat_id),
@@ -552,8 +552,8 @@ wp_status_t GrokProviderEngine::delete_chat(std::string_view chat_id, wp_error_t
     );
 }
 
-wp_status_t GrokProviderEngine::list_projects(
-    std::string_view cursor,
+async::Task<wp_status_t> GrokProviderEngine::list_projects_async(
+    std::string cursor,
     std::uint32_t,
     std::string &out_json,
     wp_error_t *err
@@ -561,12 +561,12 @@ wp_status_t GrokProviderEngine::list_projects(
     std::string path = "/rest/workspaces";
     if (!cursor.empty()) path += "?cursor=" + url_encode(cursor);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), true);
-    return WP_OK;
+    co_return WP_OK;
 }
 
 wp_status_t GrokProviderEngine::audio_limits(std::string &out_json, wp_error_t *) {
@@ -575,28 +575,36 @@ wp_status_t GrokProviderEngine::audio_limits(std::string &out_json, wp_error_t *
     return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::send_stream(
+async::Task<wp_status_t> GrokProviderEngine::send_stream_async(
     const wp_chat_send_options_t *opts,
     wp_stream_event_cb on_event,
+    transport::BackpressureController *bp,
     void *userdata,
     wp_timing_snapshot_t *out_timing,
     wp_error_t *err
 ) {
-    std::string_view chat_id = sv_from_c(opts->chat_id);
-    std::string_view prompt = sv_from_c(opts->prompt);
-    if (prompt.empty() && opts->action != WP_ACTION_RETRY) {
-        return set_error(err, WP_ERR_INVALID_ARG, "Prompt must not be empty", "grok");
+    std::string chat_id(sv_from_c(opts->chat_id));
+    std::string prompt(sv_from_c(opts->prompt));
+    std::string model_req(sv_from_c(opts->model));
+    std::string project_id(sv_from_c(opts->project_id));
+    std::string target_msg(sv_from_c(opts->target_message_id));
+    wp_tool_kind_t tool = opts->tool;
+    uint8_t temporary = opts->temporary;
+    wp_message_action_t action = opts->action;
+    wp_cancel_token_t *cancel_tok = opts->cancel_token;
+
+    if (prompt.empty() && action != WP_ACTION_RETRY) {
+        co_return set_error(err, WP_ERR_INVALID_ARG, "Prompt must not be empty", "grok");
     }
 
     StreamEventEmitter emitter(on_event, userdata);
     emitter.mark_preparing();
 
     std::string parent_id;
-    std::string_view target_msg = sv_from_c(opts->target_message_id);
     if (!target_msg.empty()) {
-        parent_id.assign(target_msg);
+        parent_id = target_msg;
     } else if (!chat_id.empty()) {
-        if (auto cached = continuations_.get(std::string(chat_id))) {
+        if (auto cached = continuations_.get(chat_id)) {
             parent_id = std::move(*cached);
         }
     }
@@ -610,7 +618,7 @@ wp_status_t GrokProviderEngine::send_stream(
             std::vector<std::uint8_t> fbytes;
             if (!read_attachment_input(opts->attachments[i], fname, fmime, fbytes, err)) {
                 emitter.emit_terminal_failure(false);
-                return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
+                co_return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
             }
             json::JsonBuilder ujb;
             auto *uroot = ujb.make_root_obj();
@@ -620,7 +628,7 @@ wp_status_t GrokProviderEngine::send_stream(
             ujb.obj_add_str(du, "fileMimeType", fmime);
             ujb.obj_add_str(du, "fileSource", "SELF_UPLOAD_FILE_SOURCE");
             ujb.obj_add_val(uroot, "directUpload", du);
-            auto udoc = http_send_json(
+            auto udoc = co_await http_send_json_async(
                 transport_.handle,
                 "POST",
                 "/rest/app-chat/upload-file-v2/complete",
@@ -628,12 +636,12 @@ wp_status_t GrokProviderEngine::send_stream(
                 cookies_,
                 ujb.dump().value_or("{}"),
                 true,
-                opts->cancel_token,
+                cancel_tok,
                 err
             );
             if (!udoc.has_value()) {
                 emitter.emit_terminal_failure(false);
-                return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
+                co_return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
             }
             std::string asset_id;
             if (auto a = json::JsonDoc::as_str(udoc->ptr("/fileMetadata/assetId"))) asset_id.assign(*a);
@@ -658,19 +666,19 @@ wp_status_t GrokProviderEngine::send_stream(
     for (const auto &id : uploaded_image_ids) jb.arr_append_str(iarr, id);
     jb.obj_add_val(root, "imageAttachments", iarr);
     jb.obj_add_bool(root, "disableSearch", false);
-    jb.obj_add_bool(root, "temporary", opts->temporary != 0);
-    jb.obj_add_bool(root, "isRegenRequest", opts->action == WP_ACTION_RETRY);
-    if (!sv_from_c(opts->project_id).empty()) {
+    jb.obj_add_bool(root, "temporary", temporary != 0);
+    jb.obj_add_bool(root, "isRegenRequest", action == WP_ACTION_RETRY);
+    if (!project_id.empty()) {
         auto *warr = jb.new_arr();
-        jb.arr_append_str(warr, sv_from_c(opts->project_id));
+        jb.arr_append_str(warr, project_id);
         jb.obj_add_val(root, "workspaceIds", warr);
     }
-    if (opts->tool == WP_TOOL_IMAGE_GENERATION) {
+    if (tool == WP_TOOL_IMAGE_GENERATION) {
         jb.obj_add_bool(root, "enableImageGeneration", true);
     }
     std::string model_mode;
     std::string model_name;
-    resolve_model_spec(sv_from_c(opts->model), model_mode, model_name);
+    resolve_model_spec(model_req, model_mode, model_name);
     if (!model_mode.empty()) jb.obj_add_str(root, "modelMode", model_mode);
     if (!model_name.empty()) jb.obj_add_str(root, "modelName", model_name);
     else if (model_mode.empty()) jb.obj_add_str(root, "modelName", "grok-3");
@@ -679,20 +687,6 @@ wp_status_t GrokProviderEngine::send_stream(
                            ? "/rest/app-chat/conversations/new"
                            : ("/rest/app-chat/conversations/" + url_encode(chat_id) + "/responses");
     auto body_str = jb.dump();
-    const auto hdrs = default_headers(true);
-    std::vector<wp_kv_t> hkv;
-    for (const auto &[k, v] : hdrs) hkv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
-    std::vector<wp_kv_t> ckv;
-    for (const auto &[k, v] : cookies_) ckv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
-
-    wp_http_request_t req{};
-    wp_http_request_init(&req);
-    req.method = c_from_sv("POST");
-    req.url = c_from_sv(path);
-    req.headers = wp_kv_list_t{hkv.data(), hkv.size()};
-    req.cookies = wp_kv_list_t{ckv.empty() ? nullptr : ckv.data(), ckv.size()};
-    req.body = wp_bytes_view_t{reinterpret_cast<const uint8_t *>(body_str->data()), body_str->size()};
-    req.check_status = 1;
 
     struct StreamCtx {
         StreamEventEmitter &emitter;
@@ -894,22 +888,35 @@ wp_status_t GrokProviderEngine::send_stream(
     };
 
     emitter.mark_sending();
-    wp_status_t tr_rc = wp_transport_stream(
-        transport_.handle, &req, opts->cancel_token, nullptr, stream_cb, &wrap, out_timing, err
+    wp_status_t tr_rc = co_await http_stream_async(
+        transport_.handle,
+        "POST",
+        std::move(path),
+        default_headers(true),
+        cookies_,
+        body_str.value_or("{}"),
+        true,
+        cancel_tok,
+        nullptr,
+        stream_cb,
+        bp,
+        &wrap,
+        out_timing,
+        err
     );
     if (sctx.frame_rc != WP_OK) {
         emitter.emit_terminal_failure(false);
-        return sctx.frame_rc;
+        co_return sctx.frame_rc;
     }
     if (tr_rc != WP_OK) {
         emitter.emit_terminal_failure(tr_rc == WP_ERR_CANCELLED);
-        return tr_rc;
+        co_return tr_rc;
     }
 
     if (!sctx.line_buf.empty() && !emitter.aborted()) {
         if (process_line(sctx.line_buf) != 0 && sctx.frame_rc != WP_OK) {
             emitter.emit_terminal_failure(false);
-            return sctx.frame_rc;
+            co_return sctx.frame_rc;
         }
         sctx.line_buf.clear();
     }
@@ -925,36 +932,36 @@ wp_status_t GrokProviderEngine::send_stream(
     if (!emitter.aborted()) {
         if (sctx.conversation_id.empty()) {
             emitter.emit_terminal_failure(false);
-            return set_error(err, WP_ERR_PROVIDER, "Grok did not return a conversation ID", "grok");
+            co_return set_error(err, WP_ERR_PROVIDER, "Grok did not return a conversation ID", "grok");
         }
         if (!sctx.complete) {
             emitter.emit_terminal_failure(false);
-            return set_error(err, WP_ERR_STREAM, "Grok stream ended before response completion", "grok");
+            co_return set_error(err, WP_ERR_STREAM, "Grok stream ended before response completion", "grok");
         }
         if (!sctx.response_id.empty()) {
             continuations_.put(sctx.conversation_id, sctx.response_id, sctx.response_id.size());
         }
         emitter.emit_complete("{\"conversation_id\":\"" + sctx.conversation_id + "\"}");
     }
-    return emitter.result(err, "grok");
+    co_return emitter.result(err, "grok");
 }
 
-wp_status_t GrokProviderEngine::get_project(
-    std::string_view project_id, std::string &out_json, wp_error_t *err
+async::Task<wp_status_t> GrokProviderEngine::get_project_async(
+    std::string project_id, std::string &out_json, wp_error_t *err
 ) {
     HttpRespGuard resp;
     std::string path = "/rest/workspaces/" + url_encode(project_id);
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
 
     auto pdoc = json::JsonDoc::parse(out_json, nullptr);
     if (pdoc.has_value() && yyjson_is_obj(pdoc->root()) &&
         yyjson_obj_get(pdoc->root(), "files") == nullptr) {
         std::string files_json;
-        if (list_project_attachments(project_id, files_json, nullptr) == WP_OK) {
+        if ((co_await list_project_attachments_async(project_id, files_json, nullptr)) == WP_OK) {
             auto fdoc = json::JsonDoc::parse(files_json, nullptr);
             yyjson_val *farr = nullptr;
             if (fdoc.has_value()) {
@@ -970,12 +977,12 @@ wp_status_t GrokProviderEngine::get_project(
             }
         }
     }
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::create_project(
-    std::string_view name,
-    std::string_view instructions,
+async::Task<wp_status_t> GrokProviderEngine::create_project_async(
+    std::string name,
+    std::string instructions,
     std::string &out_json,
     wp_error_t *err
 ) {
@@ -984,7 +991,7 @@ wp_status_t GrokProviderEngine::create_project(
     jb.obj_add_str(root, "name", name);
     jb.obj_add_str(root, "customPersonality", instructions);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "POST",
         "/rest/workspaces",
@@ -997,15 +1004,15 @@ wp_status_t GrokProviderEngine::create_project(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::update_project(
-    std::string_view project_id,
-    std::string_view name,
-    std::string_view instructions,
+async::Task<wp_status_t> GrokProviderEngine::update_project_async(
+    std::string project_id,
+    std::string name,
+    std::string instructions,
     std::string &out_json,
     wp_error_t *err
 ) {
@@ -1015,10 +1022,10 @@ wp_status_t GrokProviderEngine::update_project(
     if (!instructions.empty()) jb.obj_add_str(root, "customPersonality", instructions);
     HttpRespGuard resp;
     std::string path = "/rest/workspaces/" + url_encode(project_id);
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "PUT",
-        path,
+        std::move(path),
         default_headers(),
         cookies_,
         jb.dump().value_or("{}"),
@@ -1028,21 +1035,21 @@ wp_status_t GrokProviderEngine::update_project(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::delete_project(std::string_view project_id, wp_error_t *err) {
+async::Task<wp_status_t> GrokProviderEngine::delete_project_async(std::string project_id, wp_error_t *err) {
     HttpRespGuard resp;
     std::string path = "/rest/workspaces/" + url_encode(project_id);
-    return http_send_raw(
-        transport_.handle, "DELETE", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    co_return co_await http_send_raw_async(
+        transport_.handle, "DELETE", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
 }
 
-wp_status_t GrokProviderEngine::move_chat_to_project(
-    std::string_view chat_id, std::string_view project_id, wp_error_t *err
+async::Task<wp_status_t> GrokProviderEngine::move_chat_to_project_async(
+    std::string chat_id, std::string project_id, wp_error_t *err
 ) {
     if (!project_id.empty()) {
         json::JsonBuilder jb;
@@ -1050,10 +1057,10 @@ wp_status_t GrokProviderEngine::move_chat_to_project(
         jb.obj_add_str(root, "conversationId", chat_id);
         HttpRespGuard resp;
         std::string path = "/rest/workspaces/" + url_encode(project_id) + "/conversations";
-        return http_send_raw(
+        co_return co_await http_send_raw_async(
             transport_.handle,
             "POST",
-            path,
+            std::move(path),
             default_headers(),
             cookies_,
             jb.dump().value_or("{}"),
@@ -1069,10 +1076,10 @@ wp_status_t GrokProviderEngine::move_chat_to_project(
     jb.obj_add_null(root, "workspaceId");
     HttpRespGuard resp;
     std::string path = "/rest/app-chat/conversations/" + url_encode(chat_id);
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "PATCH",
-        path,
+        std::move(path),
         default_headers(),
         cookies_,
         jb.dump().value_or("{}"),
@@ -1084,25 +1091,24 @@ wp_status_t GrokProviderEngine::move_chat_to_project(
     );
 }
 
-wp_status_t GrokProviderEngine::list_project_attachments(
-    std::string_view project_id, std::string &out_json, wp_error_t *err
+async::Task<wp_status_t> GrokProviderEngine::list_project_attachments_async(
+    std::string project_id, std::string &out_json, wp_error_t *err
 ) {
     HttpRespGuard resp;
     std::string path = "/rest/workspaces/" + url_encode(project_id) + "/files?recursive=true";
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::upload_project_attachment(
-    std::string_view project_id,
-    std::string_view filename,
-    std::string_view mime_type,
-    const std::uint8_t *data,
-    size_t len,
+async::Task<wp_status_t> GrokProviderEngine::upload_project_attachment_async(
+    std::string project_id,
+    std::string filename,
+    std::string mime_type,
+    std::vector<std::uint8_t> data,
     std::string &out_json,
     wp_error_t *err
 ) {
@@ -1110,16 +1116,16 @@ wp_status_t GrokProviderEngine::upload_project_attachment(
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "fileName", filename);
     jb.obj_add_str(
-        root, "mimeType", mime_type.empty() ? std::string_view("text/plain") : mime_type
+        root, "mimeType", mime_type.empty() ? std::string_view("text/plain") : std::string_view(mime_type)
     );
-    std::string b64 = (data && len > 0) ? base64_encode_bytes(data, len) : std::string{};
+    std::string b64 = !data.empty() ? base64_encode_bytes(data.data(), data.size()) : std::string{};
     jb.obj_add_str(root, "content", b64);
     HttpRespGuard resp;
     std::string path = "/rest/workspaces/" + url_encode(project_id) + "/files/upload";
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "POST",
-        path,
+        std::move(path),
         default_headers(),
         cookies_,
         jb.dump().value_or("{}"),
@@ -1129,18 +1135,18 @@ wp_status_t GrokProviderEngine::upload_project_attachment(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::delete_project_attachment(
-    std::string_view project_id, std::string_view attachment_id, wp_error_t *err
+async::Task<wp_status_t> GrokProviderEngine::delete_project_attachment_async(
+    std::string project_id, std::string attachment_id, wp_error_t *err
 ) {
     std::string base = "/rest/workspaces/" + url_encode(project_id);
     std::string list_json;
     std::string path;
-    if (list_project_attachments(project_id, list_json, nullptr) == WP_OK) {
+    if ((co_await list_project_attachments_async(project_id, list_json, nullptr)) == WP_OK) {
         if (auto doc = json::JsonDoc::parse(list_json, nullptr)) {
             yyjson_val *items = yyjson_is_arr(doc->root())
                                     ? doc->root()
@@ -1168,22 +1174,22 @@ wp_status_t GrokProviderEngine::delete_project_attachment(
         }
     }
     if (path.empty()) {
-        if (attachment_id.find('/') != std::string_view::npos ||
-            attachment_id.find('.') != std::string_view::npos) {
+        if (attachment_id.find('/') != std::string::npos ||
+            attachment_id.find('.') != std::string::npos) {
             path = base + "/files?path=" + url_encode(attachment_id) + "&recursive=false";
         } else {
             path = base + "/assets/" + url_encode(attachment_id);
         }
     }
     HttpRespGuard resp;
-    return http_send_raw(
-        transport_.handle, "DELETE", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    co_return co_await http_send_raw_async(
+        transport_.handle, "DELETE", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
 }
 
-wp_status_t GrokProviderEngine::download_resource(
-    std::string_view,
-    std::string_view resource_uri,
+async::Task<wp_status_t> GrokProviderEngine::download_resource_async(
+    std::string,
+    std::string resource_uri,
     std::vector<std::uint8_t> &out_bytes,
     std::string &out_mime_type,
     wp_error_t *err
@@ -1192,17 +1198,17 @@ wp_status_t GrokProviderEngine::download_resource(
     wp_status_t rc = WP_OK;
     static constexpr std::string_view kAssetOrigin = "https://assets.grok.com";
     if (resource_uri.starts_with(kAssetOrigin) ||
-        (resource_uri.find("://") == std::string_view::npos && !resource_uri.starts_with("/rest/"))) {
+        (resource_uri.find("://") == std::string::npos && !resource_uri.starts_with("/rest/"))) {
         std::string full_url = resolve_grok_asset_url(resource_uri);
         TransportGuard asset_tr;
         wp_transport_config_t cfg{};
         wp_transport_config_init(&cfg);
         rc = wp_transport_create(nullptr, c_from_sv(kAssetOrigin), &cfg, nullptr, &asset_tr.handle, err);
-        if (rc != WP_OK) return rc;
-        rc = http_send_raw(
+        if (rc != WP_OK) co_return rc;
+        rc = co_await http_send_raw_async(
             asset_tr.handle,
             "GET",
-            full_url,
+            std::move(full_url),
             {{"accept", "*/*"}, {"origin", "https://grok.com"}, {"referer", "https://grok.com/"}},
             cookies_,
             {},
@@ -1213,10 +1219,10 @@ wp_status_t GrokProviderEngine::download_resource(
             err
         );
     } else {
-        rc = http_send_raw(
+        rc = co_await http_send_raw_async(
             transport_.handle,
             "GET",
-            resource_uri,
+            std::move(resource_uri),
             default_headers(),
             cookies_,
             {},
@@ -1227,50 +1233,50 @@ wp_status_t GrokProviderEngine::download_resource(
             err
         );
     }
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     if (resp.raw.body.data && resp.raw.body.len > 0) {
         out_bytes.assign(resp.raw.body.data, resp.raw.body.data + resp.raw.body.len);
     }
     wp_str_view_t ct = wp_http_response_header(&resp.raw, c_from_sv("content-type"));
     out_mime_type = (ct.data && ct.len > 0) ? std::string(ct.data, ct.len)
                                             : std::string("application/octet-stream");
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::verify_account(std::string &out_json, wp_error_t *err) {
+async::Task<wp_status_t> GrokProviderEngine::verify_account_async(std::string &out_json, wp_error_t *err) {
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", "/rest/app-chat/models", default_headers(), cookies_, {}, true,
         nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::list_project_chats(
-    std::string_view project_id,
+async::Task<wp_status_t> GrokProviderEngine::list_project_chats_async(
+    std::string project_id,
     std::uint32_t limit,
-    std::string_view,
+    std::string,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string path = "/rest/workspaces/" + url_encode(project_id) + "/conversations?pageSize=" +
                        std::to_string(limit > 0 ? limit : 50u);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, resp,
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp,
         nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), false);
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t GrokProviderEngine::project_options(std::string &out_json, wp_error_t *) {
+async::Task<wp_status_t> GrokProviderEngine::project_options_async(std::string &out_json, wp_error_t *) {
     out_json =
         R"({"fields":["name","instructions"],"sources":[{"id":"text","title":"Text"},{"id":"file","title":"File","accept":"*/*"}],"remove_sources":true})";
-    return WP_OK;
+    co_return WP_OK;
 }
 
 wp_status_t GrokProviderEngine::speech_auth_context(

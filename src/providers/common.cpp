@@ -228,6 +228,47 @@ wp_status_t http_send_raw(
     return wp_transport_send(transport, &req, cancel, &out_resp.raw, out_timing, err);
 }
 
+async::Task<wp_status_t> http_send_raw_async(
+    wp_transport_t *transport,
+    std::string method,
+    std::string url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string body,
+    bool check_status,
+    wp_cancel_token_t *cancel,
+    HttpRespGuard &out_resp,
+    wp_timing_snapshot_t *out_timing,
+    wp_error_t *err
+) {
+    std::vector<wp_kv_t> hkv;
+    hkv.reserve(headers.size());
+    for (const auto &[k, v] : headers) {
+        hkv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
+    }
+    std::vector<wp_kv_t> ckv;
+    ckv.reserve(cookies.size());
+    for (const auto &[k, v] : cookies) {
+        ckv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
+    }
+
+    wp_http_request_t req{};
+    wp_http_request_init(&req);
+    req.method = c_from_sv(method);
+    req.url = c_from_sv(url);
+    req.headers = wp_kv_list_t{hkv.empty() ? nullptr : hkv.data(), hkv.size()};
+    req.cookies = wp_kv_list_t{ckv.empty() ? nullptr : ckv.data(), ckv.size()};
+    req.body = wp_bytes_view_t{
+        body.empty() ? nullptr : reinterpret_cast<const uint8_t *>(body.data()),
+        body.size(),
+    };
+    req.check_status = check_status ? 1 : 0;
+
+    co_return co_await transport::transport_send_async(
+        transport, &req, cancel, &out_resp.raw, out_timing, err
+    );
+}
+
 std::optional<wp::core::json::JsonDoc> http_send_json(
     wp_transport_t *transport,
     std::string_view method,
@@ -259,6 +300,83 @@ std::optional<wp::core::json::JsonDoc> http_send_json(
         return wp::core::json::JsonDoc::parse("{}", err);
     }
     return wp::core::json::JsonDoc::parse(resp.text(), err);
+}
+
+async::Task<std::optional<wp::core::json::JsonDoc>> http_send_json_async(
+    wp_transport_t *transport,
+    std::string method,
+    std::string url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string body,
+    bool check_status,
+    wp_cancel_token_t *cancel,
+    wp_error_t *err
+) {
+    HttpRespGuard resp;
+    if ((co_await http_send_raw_async(
+            transport,
+            std::move(method),
+            std::move(url),
+            std::move(headers),
+            std::move(cookies),
+            std::move(body),
+            check_status,
+            cancel,
+            resp,
+            nullptr,
+            err
+        )) != WP_OK) {
+        co_return std::nullopt;
+    }
+    if (resp.raw.status_code == 204 || resp.text().empty()) {
+        co_return wp::core::json::JsonDoc::parse("{}", err);
+    }
+    co_return wp::core::json::JsonDoc::parse(resp.text(), err);
+}
+
+async::Task<wp_status_t> http_stream_async(
+    wp_transport_t *transport,
+    std::string method,
+    std::string url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string body,
+    bool check_status,
+    wp_cancel_token_t *cancel,
+    wp_http_head_cb on_head,
+    wp_http_chunk_cb on_chunk,
+    transport::BackpressureController *bp,
+    void *userdata,
+    wp_timing_snapshot_t *out_timing,
+    wp_error_t *err
+) {
+    std::vector<wp_kv_t> hkv;
+    hkv.reserve(headers.size());
+    for (const auto &[k, v] : headers) {
+        hkv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
+    }
+    std::vector<wp_kv_t> ckv;
+    ckv.reserve(cookies.size());
+    for (const auto &[k, v] : cookies) {
+        ckv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
+    }
+
+    wp_http_request_t req{};
+    wp_http_request_init(&req);
+    req.method = c_from_sv(method);
+    req.url = c_from_sv(url);
+    req.headers = wp_kv_list_t{hkv.empty() ? nullptr : hkv.data(), hkv.size()};
+    req.cookies = wp_kv_list_t{ckv.empty() ? nullptr : ckv.data(), ckv.size()};
+    req.body = wp_bytes_view_t{
+        body.empty() ? nullptr : reinterpret_cast<const uint8_t *>(body.data()),
+        body.size(),
+    };
+    req.check_status = check_status ? 1 : 0;
+
+    co_return co_await transport::transport_stream_async(
+        transport, &req, cancel, on_head, on_chunk, bp, userdata, out_timing, err
+    );
 }
 
 struct ModelCatalog::Result {
@@ -330,6 +448,53 @@ wp_status_t ModelCatalog::load(
     }
     out = result.body;
     return WP_OK;
+}
+
+async::Task<wp_status_t> ModelCatalog::load_async(
+    bool refresh, std::string provider, std::string &out, wp_error_t *err, FetchAsync fetch
+) {
+    uint64_t generation = 0;
+    Snapshot hit;
+    {
+        std::lock_guard lock(mu_);
+        generation = generation_;
+        if (!refresh) hit = current_locked();
+    }
+    if (hit) {
+        out = hit->body;
+        co_return WP_OK;
+    }
+
+    auto result = std::make_shared<Result>();
+    HttpRespGuard response;
+    result->status = co_await fetch(response, &result->error);
+    if (result->status != WP_OK) {
+        const auto &e = result->error;
+        co_return set_error(
+            err,
+            result->status,
+            e.message ? std::string_view(e.message, e.message_len) : "Failed to load models",
+            provider,
+            e.http_status,
+            e.retry_after_ms,
+            e.message_submitted,
+            static_cast<wp_capability_t>(e.capability),
+            e.fatal != 0
+        );
+    }
+    if (!json::JsonDoc::parse(response.text(), &result->error)) {
+        co_return set_error(err, WP_ERR_PROVIDER, "Invalid model catalog JSON", provider);
+    }
+    result->body = response.text();
+    {
+        std::lock_guard lock(mu_);
+        if (generation == generation_) {
+            cached_ = result->body.size() <= 512 * 1024 ? result : nullptr;
+            expiry_ = Clock::now() + std::chrono::seconds(300);
+        }
+    }
+    out = result->body;
+    co_return WP_OK;
 }
 
 StreamEventEmitter::StreamEventEmitter(wp_stream_event_cb cb, void *userdata)

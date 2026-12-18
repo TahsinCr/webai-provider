@@ -271,18 +271,18 @@ std::string ClaudeProviderEngine::org_base(wp_error_t *err) const {
     return "/api/organizations/" + url_encode(org_uuid_);
 }
 
-wp_status_t ClaudeProviderEngine::open(wp_error_t *err) {
-    auto doc = http_send_json(
+async::Task<wp_status_t> ClaudeProviderEngine::open_async(wp_error_t *err) {
+    auto doc = co_await http_send_json_async(
         transport_.handle, "GET", "/api/bootstrap", default_headers(false), cookies_, {}, true, nullptr, err
     );
     if (!doc.has_value()) {
-        return err && err->status != WP_OK ? err->status : WP_ERR_ACCOUNT_PAUSED;
+        co_return err && err->status != WP_OK ? err->status : WP_ERR_ACCOUNT_PAUSED;
     }
 
     yyjson_val *account = doc->ptr("/account");
     yyjson_val *memberships = yyjson_is_obj(account) ? yyjson_obj_get(account, "memberships") : nullptr;
     if (!yyjson_is_arr(memberships)) {
-        return set_error(err, WP_ERR_ACCOUNT_PAUSED, "Claude session could not be verified", "claude");
+        co_return set_error(err, WP_ERR_ACCOUNT_PAUSED, "Claude session could not be verified", "claude");
     }
 
     std::string selected_pref;
@@ -323,104 +323,121 @@ wp_status_t ClaudeProviderEngine::open(wp_error_t *err) {
         if (selected_pref.empty() && chat_orgs.size() == 1) {
             matched = chat_orgs.front();
         } else {
-            return set_error(
+            co_return set_error(
                 err, WP_ERR_ACCOUNT_PAUSED, "Claude workspace selection is invalid", "claude"
             );
         }
     }
 
-    std::lock_guard<std::mutex> lock(mu_);
-    org_uuid_ = std::move(matched);
-    return WP_OK;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        org_uuid_ = std::move(matched);
+    }
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::close(wp_error_t *) {
+async::Task<wp_status_t> ClaudeProviderEngine::close_async(wp_error_t *) {
     {
         std::lock_guard<std::mutex> lock(mu_);
         org_uuid_.clear();
     }
     catalog_.clear();
     continuations_.clear();
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::list_models(
+async::Task<wp_status_t> ClaudeProviderEngine::list_models_async(
     bool force_refresh,
     std::string &out_json,
     wp_error_t *err
 ) {
-    wp_status_t rc = catalog_.load(force_refresh, "claude", out_json, err, [&](HttpRespGuard &resp, wp_error_t *error) {
-        const auto base = org_base(error);
-        if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
-        return http_send_raw(
-            transport_.handle, "GET", base + "/model_selector/chat", default_headers(false),
-            cookies_, {}, true, nullptr, resp, nullptr, error
-        );
-    });
+    wp_status_t rc = co_await catalog_.load_async(
+        force_refresh,
+        "claude",
+        out_json,
+        err,
+        [this](HttpRespGuard &resp, wp_error_t *error) -> async::Task<wp_status_t> {
+            const auto base = org_base(error);
+            if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
+            co_return co_await http_send_raw_async(
+                transport_.handle,
+                "GET",
+                base + "/model_selector/chat",
+                default_headers(false),
+                cookies_,
+                {},
+                true,
+                nullptr,
+                resp,
+                nullptr,
+                error
+            );
+        }
+    );
     if (rc == WP_OK) {
         out_json = normalize_claude_model_catalog(out_json);
     }
-    return rc;
+    co_return rc;
 }
 
-wp_status_t ClaudeProviderEngine::list_chats(
-    std::string_view cursor,
+async::Task<wp_status_t> ClaudeProviderEngine::list_chats_async(
+    std::string cursor,
     std::uint32_t limit,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     std::uint32_t lim = limit == 0 ? 50u : limit;
-    std::string off = cursor.empty() ? "0" : std::string(cursor);
+    std::string off = cursor.empty() ? "0" : std::move(cursor);
     std::string path = base + "/chat_conversations?limit=" + std::to_string(lim) + "&offset=" + url_encode(off);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), false);
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::get_chat(
-    std::string_view chat_id,
+async::Task<wp_status_t> ClaudeProviderEngine::get_chat_async(
+    std::string chat_id,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     if (chat_id.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "claude");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "claude");
     }
     std::string path =
         base + "/chat_conversations/" + url_encode(chat_id) +
         "?tree=True&rendering_mode=messages&render_all_tools=true";
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(false), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::rename_chat(
-    std::string_view chat_id,
-    std::string_view title,
+async::Task<wp_status_t> ClaudeProviderEngine::rename_chat_async(
+    std::string chat_id,
+    std::string title,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     if (chat_id.empty() || title.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "chat_id and title must not be empty", "claude");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "chat_id and title must not be empty", "claude");
     }
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "name", title);
     auto payload = jb.dump();
     HttpRespGuard resp;
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "PUT",
         base + "/chat_conversations/" + url_encode(chat_id),
@@ -435,15 +452,15 @@ wp_status_t ClaudeProviderEngine::rename_chat(
     );
 }
 
-wp_status_t ClaudeProviderEngine::delete_chat(std::string_view chat_id, wp_error_t *err) {
+async::Task<wp_status_t> ClaudeProviderEngine::delete_chat_async(std::string chat_id, wp_error_t *err) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     if (chat_id.empty()) {
-        return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "claude");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "chat_id must not be empty", "claude");
     }
-    continuations_.invalidate(std::string(chat_id));
+    continuations_.invalidate(chat_id);
     HttpRespGuard resp;
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "DELETE",
         base + "/chat_conversations/" + url_encode(chat_id),
@@ -458,16 +475,16 @@ wp_status_t ClaudeProviderEngine::delete_chat(std::string_view chat_id, wp_error
     );
 }
 
-wp_status_t ClaudeProviderEngine::list_projects(
-    std::string_view,
+async::Task<wp_status_t> ClaudeProviderEngine::list_projects_async(
+    std::string,
     std::uint32_t,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "GET",
         base + "/projects",
@@ -480,9 +497,9 @@ wp_status_t ClaudeProviderEngine::list_projects(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), true);
-    return WP_OK;
+    co_return WP_OK;
 }
 
 wp_status_t ClaudeProviderEngine::audio_limits(std::string &out_json, wp_error_t *) {
@@ -491,29 +508,35 @@ wp_status_t ClaudeProviderEngine::audio_limits(std::string &out_json, wp_error_t
     return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::send_stream(
+async::Task<wp_status_t> ClaudeProviderEngine::send_stream_async(
     const wp_chat_send_options_t *opts,
     wp_stream_event_cb on_event,
+    transport::BackpressureController *bp,
     void *userdata,
     wp_timing_snapshot_t *out_timing,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
 
-    std::string_view prompt = sv_from_c(opts->prompt);
+    std::string prompt(sv_from_c(opts->prompt));
     if (prompt.empty() && opts->action != WP_ACTION_RETRY) {
-        return set_error(err, WP_ERR_INVALID_ARG, "Prompt must not be empty", "claude");
+        co_return set_error(err, WP_ERR_INVALID_ARG, "Prompt must not be empty", "claude");
     }
 
     StreamEventEmitter emitter(on_event, userdata);
     emitter.mark_preparing();
 
-    std::string cid = sv_from_c(opts->chat_id).empty() ? generate_uuid_v4() : std::string(sv_from_c(opts->chat_id));
+    std::string req_chat_id(sv_from_c(opts->chat_id));
+    std::string cid = req_chat_id.empty() ? generate_uuid_v4() : req_chat_id;
     std::string parent_uuid;
-    std::string_view project_id = sv_from_c(opts->project_id);
+    std::string project_id(sv_from_c(opts->project_id));
+    std::string target_message_id(sv_from_c(opts->target_message_id));
+    std::string model_str(sv_from_c(opts->model));
+    std::string effort_str(sv_from_c(opts->effort));
+    wp_cancel_token_t *cancel_tok = opts->cancel_token;
 
-    if (sv_from_c(opts->chat_id).empty()) {
+    if (req_chat_id.empty()) {
         json::JsonBuilder cjb;
         auto *croot = cjb.make_root_obj();
         cjb.obj_add_str(croot, "uuid", cid);
@@ -521,7 +544,7 @@ wp_status_t ClaudeProviderEngine::send_stream(
         cjb.obj_add_bool(croot, "is_temporary", opts->temporary != 0);
         if (!project_id.empty()) cjb.obj_add_str(croot, "project_uuid", project_id);
         auto cbody = cjb.dump();
-        auto created = http_send_json(
+        auto created = co_await http_send_json_async(
             transport_.handle,
             "POST",
             base + "/chat_conversations",
@@ -529,18 +552,18 @@ wp_status_t ClaudeProviderEngine::send_stream(
             cookies_,
             *cbody,
             true,
-            opts->cancel_token,
+            cancel_tok,
             err
         );
         if (!created.has_value()) {
             emitter.emit_terminal_failure(false);
-            return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
+            co_return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
         }
         if (auto p = json::JsonDoc::as_str(created->ptr("/current_leaf_message_uuid"))) {
             parent_uuid.assign(*p);
         }
-    } else if (!sv_from_c(opts->target_message_id).empty()) {
-        parent_uuid.assign(sv_from_c(opts->target_message_id));
+    } else if (!target_message_id.empty()) {
+        parent_uuid = std::move(target_message_id);
     } else if (auto cached = continuations_.get(cid)) {
         parent_uuid = std::move(*cached);
     }
@@ -560,7 +583,7 @@ wp_status_t ClaudeProviderEngine::send_stream(
             std::vector<std::uint8_t> fbytes;
             if (!read_attachment_input(opts->attachments[i], fname, fmime, fbytes, err)) {
                 emitter.emit_terminal_failure(false);
-                return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
+                co_return err && err->status != WP_OK ? err->status : WP_ERR_INVALID_ARG;
             }
             std::string boundary;
             std::string mbody = build_multipart_form_data(
@@ -572,20 +595,20 @@ wp_status_t ClaudeProviderEngine::send_stream(
                 {"referer", "https://claude.ai/"},
                 {"content-type", "multipart/form-data; boundary=" + boundary},
             };
-            auto udoc = http_send_json(
+            auto udoc = co_await http_send_json_async(
                 transport_.handle,
                 "POST",
                 base + "/convert_document",
-                uhdrs,
+                std::move(uhdrs),
                 cookies_,
-                mbody,
+                std::move(mbody),
                 true,
-                opts->cancel_token,
+                cancel_tok,
                 err
             );
             if (!udoc.has_value()) {
                 emitter.emit_terminal_failure(false);
-                return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
+                co_return err && err->status != WP_OK ? err->status : WP_ERR_REQUEST_NOT_SENT;
             }
             if (auto u = json::JsonDoc::as_str(udoc->ptr("/file_uuid"))) {
                 uploaded_file_uuids.emplace_back(*u);
@@ -612,7 +635,7 @@ wp_status_t ClaudeProviderEngine::send_stream(
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "prompt", prompt);
-    if (!sv_from_c(opts->model).empty()) jb.obj_add_str(root, "model", sv_from_c(opts->model));
+    if (!model_str.empty()) jb.obj_add_str(root, "model", model_str);
     jb.obj_add_str(root, "timezone", "UTC");
     auto *atts_arr = jb.new_arr();
     for (const auto &doc : inline_docs) {
@@ -635,7 +658,7 @@ wp_status_t ClaudeProviderEngine::send_stream(
     jb.arr_append(tools_arr, ws_tool);
     jb.obj_add_val(root, "tools", tools_arr);
     if (!parent_uuid.empty()) jb.obj_add_str(root, "parent_message_uuid", parent_uuid);
-    std::string_view effort = sv_from_c(opts->effort);
+    std::string_view effort(effort_str);
     if (!effort.empty()) {
         size_t colon = effort.find(':');
         if (colon != std::string_view::npos) {
@@ -650,21 +673,7 @@ wp_status_t ClaudeProviderEngine::send_stream(
     }
 
     auto body_str = jb.dump();
-    const auto hdrs = default_headers(true);
-    std::vector<wp_kv_t> hkv;
-    for (const auto &[k, v] : hdrs) hkv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
-    std::vector<wp_kv_t> ckv;
-    for (const auto &[k, v] : cookies_) ckv.push_back(wp_kv_t{c_from_sv(k), c_from_sv(v)});
-
     std::string comp_url = base + "/chat_conversations/" + url_encode(cid) + "/completion";
-    wp_http_request_t req{};
-    wp_http_request_init(&req);
-    req.method = c_from_sv("POST");
-    req.url = c_from_sv(comp_url);
-    req.headers = wp_kv_list_t{hkv.data(), hkv.size()};
-    req.cookies = wp_kv_list_t{ckv.empty() ? nullptr : ckv.data(), ckv.size()};
-    req.body = wp_bytes_view_t{reinterpret_cast<const uint8_t *>(body_str->data()), body_str->size()};
-    req.check_status = 1;
 
     struct StreamCtx {
         StreamEventEmitter &emitter;
@@ -870,49 +879,62 @@ wp_status_t ClaudeProviderEngine::send_stream(
     };
 
     emitter.mark_sending();
-    wp_status_t tr_rc = wp_transport_stream(
-        transport_.handle, &req, opts->cancel_token, nullptr, stream_cb, &wrap, out_timing, err
+    wp_status_t tr_rc = co_await http_stream_async(
+        transport_.handle,
+        "POST",
+        std::move(comp_url),
+        default_headers(true),
+        cookies_,
+        body_str.value_or("{}"),
+        true,
+        cancel_tok,
+        nullptr,
+        stream_cb,
+        bp,
+        &wrap,
+        out_timing,
+        err
     );
     if (sctx.frame_rc != WP_OK) {
         emitter.emit_terminal_failure(false);
-        return sctx.frame_rc;
+        co_return sctx.frame_rc;
     }
     if (tr_rc != WP_OK) {
         emitter.emit_terminal_failure(tr_rc == WP_ERR_CANCELLED);
-        return tr_rc;
+        co_return tr_rc;
     }
     if (!emitter.aborted()) {
         wp_status_t fin_rc = sctx.sse.feed(nullptr, 0, true, process_frame, err);
         if (fin_rc != WP_OK) {
             emitter.emit_terminal_failure(false);
-            return fin_rc;
+            co_return fin_rc;
         }
         if (sctx.frame_rc != WP_OK) {
             emitter.emit_terminal_failure(false);
-            return sctx.frame_rc;
+            co_return sctx.frame_rc;
         }
     }
     if (!emitter.aborted() && !sctx.completed) {
         emitter.emit_terminal_failure(false);
-        return set_error(err, WP_ERR_STREAM, "Claude stream ended before completion", "claude");
+        co_return set_error(err, WP_ERR_STREAM, "Claude stream ended before completion", "claude");
     }
     if (sctx.completed && !sctx.response_id.empty()) {
         continuations_.put(cid, sctx.response_id, sctx.response_id.size());
     }
-    return emitter.result(err, "claude");
+    co_return emitter.result(err, "claude");
 }
 
-wp_status_t ClaudeProviderEngine::get_project(
-    std::string_view project_id, std::string &out_json, wp_error_t *err
+async::Task<wp_status_t> ClaudeProviderEngine::get_project_async(
+    std::string project_id, std::string &out_json, wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     HttpRespGuard resp;
     std::string pbase = base + "/projects/" + url_encode(project_id);
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", pbase, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
 
     auto pdoc = json::JsonDoc::parse(out_json, nullptr);
@@ -923,14 +945,14 @@ wp_status_t ClaudeProviderEngine::get_project(
         HttpRespGuard fresp;
         std::string docs_json = "[]";
         std::string files_json = "[]";
-        if (http_send_raw(transport_.handle, "GET", pbase + "/docs", default_headers(), cookies_, {},
-                          false, nullptr, dresp, nullptr, nullptr) == WP_OK &&
+        if ((co_await http_send_raw_async(transport_.handle, "GET", pbase + "/docs", default_headers(), cookies_, {},
+                                          false, nullptr, dresp, nullptr, nullptr)) == WP_OK &&
             dresp.raw.status_code >= 200 && dresp.raw.status_code < 300) {
             auto ddoc = json::JsonDoc::parse(dresp.text(), nullptr);
             if (ddoc.has_value() && yyjson_is_arr(ddoc->root())) docs_json.assign(dresp.text());
         }
-        if (http_send_raw(transport_.handle, "GET", pbase + "/files", default_headers(), cookies_, {},
-                          false, nullptr, fresp, nullptr, nullptr) == WP_OK &&
+        if ((co_await http_send_raw_async(transport_.handle, "GET", pbase + "/files", default_headers(), cookies_, {},
+                                          false, nullptr, fresp, nullptr, nullptr)) == WP_OK &&
             fresp.raw.status_code >= 200 && fresp.raw.status_code < 300) {
             auto fdoc = json::JsonDoc::parse(fresp.text(), nullptr);
             if (fdoc.has_value() && yyjson_is_arr(fdoc->root())) files_json.assign(fresp.text());
@@ -940,17 +962,17 @@ wp_status_t ClaudeProviderEngine::get_project(
             out_json += ",\"docs\":" + docs_json + ",\"files\":" + files_json + "}";
         }
     }
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::create_project(
-    std::string_view name,
-    std::string_view instructions,
+async::Task<wp_status_t> ClaudeProviderEngine::create_project_async(
+    std::string name,
+    std::string instructions,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_str(root, "name", name);
@@ -958,7 +980,7 @@ wp_status_t ClaudeProviderEngine::create_project(
     jb.obj_add_bool(root, "is_private", true);
     jb.obj_add_str(root, "prompt_template", instructions);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "POST",
         base + "/projects",
@@ -971,30 +993,30 @@ wp_status_t ClaudeProviderEngine::create_project(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::update_project(
-    std::string_view project_id,
-    std::string_view name,
-    std::string_view instructions,
+async::Task<wp_status_t> ClaudeProviderEngine::update_project_async(
+    std::string project_id,
+    std::string name,
+    std::string instructions,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     if (!name.empty()) jb.obj_add_str(root, "name", name);
     if (!instructions.empty()) jb.obj_add_str(root, "prompt_template", instructions);
     HttpRespGuard resp;
     std::string path = base + "/projects/" + url_encode(project_id);
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "PUT",
-        path,
+        std::move(path),
         default_headers(),
         cookies_,
         jb.dump().value_or("{}"),
@@ -1004,26 +1026,26 @@ wp_status_t ClaudeProviderEngine::update_project(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::delete_project(std::string_view project_id, wp_error_t *err) {
+async::Task<wp_status_t> ClaudeProviderEngine::delete_project_async(std::string project_id, wp_error_t *err) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     HttpRespGuard resp;
     std::string path = base + "/projects/" + url_encode(project_id);
-    return http_send_raw(
-        transport_.handle, "DELETE", path, default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
+    co_return co_await http_send_raw_async(
+        transport_.handle, "DELETE", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
 }
 
-wp_status_t ClaudeProviderEngine::move_chat_to_project(
-    std::string_view chat_id, std::string_view project_id, wp_error_t *err
+async::Task<wp_status_t> ClaudeProviderEngine::move_chat_to_project_async(
+    std::string chat_id, std::string project_id, wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     {
         json::JsonBuilder mjb;
         auto *mroot = mjb.make_root_obj();
@@ -1033,7 +1055,7 @@ wp_status_t ClaudeProviderEngine::move_chat_to_project(
         if (project_id.empty()) mjb.obj_add_null(mroot, "project_uuid");
         else mjb.obj_add_str(mroot, "project_uuid", project_id);
         HttpRespGuard mresp;
-        wp_status_t mrc = http_send_raw(
+        wp_status_t mrc = co_await http_send_raw_async(
             transport_.handle,
             "POST",
             base + "/chat_conversations/move_many",
@@ -1047,15 +1069,15 @@ wp_status_t ClaudeProviderEngine::move_chat_to_project(
             err
         );
         if (mrc == WP_OK && mresp.raw.status_code >= 200 && mresp.raw.status_code < 300) {
-            return WP_OK;
+            co_return WP_OK;
         }
         if (mrc != WP_OK || (mresp.raw.status_code != 404 && mresp.raw.status_code != 405)) {
-            if (mrc != WP_OK) return mrc;
+            if (mrc != WP_OK) co_return mrc;
             wp_status_t st = WP_ERR_PROVIDER;
             if (mresp.raw.status_code == 401 || mresp.raw.status_code == 403) st = WP_ERR_ACCOUNT_PAUSED;
             else if (mresp.raw.status_code == 404) st = WP_ERR_REMOTE_NOT_FOUND;
             else if (mresp.raw.status_code == 429) st = WP_ERR_RATE_LIMITED;
-            return set_error(
+            co_return set_error(
                 err, st, "Claude move_chat_to_project failed", "claude", mresp.raw.status_code
             );
         }
@@ -1066,10 +1088,10 @@ wp_status_t ClaudeProviderEngine::move_chat_to_project(
     else jb.obj_add_str(root, "project_uuid", project_id);
     HttpRespGuard resp;
     std::string path = base + "/chat_conversations/" + url_encode(chat_id);
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "PUT",
-        path,
+        std::move(path),
         default_headers(),
         cookies_,
         jb.dump().value_or("{}"),
@@ -1081,17 +1103,17 @@ wp_status_t ClaudeProviderEngine::move_chat_to_project(
     );
 }
 
-wp_status_t ClaudeProviderEngine::list_project_attachments(
-    std::string_view project_id, std::string &out_json, wp_error_t *err
+async::Task<wp_status_t> ClaudeProviderEngine::list_project_attachments_async(
+    std::string project_id, std::string &out_json, wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     std::string pbase = base + "/projects/" + url_encode(project_id);
     HttpRespGuard dresp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", pbase + "/docs", default_headers(), cookies_, {}, true, nullptr, dresp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
 
     json::JsonBuilder jb;
     auto *arr = jb.make_root_arr();
@@ -1107,15 +1129,15 @@ wp_status_t ClaudeProviderEngine::list_project_attachments(
     append_from(dresp.text());
 
     HttpRespGuard fresp;
-    if (http_send_raw(transport_.handle, "GET", pbase + "/files", default_headers(), cookies_, {},
-                      false, nullptr, fresp, nullptr, nullptr) == WP_OK &&
+    if ((co_await http_send_raw_async(transport_.handle, "GET", pbase + "/files", default_headers(), cookies_, {},
+                                      false, nullptr, fresp, nullptr, nullptr)) == WP_OK &&
         fresp.raw.status_code >= 200 && fresp.raw.status_code < 300) {
         append_from(fresp.text());
     }
     if (yyjson_mut_arr_size(arr) == 0 || fresp.raw.status_code < 200 || fresp.raw.status_code >= 300) {
         HttpRespGuard presp;
-        if (http_send_raw(transport_.handle, "GET", pbase, default_headers(), cookies_, {},
-                          false, nullptr, presp, nullptr, nullptr) == WP_OK &&
+        if ((co_await http_send_raw_async(transport_.handle, "GET", pbase, default_headers(), cookies_, {},
+                                          false, nullptr, presp, nullptr, nullptr)) == WP_OK &&
             presp.raw.status_code >= 200 && presp.raw.status_code < 300) {
             if (auto pdoc = json::JsonDoc::parse(presp.text(), nullptr);
                 pdoc.has_value() && yyjson_is_obj(pdoc->root())) {
@@ -1132,21 +1154,20 @@ wp_status_t ClaudeProviderEngine::list_project_attachments(
         }
     }
     out_json = jb.dump().value_or("[]");
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::upload_project_attachment(
-    std::string_view project_id,
-    std::string_view filename,
-    std::string_view mime_type,
-    const std::uint8_t *data,
-    size_t len,
+async::Task<wp_status_t> ClaudeProviderEngine::upload_project_attachment_async(
+    std::string project_id,
+    std::string filename,
+    std::string mime_type,
+    std::vector<std::uint8_t> data,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
-    std::string_view eff_mime = mime_type.empty() ? std::string_view("application/octet-stream") : mime_type;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
+    std::string eff_mime = mime_type.empty() ? std::string("application/octet-stream") : mime_type;
     if ((mime_type.empty() || mime_type == "application/octet-stream") &&
         (filename.ends_with(".txt") || filename.ends_with(".md") || filename.ends_with(".csv") ||
          filename.ends_with(".log"))) {
@@ -1160,14 +1181,14 @@ wp_status_t ClaudeProviderEngine::upload_project_attachment(
         jb.obj_add_str(
             root,
             "content",
-            (data && len > 0) ? std::string_view(reinterpret_cast<const char *>(data), len)
-                              : std::string_view{}
+            !data.empty() ? std::string_view(reinterpret_cast<const char *>(data.data()), data.size())
+                          : std::string_view{}
         );
         std::string path = base + "/projects/" + url_encode(project_id) + "/docs";
-        wp_status_t rc = http_send_raw(
+        wp_status_t rc = co_await http_send_raw_async(
             transport_.handle,
             "POST",
-            path,
+            std::move(path),
             default_headers(),
             cookies_,
             jb.dump().value_or("{}"),
@@ -1177,14 +1198,15 @@ wp_status_t ClaudeProviderEngine::upload_project_attachment(
             nullptr,
             err
         );
-        if (rc != WP_OK) return rc;
+        if (rc != WP_OK) co_return rc;
         out_json.assign(resp.text());
-        return WP_OK;
+        co_return WP_OK;
     }
 
     std::string boundary;
-    std::string_view eff_name = filename.empty() ? std::string_view("attachment.bin") : filename;
-    std::string mbody = build_multipart_form_data("file", eff_name, eff_mime, data, len, boundary);
+    std::string eff_name = filename.empty() ? std::string("attachment.bin") : filename;
+    std::string mbody =
+        build_multipart_form_data("file", eff_name, eff_mime, data.data(), data.size(), boundary);
     std::vector<std::pair<std::string, std::string>> uhdrs = {
         {"accept", "application/json"},
         {"origin", "https://claude.ai"},
@@ -1192,22 +1214,22 @@ wp_status_t ClaudeProviderEngine::upload_project_attachment(
         {"content-type", "multipart/form-data; boundary=" + boundary},
     };
     std::string path = base + "/projects/" + url_encode(project_id) + "/upload";
-    wp_status_t rc = http_send_raw(
-        transport_.handle, "POST", path, uhdrs, cookies_, mbody, true, nullptr, resp, nullptr, err
+    wp_status_t rc = co_await http_send_raw_async(
+        transport_.handle, "POST", std::move(path), std::move(uhdrs), cookies_, std::move(mbody), true, nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::delete_project_attachment(
-    std::string_view project_id, std::string_view attachment_id, wp_error_t *err
+async::Task<wp_status_t> ClaudeProviderEngine::delete_project_attachment_async(
+    std::string project_id, std::string attachment_id, wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     std::string pbase = base + "/projects/" + url_encode(project_id);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "DELETE",
         pbase + "/docs/" + url_encode(attachment_id),
@@ -1220,11 +1242,11 @@ wp_status_t ClaudeProviderEngine::delete_project_attachment(
         nullptr,
         err
     );
-    if (rc == WP_OK && resp.raw.status_code >= 200 && resp.raw.status_code < 300) return WP_OK;
+    if (rc == WP_OK && resp.raw.status_code >= 200 && resp.raw.status_code < 300) co_return WP_OK;
 
     std::string target_file_uuid(attachment_id);
     HttpRespGuard list_resp;
-    if (http_send_raw(
+    if ((co_await http_send_raw_async(
             transport_.handle,
             "GET",
             pbase + "/files",
@@ -1236,7 +1258,7 @@ wp_status_t ClaudeProviderEngine::delete_project_attachment(
             list_resp,
             nullptr,
             nullptr
-        ) == WP_OK &&
+        )) == WP_OK &&
         list_resp.raw.status_code >= 200 && list_resp.raw.status_code < 300) {
         if (auto fdoc = json::JsonDoc::parse(list_resp.text(), nullptr);
             fdoc.has_value() && yyjson_is_arr(fdoc->root())) {
@@ -1264,7 +1286,7 @@ wp_status_t ClaudeProviderEngine::delete_project_attachment(
     jb.arr_append_str(uuids, target_file_uuid);
     jb.obj_add_val(root, "file_uuids", uuids);
     HttpRespGuard dm_resp;
-    wp_status_t dm_rc = http_send_raw(
+    wp_status_t dm_rc = co_await http_send_raw_async(
         transport_.handle,
         "POST",
         pbase + "/files/delete_many",
@@ -1278,11 +1300,11 @@ wp_status_t ClaudeProviderEngine::delete_project_attachment(
         nullptr
     );
     if (dm_rc == WP_OK && dm_resp.raw.status_code >= 200 && dm_resp.raw.status_code < 300) {
-        return WP_OK;
+        co_return WP_OK;
     }
 
     HttpRespGuard fresp;
-    return http_send_raw(
+    co_return co_await http_send_raw_async(
         transport_.handle,
         "DELETE",
         pbase + "/files/" + url_encode(attachment_id),
@@ -1297,21 +1319,21 @@ wp_status_t ClaudeProviderEngine::delete_project_attachment(
     );
 }
 
-wp_status_t ClaudeProviderEngine::download_resource(
-    std::string_view chat_id,
-    std::string_view resource_uri,
+async::Task<wp_status_t> ClaudeProviderEngine::download_resource_async(
+    std::string chat_id,
+    std::string resource_uri,
     std::vector<std::uint8_t> &out_bytes,
     std::string &out_mime_type,
     wp_error_t *err
 ) {
-    std::string resolved_uri(resource_uri);
+    std::string resolved_uri = std::move(resource_uri);
     if (resolved_uri.starts_with("sandbox:") || resolved_uri.starts_with("computer:")) {
         size_t c = resolved_uri.find(':');
         resolved_uri = resolved_uri.substr(c + 1);
     }
     if (resolved_uri.starts_with("/mnt/user-data/") && !chat_id.empty()) {
         std::string base = org_base(err);
-        if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+        if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
         resolved_uri = origin_ + base + "/conversations/" + url_encode(chat_id) +
                        "/wiggle/download-file?path=" + url_encode(resolved_uri);
     }
@@ -1328,17 +1350,17 @@ wp_status_t ClaudeProviderEngine::download_resource(
         wp_status_t crc = wp_transport_create(
             nullptr, c_from_sv(*target_origin), &dcfg, nullptr, &ext_tr.handle, err
         );
-        if (crc != WP_OK) return crc;
+        if (crc != WP_OK) co_return crc;
         dl_tr = ext_tr.handle;
         dl_hdrs = {{"accept", "*/*"}};
         dl_cookies.clear();
     }
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         dl_tr,
         "GET",
-        resolved_uri,
-        dl_hdrs,
-        dl_cookies,
+        std::move(resolved_uri),
+        std::move(dl_hdrs),
+        std::move(dl_cookies),
         {},
         true,
         nullptr,
@@ -1346,39 +1368,39 @@ wp_status_t ClaudeProviderEngine::download_resource(
         nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     if (resp.raw.body.data && resp.raw.body.len > 0) {
         out_bytes.assign(resp.raw.body.data, resp.raw.body.data + resp.raw.body.len);
     }
     wp_str_view_t ct = wp_http_response_header(&resp.raw, c_from_sv("content-type"));
     out_mime_type = (ct.data && ct.len > 0) ? std::string(ct.data, ct.len)
                                             : std::string("application/octet-stream");
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::verify_account(std::string &out_json, wp_error_t *err) {
+async::Task<wp_status_t> ClaudeProviderEngine::verify_account_async(std::string &out_json, wp_error_t *err) {
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", "/api/organizations", default_headers(), cookies_, {}, true,
         nullptr, resp, nullptr, err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::list_project_chats(
-    std::string_view project_id,
+async::Task<wp_status_t> ClaudeProviderEngine::list_project_chats_async(
+    std::string project_id,
     std::uint32_t limit,
-    std::string_view cursor,
+    std::string cursor,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string base = org_base(err);
-    if (base.empty()) return WP_ERR_ACCOUNT_PAUSED;
+    if (base.empty()) co_return WP_ERR_ACCOUNT_PAUSED;
     std::string pbase = base + "/projects/" + url_encode(project_id);
     HttpRespGuard resp;
-    wp_status_t rc = http_send_raw(
+    wp_status_t rc = co_await http_send_raw_async(
         transport_.handle,
         "GET",
         pbase + "/conversations",
@@ -1393,32 +1415,32 @@ wp_status_t ClaudeProviderEngine::list_project_chats(
     );
     if (rc == WP_OK && resp.raw.status_code >= 200 && resp.raw.status_code < 300) {
         out_json = normalize_page_json(resp.text(), false);
-        return WP_OK;
+        co_return WP_OK;
     }
     if (rc != WP_OK || resp.raw.status_code != 404) {
-        if (rc != WP_OK) return rc;
+        if (rc != WP_OK) co_return rc;
         wp_status_t st = WP_ERR_PROVIDER;
         if (resp.raw.status_code == 401 || resp.raw.status_code == 403) st = WP_ERR_ACCOUNT_PAUSED;
         else if (resp.raw.status_code == 429) st = WP_ERR_RATE_LIMITED;
-        return set_error(err, st, "Claude list_project_chats failed", "claude", resp.raw.status_code);
+        co_return set_error(err, st, "Claude list_project_chats failed", "claude", resp.raw.status_code);
     }
     std::string path =
         pbase + "/conversations_v2?limit=" + std::to_string(limit > 0 ? limit : 50u);
     if (!cursor.empty()) path += "&cursor=" + url_encode(cursor);
     HttpRespGuard v2_resp;
-    rc = http_send_raw(
-        transport_.handle, "GET", path, default_headers(), cookies_, {}, true, nullptr, v2_resp, nullptr,
+    rc = co_await http_send_raw_async(
+        transport_.handle, "GET", std::move(path), default_headers(), cookies_, {}, true, nullptr, v2_resp, nullptr,
         err
     );
-    if (rc != WP_OK) return rc;
+    if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(v2_resp.text(), false);
-    return WP_OK;
+    co_return WP_OK;
 }
 
-wp_status_t ClaudeProviderEngine::project_options(std::string &out_json, wp_error_t *) {
+async::Task<wp_status_t> ClaudeProviderEngine::project_options_async(std::string &out_json, wp_error_t *) {
     out_json =
         R"({"fields":["name","instructions"],"sources":[{"id":"text","title":"Text"},{"id":"file","title":"File","accept":"*/*"}],"remove_sources":true})";
-    return WP_OK;
+    co_return WP_OK;
 }
 
 wp_status_t ClaudeProviderEngine::speech_auth_context(

@@ -66,6 +66,68 @@ struct SleepAwaitState {
     std::coroutine_handle<> waiter;
 };
 
+struct CpuAwaitState {
+    bool settled = false;
+    bool completed = false;
+    std::coroutine_handle<> waiter;
+    std::shared_ptr<concurrency::CancelTokenState> cancel;
+    uint64_t cancel_sub_id = 0;
+};
+
+class CpuWorkerPool {
+public:
+    static CpuWorkerPool &instance() {
+        static CpuWorkerPool pool;
+        return pool;
+    }
+
+    ~CpuWorkerPool() {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+        for (auto &t : threads_) {
+            if (t.joinable()) t.join();
+        }
+    }
+
+    void enqueue(std::function<void()> fn) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (stopping_) return;
+            tasks_.push_back(std::move(fn));
+            if (threads_.size() < 2) {
+                threads_.emplace_back([this]() { run(); });
+            }
+        }
+        cv_.notify_one();
+    }
+
+private:
+    CpuWorkerPool() = default;
+
+    void run() {
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::unique_lock<std::mutex> lock(mu_);
+                cv_.wait(lock, [this]() { return stopping_ || !tasks_.empty(); });
+                if (stopping_ && tasks_.empty()) break;
+                job = std::move(tasks_.front());
+                tasks_.pop_front();
+            }
+            if (job) job();
+        }
+    }
+
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool stopping_ = false;
+    std::deque<std::function<void()>> tasks_;
+    std::vector<std::thread> threads_;
+};
+
 }  // namespace
 
 void ReactorInbox::post(std::function<void()> fn) {
@@ -214,9 +276,8 @@ void Reactor::clear_pending_on_shutdown() {
         if (mode_ == Mode::External && has_vtable_) {
             (void)vtable_.watch_socket(vtable_.ctx, sock, WP_POLL_NONE, &w.socket_userdata, nullptr);
         }
-        if (w.on_ready) {
-            w.on_ready(WP_POLL_NONE);
-        }
+        if (w.on_read) w.on_read(WP_POLL_NONE);
+        if (w.on_write) w.on_write(WP_POLL_NONE);
     }
 
     if (mode_ == Mode::External && has_vtable_) {
@@ -391,17 +452,9 @@ wp_status_t Reactor::on_socket(wp_socket_t sock, uint32_t events_mask, wp_error_
         return set_error(err, WP_ERR_INVALID_STATE, "wp_reactor_on_socket requires an external reactor");
     }
 
-    auto raw_it = raw_sockets_.find(sock);
-    const bool had_raw = (raw_it != raw_sockets_.end());
+    const bool had_raw = raw_sockets_.contains(sock);
     if (had_raw) {
-        auto cb = std::move(raw_it->second.on_ready);
-        void *ud = raw_it->second.socket_userdata;
-        raw_sockets_.erase(raw_it);
-        wp_error_t local{};
-        wp_error_init(&local);
-        (void)vtable_.watch_socket(vtable_.ctx, sock, WP_POLL_NONE, &ud, &local);
-        wp_error_reset(&local);
-        if (cb) cb(events_mask);
+        dispatch_raw_socket(sock, events_mask);
     }
 
     if (!had_raw || curl_sockets_.contains(sock)) {
@@ -490,27 +543,76 @@ void Reactor::set_raw_socket(
 ) {
     auto &slot = raw_sockets_[sock];
     slot.sock = sock;
-    slot.mask = events_mask;
-    slot.on_ready = std::move(on_ready);
+    if (events_mask & WP_POLL_READ) {
+        slot.on_read = on_ready;
+    }
+    if (events_mask & WP_POLL_WRITE) {
+        slot.on_write = std::move(on_ready);
+    }
+    const uint32_t mask = slot.combined_mask();
     if (mode_ == Mode::External && has_vtable_) {
         wp_error_t local{};
         wp_error_init(&local);
-        (void)vtable_.watch_socket(vtable_.ctx, sock, events_mask, &slot.socket_userdata, &local);
+        (void)vtable_.watch_socket(vtable_.ctx, sock, mask, &slot.socket_userdata, &local);
         wp_error_reset(&local);
     }
 }
 
-void Reactor::remove_raw_socket(wp_socket_t sock) {
+void Reactor::remove_raw_socket(wp_socket_t sock, uint32_t events_mask) {
     auto it = raw_sockets_.find(sock);
     if (it == raw_sockets_.end()) return;
+    if (events_mask & WP_POLL_READ) it->second.on_read = nullptr;
+    if (events_mask & WP_POLL_WRITE) it->second.on_write = nullptr;
+    const uint32_t rem_mask = it->second.combined_mask();
     void *ud = it->second.socket_userdata;
-    raw_sockets_.erase(it);
+    if (rem_mask == WP_POLL_NONE) {
+        raw_sockets_.erase(it);
+    }
     if (mode_ == Mode::External && has_vtable_) {
         wp_error_t local{};
         wp_error_init(&local);
-        (void)vtable_.watch_socket(vtable_.ctx, sock, WP_POLL_NONE, &ud, &local);
+        (void)vtable_.watch_socket(vtable_.ctx, sock, rem_mask, &ud, &local);
         wp_error_reset(&local);
+        if (rem_mask != WP_POLL_NONE) {
+            if (auto after = raw_sockets_.find(sock); after != raw_sockets_.end()) {
+                after->second.socket_userdata = ud;
+            }
+        }
     }
+}
+
+void Reactor::dispatch_raw_socket(wp_socket_t sock, uint32_t ready) {
+    auto it = raw_sockets_.find(sock);
+    if (it == raw_sockets_.end()) return;
+    std::function<void(uint32_t)> rcb;
+    std::function<void(uint32_t)> wcb;
+    const bool is_err = (ready & WP_POLL_ERROR) != 0;
+    if ((ready & WP_POLL_READ) != 0 || is_err) {
+        rcb = std::move(it->second.on_read);
+        it->second.on_read = nullptr;
+    }
+    if ((ready & WP_POLL_WRITE) != 0 || is_err) {
+        wcb = std::move(it->second.on_write);
+        it->second.on_write = nullptr;
+    }
+    const uint32_t rem_mask = it->second.combined_mask();
+    void *ud = it->second.socket_userdata;
+    if (rem_mask == WP_POLL_NONE) {
+        raw_sockets_.erase(it);
+    }
+    if (mode_ == Mode::External && has_vtable_) {
+        wp_error_t local{};
+        wp_error_init(&local);
+        (void)vtable_.watch_socket(vtable_.ctx, sock, rem_mask, &ud, &local);
+        wp_error_reset(&local);
+        if (rem_mask != WP_POLL_NONE) {
+            if (auto after = raw_sockets_.find(sock); after != raw_sockets_.end()) {
+                after->second.socket_userdata = ud;
+            }
+        }
+    }
+    if (rcb) rcb(ready);
+    if (wcb) wcb(ready);
 }
 
 void Reactor::kick_after_unpause(CURL *) {
@@ -575,10 +677,11 @@ void Reactor::pump_until_done(const bool &done_flag) {
             std::vector<struct curl_waitfd> extra_fds;
             extra_fds.reserve(raw_sockets_.size());
             for (const auto &[sock, w] : raw_sockets_) {
+                const uint32_t m = w.combined_mask();
                 struct curl_waitfd wf{};
                 wf.fd = static_cast<curl_socket_t>(sock);
-                if (w.mask & WP_POLL_READ) wf.events |= CURL_WAIT_POLLIN;
-                if (w.mask & WP_POLL_WRITE) wf.events |= CURL_WAIT_POLLOUT;
+                if (m & WP_POLL_READ) wf.events |= CURL_WAIT_POLLIN;
+                if (m & WP_POLL_WRITE) wf.events |= CURL_WAIT_POLLOUT;
                 wf.events |= CURL_WAIT_POLLPRI;
                 extra_fds.push_back(wf);
             }
@@ -606,16 +709,12 @@ void Reactor::pump_until_done(const bool &done_flag) {
             for (const auto &wf : extra_fds) {
                 if (wf.revents == 0) continue;
                 wp_socket_t wsock = static_cast<wp_socket_t>(wf.fd);
-                auto it = raw_sockets_.find(wsock);
-                if (it == raw_sockets_.end()) continue;
                 uint32_t ready = WP_POLL_NONE;
                 if (wf.revents & CURL_WAIT_POLLIN) ready |= WP_POLL_READ;
                 if (wf.revents & CURL_WAIT_POLLOUT) ready |= WP_POLL_WRITE;
                 if (wf.revents & CURL_WAIT_POLLPRI) ready |= WP_POLL_ERROR;
                 if (ready == WP_POLL_NONE) ready = WP_POLL_ERROR;
-                auto cb = std::move(it->second.on_ready);
-                raw_sockets_.erase(it);
-                if (cb) cb(ready);
+                dispatch_raw_socket(wsock, ready);
             }
         }
     }
@@ -665,10 +764,11 @@ void Reactor::shared_thread_main() {
         std::vector<struct curl_waitfd> extra_fds;
         extra_fds.reserve(raw_sockets_.size());
         for (const auto &[sock, w] : raw_sockets_) {
+            const uint32_t m = w.combined_mask();
             struct curl_waitfd wf{};
             wf.fd = static_cast<curl_socket_t>(sock);
-            if (w.mask & WP_POLL_READ) wf.events |= CURL_WAIT_POLLIN;
-            if (w.mask & WP_POLL_WRITE) wf.events |= CURL_WAIT_POLLOUT;
+            if (m & WP_POLL_READ) wf.events |= CURL_WAIT_POLLIN;
+            if (m & WP_POLL_WRITE) wf.events |= CURL_WAIT_POLLOUT;
             wf.events |= CURL_WAIT_POLLPRI;
             extra_fds.push_back(wf);
         }
@@ -697,16 +797,12 @@ void Reactor::shared_thread_main() {
         for (const auto &wf : extra_fds) {
             if (wf.revents == 0) continue;
             wp_socket_t wsock = static_cast<wp_socket_t>(wf.fd);
-            auto it = raw_sockets_.find(wsock);
-            if (it == raw_sockets_.end()) continue;
             uint32_t ready = WP_POLL_NONE;
             if (wf.revents & CURL_WAIT_POLLIN) ready |= WP_POLL_READ;
             if (wf.revents & CURL_WAIT_POLLOUT) ready |= WP_POLL_WRITE;
             if (wf.revents & CURL_WAIT_POLLPRI) ready |= WP_POLL_ERROR;
             if (ready == WP_POLL_NONE) ready = WP_POLL_ERROR;
-            auto cb = std::move(it->second.on_ready);
-            raw_sockets_.erase(it);
-            if (cb) cb(ready);
+            dispatch_raw_socket(wsock, ready);
         }
     }
 }
@@ -906,7 +1002,8 @@ Task<uint32_t> Reactor::wait_socket(
                 return false;
             }
 
-            auto cleanup_others = [st = st, r]() {
+            const uint32_t mask = events_mask;
+            auto cleanup_others = [st = st, r, mask]() {
                 if (st->timer_id != 0) {
                     r->cancel_sw_timer(st->timer_id);
                     st->timer_id = 0;
@@ -915,7 +1012,7 @@ Task<uint32_t> Reactor::wait_socket(
                     st->cancel->unsubscribe(st->cancel_sub_id);
                     st->cancel_sub_id = 0;
                 }
-                r->remove_raw_socket(st->sock);
+                r->remove_raw_socket(st->sock, mask);
             };
 
             r->set_raw_socket(st->sock, events_mask, [st = st, cleanup_others](uint32_t ready) {
@@ -1055,6 +1152,89 @@ Task<bool> Reactor::sleep_for(
     };
 
     co_return co_await Awaiter{std::move(state), delay};
+}
+
+Task<bool> Reactor::offload_cpu_raw(
+    std::function<void()> work,
+    std::shared_ptr<concurrency::CancelTokenState> cancel
+) {
+    if (cancel && cancel->is_cancelled()) {
+        co_return false;
+    }
+    if (is_blocking()) {
+        if (work) work();
+        co_return true;
+    }
+
+    auto state = std::make_shared<CpuAwaitState>();
+    state->cancel = std::move(cancel);
+
+    struct Awaiter {
+        Reactor *r;
+        std::function<void()> work;
+        std::shared_ptr<CpuAwaitState> st;
+
+        bool await_ready() const noexcept { return false; }
+
+        bool await_suspend(std::coroutine_handle<> h) {
+            st->waiter = h;
+            if (st->cancel && st->cancel->is_cancelled()) {
+                st->settled = true;
+                return false;
+            }
+            std::weak_ptr<ReactorInbox> inbox_weak = r->inbox();
+            if (st->cancel) {
+                st->cancel_sub_id = st->cancel->subscribe([inbox_weak, st = st]() {
+                    auto inbox = inbox_weak.lock();
+                    if (!inbox) return;
+                    inbox->post([st]() {
+                        if (st->settled) return;
+                        st->settled = true;
+                        st->completed = false;
+                        if (st->waiter) {
+                            auto w = std::exchange(st->waiter, nullptr);
+                            w.resume();
+                        }
+                    });
+                });
+            }
+
+            CpuWorkerPool::instance().enqueue([inbox_weak, work = std::move(work), st = st]() {
+                if (st->cancel && st->cancel->is_cancelled()) return;
+                if (work) work();
+                auto inbox = inbox_weak.lock();
+                if (!inbox) return;
+                inbox->post([st]() {
+                    if (st->cancel && st->cancel_sub_id != 0) {
+                        st->cancel->unsubscribe(st->cancel_sub_id);
+                        st->cancel_sub_id = 0;
+                    }
+                    if (st->settled) return;
+                    st->settled = true;
+                    st->completed = true;
+                    if (st->waiter) {
+                        auto w = std::exchange(st->waiter, nullptr);
+                        w.resume();
+                    }
+                });
+            });
+
+            if (st->cancel && st->cancel->is_cancelled() && !st->settled) {
+                st->settled = true;
+                st->completed = false;
+                if (st->cancel_sub_id != 0) {
+                    st->cancel->unsubscribe(st->cancel_sub_id);
+                    st->cancel_sub_id = 0;
+                }
+                return false;
+            }
+            return true;
+        }
+
+        bool await_resume() const noexcept { return st->completed; }
+    };
+
+    co_return co_await Awaiter{this, std::move(work), std::move(state)};
 }
 
 }  // namespace wp::core::async

@@ -6,10 +6,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -32,8 +35,15 @@ struct EasyHandleRef {
 struct RawSocketWait {
     wp_socket_t sock = WP_INVALID_SOCKET;
     void *socket_userdata = nullptr;
-    uint32_t mask = WP_POLL_NONE;
-    std::function<void(uint32_t ready_mask)> on_ready;
+    std::function<void(uint32_t ready_mask)> on_read;
+    std::function<void(uint32_t ready_mask)> on_write;
+
+    [[nodiscard]] uint32_t combined_mask() const noexcept {
+        uint32_t m = WP_POLL_NONE;
+        if (on_read) m |= WP_POLL_READ;
+        if (on_write) m |= WP_POLL_WRITE;
+        return m;
+    }
 };
 
 struct SoftwareTimer {
@@ -117,6 +127,11 @@ public:
 
     void kick_after_unpause(CURL *easy);
 
+    Task<bool> offload_cpu_raw(
+        std::function<void()> work,
+        std::shared_ptr<concurrency::CancelTokenState> cancel
+    );
+
 private:
     struct ActiveEasy {
         std::function<void(CURLcode)> on_done;
@@ -154,7 +169,11 @@ private:
         uint32_t events_mask,
         std::function<void(uint32_t)> on_ready
     );
-    void remove_raw_socket(wp_socket_t sock);
+    void remove_raw_socket(
+        wp_socket_t sock,
+        uint32_t events_mask = (WP_POLL_READ | WP_POLL_WRITE)
+    );
+    void dispatch_raw_socket(wp_socket_t sock, uint32_t ready);
 
     void shared_thread_main();
 
@@ -270,6 +289,34 @@ inline void drive_blocking(Task<void> task, CURLM *optional_multi = nullptr) {
     }
     if (ex) {
         std::rethrow_exception(ex);
+    }
+}
+
+template <typename Fn>
+auto offload_cpu(
+    Reactor &reactor,
+    Fn fn,
+    std::shared_ptr<concurrency::CancelTokenState> cancel = nullptr
+) -> Task<std::invoke_result_t<Fn>> {
+    using R = std::invoke_result_t<Fn>;
+    if constexpr (std::is_void_v<R>) {
+        auto f = std::make_shared<Fn>(std::move(fn));
+        (void)co_await reactor.offload_cpu_raw([f]() { (*f)(); }, std::move(cancel));
+        co_return;
+    } else {
+        struct Box {
+            Fn fn;
+            std::optional<R> result;
+            explicit Box(Fn f) : fn(std::move(f)) {}
+        };
+        auto box = std::make_shared<Box>(std::move(fn));
+        bool ok = co_await reactor.offload_cpu_raw(
+            [box]() { box->result.emplace(box->fn()); }, std::move(cancel)
+        );
+        if (!ok && !box->result.has_value()) {
+            box->result.emplace();
+        }
+        co_return std::move(*box->result);
     }
 }
 

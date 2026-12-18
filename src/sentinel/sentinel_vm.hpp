@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "async/task.hpp"
 #include "webaiprovider/errors.h"
 #include "webaiprovider/transport.h"
 #include "webaiprovider/types.h"
@@ -281,6 +282,18 @@ public:
         wp_cancel_token_t *cancel,
         wp_error_t *err = nullptr
     );
+    static async::Task<std::optional<SentinelTokensBundle>> prepare_turn_async(
+        std::shared_ptr<SentinelRuntime> self,
+        wp_transport_t *transport,
+        std::string base_url,
+        std::vector<std::pair<std::string, std::string>> headers,
+        std::map<std::string, std::string> cookies,
+        std::string flow,
+        std::string cached_token,
+        bool force_refresh,
+        wp_cancel_token_t *cancel,
+        wp_error_t *err = nullptr
+    );
 
     void clear();
     void close();
@@ -290,6 +303,18 @@ public:
     static std::string serialize_bundle_json(const SentinelTokensBundle &bundle);
 
 private:
+    bool prepare_turn_build_request(
+        std::string_view base_url,
+        const std::vector<std::pair<std::string, std::string>> &headers,
+        std::string_view flow,
+        std::string_view cached_token,
+        bool force_refresh,
+        std::string &out_initial,
+        std::string &out_url,
+        std::vector<std::pair<std::string, std::string>> &out_headers,
+        std::string &out_body,
+        wp_error_t *err
+    );
     std::vector<JsVal> build_fingerprint_config_locked() const;
     std::optional<std::string> create_initial_proof_locked(wp_error_t *err);
     bool validate_supported_challenges(const JsVal &requirements, wp_error_t *err) const;

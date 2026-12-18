@@ -3038,6 +3038,55 @@ std::optional<SentinelTokensBundle> SentinelRuntime::solve_challenge(
     return bundle;
 }
 
+bool SentinelRuntime::prepare_turn_build_request(
+    std::string_view base_url,
+    const std::vector<std::pair<std::string, std::string>> &headers,
+    std::string_view flow,
+    std::string_view cached_token,
+    bool force_refresh,
+    std::string &out_initial,
+    std::string &out_url,
+    std::vector<std::pair<std::string, std::string>> &out_headers,
+    std::string &out_body,
+    wp_error_t *err
+) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (closed_) {
+            wp::core::set_error(err, WP_ERR_INVALID_STATE, "Sentinel runtime is closed", "chatgpt");
+            return false;
+        }
+        if (!force_refresh && !cached_token.empty()) {
+            out_initial = std::string(cached_token);
+        } else {
+            auto gen = create_initial_proof_locked(err);
+            if (!gen.has_value()) return false;
+            out_initial = *gen;
+        }
+    }
+
+    json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "p", out_initial);
+    if (!flow.empty()) jb.obj_add_str(root, "flow", flow);
+    auto body = jb.dump();
+    if (!body.has_value()) {
+        wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to encode Sentinel prepare payload");
+        return false;
+    }
+    out_body = std::move(*body);
+
+    out_url.assign(base_url);
+    while (!out_url.empty() && out_url.back() == '/') out_url.pop_back();
+    if (out_url.empty()) out_url = "https://chatgpt.com";
+    out_url.append("/backend-api/sentinel/chat-requirements/prepare");
+
+    out_headers = headers;
+    out_headers.emplace_back("Content-Type", "application/json");
+    out_headers.emplace_back("Accept", "application/json");
+    return true;
+}
+
 std::optional<SentinelTokensBundle> SentinelRuntime::prepare_turn(
     wp_transport_t *transport,
     std::string_view base_url,
@@ -3057,43 +3106,18 @@ std::optional<SentinelTokensBundle> SentinelRuntime::prepare_turn(
     }
 
     std::string initial;
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (closed_) {
-            wp::core::set_error(err, WP_ERR_INVALID_STATE, "Sentinel runtime is closed", "chatgpt");
-            return std::nullopt;
-        }
-        if (!force_refresh && !cached_token.empty()) {
-            initial = std::string(cached_token);
-        } else {
-            auto gen = create_initial_proof_locked(err);
-            if (!gen.has_value()) return std::nullopt;
-            initial = *gen;
-        }
-    }
-
-    json::JsonBuilder jb;
-    auto *root = jb.make_root_obj();
-    jb.obj_add_str(root, "p", initial);
-    if (!flow.empty()) jb.obj_add_str(root, "flow", flow);
-    auto body = jb.dump();
-    if (!body.has_value()) {
-        wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to encode Sentinel prepare payload");
+    std::string url;
+    std::vector<std::pair<std::string, std::string>> req_headers;
+    std::string body;
+    if (!prepare_turn_build_request(
+            base_url, headers, flow, cached_token, force_refresh, initial, url, req_headers, body, err
+        )) {
         return std::nullopt;
     }
 
-    std::string url(base_url);
-    while (!url.empty() && url.back() == '/') url.pop_back();
-    if (url.empty()) url = "https://chatgpt.com";
-    url.append("/backend-api/sentinel/chat-requirements/prepare");
-
-    std::vector<std::pair<std::string, std::string>> req_headers = headers;
-    req_headers.emplace_back("Content-Type", "application/json");
-    req_headers.emplace_back("Accept", "application/json");
-
     providers::HttpRespGuard resp;
     if (providers::http_send_raw(
-            transport, "POST", url, req_headers, cookies, *body, true, cancel, resp, nullptr, err
+            transport, "POST", url, req_headers, cookies, body, true, cancel, resp, nullptr, err
         ) != WP_OK) {
         return std::nullopt;
     }
@@ -3106,6 +3130,98 @@ std::optional<SentinelTokensBundle> SentinelRuntime::prepare_turn(
         return std::nullopt;
     }
     return bundle;
+}
+
+async::Task<std::optional<SentinelTokensBundle>> SentinelRuntime::prepare_turn_async(
+    std::shared_ptr<SentinelRuntime> self,
+    wp_transport_t *transport,
+    std::string base_url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string flow,
+    std::string cached_token,
+    bool force_refresh,
+    wp_cancel_token_t *cancel,
+    wp_error_t *err
+) {
+    if (!self || transport == nullptr) {
+        wp::core::set_error(
+            err, WP_ERR_INVALID_ARG, "transport must not be null for Sentinel prepare_turn", "chatgpt"
+        );
+        co_return std::nullopt;
+    }
+
+    std::string initial;
+    std::string url;
+    std::vector<std::pair<std::string, std::string>> req_headers;
+    std::string body;
+    if (!self->prepare_turn_build_request(
+            base_url, headers, flow, cached_token, force_refresh, initial, url, req_headers, body, err
+        )) {
+        co_return std::nullopt;
+    }
+
+    providers::HttpRespGuard resp;
+    if ((co_await providers::http_send_raw_async(
+            transport, "POST", std::move(url), std::move(req_headers), std::move(cookies),
+            std::move(body), true, cancel, resp, nullptr, err
+        )) != WP_OK) {
+        co_return std::nullopt;
+    }
+
+    struct SolveResult {
+        std::optional<SentinelTokensBundle> bundle;
+        wp_status_t status = WP_OK;
+        std::string message;
+        int http_status = 0;
+    };
+    std::string req_json(resp.text());
+    auto *reactor = co_await async::current_reactor();
+    std::shared_ptr<concurrency::CancelTokenState> cancel_state =
+        cancel ? cancel->state : nullptr;
+
+    SolveResult res = co_await async::offload_cpu(
+        *reactor,
+        [self, req_json = std::move(req_json), initial = std::move(initial)]() -> SolveResult {
+            wp_error_t local_err;
+            wp_error_init(&local_err);
+            SolveResult out;
+            out.bundle = self->solve_challenge(req_json, {}, initial, &local_err);
+            if (!out.bundle.has_value()) {
+                out.status = local_err.status != WP_OK ? local_err.status : WP_ERR_COMPATIBILITY;
+                if (local_err.message != nullptr && local_err.message_len > 0) {
+                    out.message.assign(local_err.message, local_err.message_len);
+                }
+                out.http_status = local_err.http_status;
+            }
+            wp_error_reset(&local_err);
+            return out;
+        },
+        cancel_state
+    );
+
+    if (cancel_state && cancel_state->is_cancelled()) {
+        wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled", "chatgpt");
+        co_return std::nullopt;
+    }
+    if (!res.bundle.has_value()) {
+        wp::core::set_error(
+            err,
+            res.status != WP_OK ? res.status : WP_ERR_COMPATIBILITY,
+            res.message.empty() ? std::string_view("Sentinel challenge solve failed")
+                                : std::string_view(res.message),
+            "chatgpt",
+            res.http_status
+        );
+        co_return std::nullopt;
+    }
+    if (res.bundle->prepare_token.empty()) {
+        wp::core::set_error(
+            err, WP_ERR_COMPATIBILITY, "Sentinel did not return required enforcement tokens", "chatgpt"
+        );
+        co_return std::nullopt;
+    }
+    co_return std::move(res.bundle);
 }
 
 void SentinelRuntime::clear() {

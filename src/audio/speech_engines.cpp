@@ -3,19 +3,20 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <map>
 #include <mutex>
 #include <random>
-#include <thread>
 
 #include "audio/s3_protobuf.hpp"
+#include "concurrency/cancel_token.hpp"
 #include "error.hpp"
 #include "json/json.hpp"
 #include "providers/common.hpp"
 #include "sentinel/sentinel.h"
+#include "transport/curl_websocket.hpp"
 
 namespace wp::core::audio {
 
@@ -178,11 +179,175 @@ struct WsGuard {
     }
 };
 
+class CoroutineSpeechBase : public AudioStreamSession {
+public:
+    CoroutineSpeechBase(wp_cancel_token_t *cancel, const char *provider_name)
+        : provider_name_(provider_name),
+          cancel_token_(cancel),
+          cancel_user_(cancel ? cancel->state : nullptr),
+          done_signal_(std::make_shared<concurrency::CancelTokenState>()),
+          bg_cancel_(std::make_shared<concurrency::CancelTokenState>()),
+          bg_exited_(std::make_shared<concurrency::CancelTokenState>()) {}
+
+    ~CoroutineSpeechBase() override { remove_cancel_hook(); }
+
+    void request_stop() noexcept override {
+        cancelled_.store(true, std::memory_order_release);
+        signal_done();
+        bg_cancel_->cancel();
+    }
+
+protected:
+    void signal_done() noexcept {
+        done_.store(true, std::memory_order_release);
+        done_signal_->cancel();
+    }
+
+    void install_cancel_hook() {
+        if (!cancel_user_ || cancel_sub_id_ != 0) return;
+        std::weak_ptr<AudioStreamSession> weak = weak_from_this();
+        cancel_sub_id_ = cancel_user_->subscribe([weak]() {
+            if (auto self = weak.lock()) {
+                self->request_stop();
+            }
+        });
+        if (cancel_user_->is_cancelled()) {
+            request_stop();
+        }
+    }
+
+    void remove_cancel_hook() noexcept {
+        if (cancel_user_ && cancel_sub_id_ != 0) {
+            cancel_user_->unsubscribe(cancel_sub_id_);
+            cancel_sub_id_ = 0;
+        }
+    }
+
+    void record_bg_error(wp_status_t code, std::string msg) {
+        std::lock_guard<std::mutex> lk(state_mu_);
+        if (!has_err_.load(std::memory_order_acquire)) {
+            err_code_ = code;
+            err_msg_ = std::move(msg);
+            has_err_.store(true, std::memory_order_release);
+        }
+    }
+
+    async::Task<void> await_done_signal(
+        async::Reactor *r, std::chrono::milliseconds timeout
+    ) {
+        if (r != nullptr && !done_.load(std::memory_order_acquire) &&
+            !done_signal_->is_cancelled()) {
+            (void)co_await r->sleep_for(timeout, done_signal_);
+        }
+    }
+
+    async::Task<void> stop_and_await_bg(async::Reactor *r) {
+        bg_cancel_->cancel();
+        if (r != nullptr && bg_started_.load(std::memory_order_acquire) &&
+            !bg_exited_->is_cancelled()) {
+            (void)co_await r->sleep_for(std::chrono::seconds(5), bg_exited_);
+        }
+    }
+
+    const char *provider_name_;
+    wp_cancel_token_t *cancel_token_ = nullptr;
+    std::shared_ptr<concurrency::CancelTokenState> cancel_user_;
+    std::uint64_t cancel_sub_id_ = 0;
+    std::shared_ptr<concurrency::CancelTokenState> done_signal_;
+    std::shared_ptr<concurrency::CancelTokenState> bg_cancel_;
+    std::shared_ptr<concurrency::CancelTokenState> bg_exited_;
+
+    std::mutex state_mu_;
+    std::atomic<bool> bg_started_{false};
+    std::atomic<bool> done_{false};
+    std::atomic<bool> cancelled_{false};
+    std::atomic<bool> has_err_{false};
+    wp_status_t err_code_ = WP_OK;
+    std::string err_msg_;
+    std::size_t pushed_bytes_ = 0;
+};
+
+class WsSpeechBase : public CoroutineSpeechBase {
+public:
+    using CoroutineSpeechBase::CoroutineSpeechBase;
+
+protected:
+    virtual void process_frame(std::string_view raw) = 0;
+
+    async::Task<bool> recv_one_async(std::uint32_t timeout_ms, wp_error_t *err) {
+        wp_owned_bytes_t payload{};
+        std::uint32_t flags = 0;
+        wp_status_t rc = co_await transport::ws_recv_async(
+            ws_.handle, timeout_ms, bg_cancel_, &payload, &flags, err
+        );
+        if (rc != WP_OK) {
+            if (done_.load(std::memory_order_acquire) ||
+                (err && is_ws_timeout(rc, *err) && done_.load(std::memory_order_acquire))) {
+                co_return true;
+            }
+            co_return false;
+        }
+        if ((flags & WP_WS_CLOSE) != 0) {
+            wp_owned_bytes_free(&payload);
+            signal_done();
+            co_return true;
+        }
+        std::string raw;
+        if (payload.data != nullptr && payload.len > 0) {
+            raw.assign(reinterpret_cast<const char *>(payload.data), payload.len);
+        }
+        wp_owned_bytes_free(&payload);
+        if (!raw.empty()) process_frame(raw);
+        co_return true;
+    }
+
+    static async::Task<void> ws_recv_loop_task(std::shared_ptr<WsSpeechBase> self) {
+        while (!self->done_.load(std::memory_order_acquire) &&
+               !self->cancelled_.load(std::memory_order_acquire) &&
+               !self->bg_cancel_->is_cancelled()) {
+            ErrorGuard eg;
+            if (!(co_await self->recv_one_async(3000, &eg.e))) {
+                if (self->bg_cancel_->is_cancelled() ||
+                    self->done_.load(std::memory_order_acquire) ||
+                    self->cancelled_.load(std::memory_order_acquire)) {
+                    break;
+                }
+                if (!is_ws_timeout(eg.e.status, eg.e)) {
+                    self->record_bg_error(
+                        eg.e.status != WP_OK ? eg.e.status : WP_ERR_STREAM,
+                        eg.e.message ? eg.e.message : "WebSocket receive failed"
+                    );
+                    self->signal_done();
+                    break;
+                }
+            }
+        }
+        self->bg_exited_->cancel();
+        co_return;
+    }
+
+    void start_ws_recv_loop(async::Reactor *r) {
+        if (r == nullptr) return;
+        bg_started_.store(true, std::memory_order_release);
+        auto self = std::static_pointer_cast<WsSpeechBase>(shared_from_this());
+        async::spawn_task(*r, ws_recv_loop_task(std::move(self)), [](std::exception_ptr) {});
+    }
+
+    void ws_close_and_reset() noexcept {
+        if (ws_.handle != nullptr) {
+            wp_ws_close(ws_.handle, nullptr);
+            ws_.reset();
+        }
+    }
+
+    WsGuard ws_;
+};
+
 // -----------------------------------------------------------------------------
 // ChatGPT Dictation WebSocket Engine
 // -----------------------------------------------------------------------------
 
-class ChatGPTSpeechSession final : public AudioStreamSession {
+class ChatGPTSpeechSession final : public WsSpeechBase {
 public:
     ChatGPTSpeechSession(
         SpeechAuthContext auth,
@@ -191,27 +356,29 @@ public:
         void *user_data,
         wp_cancel_token_t *cancel
     )
-        : auth_(std::move(auth)),
+        : WsSpeechBase(cancel, "chatgpt"),
+          auth_(std::move(auth)),
           cfg_(cfg),
           language_(sv_c(cfg.language_hint)),
           cb_(cb),
           user_data_(user_data),
-          cancel_(cancel),
           session_uuid_(providers::generate_uuid_v4()),
           attempt_id_(providers::generate_uuid_v4()) {
+        cfg_.language_hint = {};
         if (cfg_.sample_rate_hz == 0) cfg_.sample_rate_hz = 16000;
         if (cfg_.channels == 0) cfg_.channels = 1;
     }
 
     ~ChatGPTSpeechSession() override {
-        stop_recv_thread();
+        request_stop();
         ws_.reset();
     }
 
-    wp_status_t open(wp_error_t *err) override {
+    async::Task<wp_status_t> open_async(wp_error_t *err) override {
+        install_cancel_hook();
         std::string token = auth_.access_token;
         if (token.empty()) {
-            return wp::core::set_error(
+            co_return wp::core::set_error(
                 err, WP_ERR_ACCOUNT_PAUSED,
                 "ChatGPT session access token is missing; verify the account", "chatgpt"
             );
@@ -229,27 +396,15 @@ public:
         };
         if (!cookie_hdr.empty()) headers.emplace_back("Cookie", cookie_hdr);
 
-        std::vector<wp_kv_t> hkv;
-        hkv.reserve(headers.size());
-        for (const auto &[k, v] : headers) {
-            hkv.push_back(wp_kv_t{providers::c_from_sv(k), providers::c_from_sv(v)});
-        }
-
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(ws_origin)) tcfg.allow_private_ips = 1;
 
         wp_ws_t *raw_ws = nullptr;
-        wp_status_t rc = wp_ws_connect(
-            nullptr,
-            providers::c_from_sv(url),
-            wp_kv_list_t{hkv.data(), hkv.size()},
-            &tcfg,
-            cancel_,
-            &raw_ws,
-            err
+        wp_status_t rc = co_await transport::ws_connect_async(
+            std::move(url), std::move(headers), tcfg, cancel_user_, &raw_ws, err
         );
-        if (rc != WP_OK || raw_ws == nullptr) return rc != WP_OK ? rc : WP_ERR_STREAM;
+        if (rc != WP_OK || raw_ws == nullptr) co_return rc != WP_OK ? rc : WP_ERR_STREAM;
         ws_.reset(raw_ws);
 
         json::JsonBuilder jb;
@@ -274,74 +429,61 @@ public:
 
         auto start_json = jb.dump();
         if (!start_json.has_value()) {
-            return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to build session.start");
+            co_return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to build session.start");
         }
-        rc = wp_ws_send(
-            ws_.handle,
-            wp_bytes_view_t{
-                reinterpret_cast<const uint8_t *>(start_json->data()), start_json->size()
-            },
-            WP_WS_TEXT,
-            err
+        std::vector<uint8_t> sbytes(start_json->begin(), start_json->end());
+        rc = co_await transport::ws_send_async(
+            ws_.handle, std::move(sbytes), WP_WS_TEXT, cancel_user_, err
         );
-        if (rc != WP_OK) return rc;
+        if (rc != WP_OK) co_return rc;
 
-        // Wait for session.started (or initial frames)
-        for (int iter = 0; iter < 64 && !done_.load(); ++iter) {
-            if (!recv_one(10000, err)) return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
-            if (started_.load()) break;
+        for (int iter = 0; iter < 64 && !done_.load(std::memory_order_acquire); ++iter) {
+            if (!(co_await recv_one_async(10000, err))) {
+                co_return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
+            }
+            if (started_.load(std::memory_order_acquire)) break;
         }
-        recv_thread_ = std::thread([this]() { recv_loop(); });
-        return WP_OK;
+        start_ws_recv_loop(co_await async::current_reactor());
+        co_return WP_OK;
     }
 
-    wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) override {
-        if (bytes == nullptr || len == 0) return WP_OK;
-        if (cancelled_.load() || ws_.handle == nullptr) {
-            return wp::core::set_error(
+    async::Task<wp_status_t> push_async(std::vector<std::uint8_t> bytes, wp_error_t *err) override {
+        if (bytes.empty()) co_return WP_OK;
+        if (cancelled_.load(std::memory_order_acquire) || ws_.handle == nullptr) {
+            co_return wp::core::set_error(
                 err, WP_ERR_INVALID_STATE, "Audio stream is closed or cancelled", "chatgpt"
             );
         }
-        pushed_bytes_ += len;
-        std::string b64 = encode_base64(bytes, len);
+        pushed_bytes_ += bytes.size();
+        std::string b64 = encode_base64(bytes.data(), bytes.size());
         json::JsonBuilder jb;
         auto *root = jb.make_root_obj();
         jb.obj_add_str(root, "type", "audio.append");
         jb.obj_add_str(root, "audio", b64);
         auto payload = jb.dump();
-        if (!payload.has_value()) return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "OOM");
-        std::lock_guard<std::mutex> slock(send_mu_);
-        return wp_ws_send(
-            ws_.handle,
-            wp_bytes_view_t{reinterpret_cast<const uint8_t *>(payload->data()), payload->size()},
-            WP_WS_TEXT,
-            err
+        if (!payload.has_value()) co_return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "OOM");
+        std::vector<uint8_t> wbuf(payload->begin(), payload->end());
+        co_return co_await transport::ws_send_async(
+            ws_.handle, std::move(wbuf), WP_WS_TEXT, bg_cancel_, err
         );
     }
 
-    wp_status_t finish(std::string &out_result_json, wp_error_t *err) override {
+    async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
         if (ws_.handle != nullptr) {
             std::string close_msg = R"({"type":"session.close"})";
-            {
-                std::lock_guard<std::mutex> slock(send_mu_);
-                wp_ws_send(
-                    ws_.handle,
-                    wp_bytes_view_t{
-                        reinterpret_cast<const uint8_t *>(close_msg.data()), close_msg.size()
-                    },
-                    WP_WS_TEXT,
-                    nullptr
-                );
-            }
+            std::vector<uint8_t> wbuf(close_msg.begin(), close_msg.end());
+            (void)co_await transport::ws_send_async(
+                ws_.handle, std::move(wbuf), WP_WS_TEXT, bg_cancel_, nullptr
+            );
         }
-        {
-            std::unique_lock<std::mutex> lk(state_mu_);
-            cv_.wait_for(lk, std::chrono::seconds(10), [this]() { return done_.load(); });
-        }
-        stop_recv_thread();
-        if (ws_.handle != nullptr) wp_ws_close(ws_.handle, nullptr);
-        if (has_err_.load()) {
-            return wp::core::set_error(err, err_code_, err_msg_, "chatgpt");
+        async::Reactor *r = co_await async::current_reactor();
+        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await stop_and_await_bg(r);
+        ws_close_and_reset();
+        remove_cancel_hook();
+
+        if (has_err_.load(std::memory_order_acquire)) {
+            co_return wp::core::set_error(err, err_code_, err_msg_, "chatgpt");
         }
         std::string full_text;
         std::vector<std::pair<std::string, std::string>> segments;
@@ -364,16 +506,16 @@ public:
             cfg_.channels,
             segments
         );
-        return WP_OK;
+        co_return WP_OK;
     }
 
-    wp_status_t cancel(wp_error_t *) override {
-        cancelled_.store(true);
-        done_.store(true);
-        cv_.notify_all();
-        if (ws_.handle != nullptr) wp_ws_close(ws_.handle, nullptr);
-        stop_recv_thread();
-        return WP_OK;
+    async::Task<wp_status_t> cancel_async(wp_error_t *) override {
+        request_stop();
+        async::Reactor *r = co_await async::current_reactor();
+        co_await stop_and_await_bg(r);
+        ws_close_and_reset();
+        remove_cancel_hook();
+        co_return WP_OK;
     }
 
 private:
@@ -397,51 +539,7 @@ private:
         return out;
     }
 
-    bool recv_one(std::uint32_t timeout_ms, wp_error_t *err) {
-        wp_owned_bytes_t payload{};
-        std::uint32_t flags = 0;
-        wp_status_t rc = wp_ws_recv(ws_.handle, timeout_ms, cancel_, &payload, &flags, err);
-        if (rc != WP_OK) {
-            if (done_.load() || (err && is_ws_timeout(rc, *err) && done_.load())) return true;
-            return false;
-        }
-        if ((flags & WP_WS_CLOSE) != 0) {
-            wp_owned_bytes_free(&payload);
-            done_.store(true);
-            cv_.notify_all();
-            return true;
-        }
-        std::string text;
-        if (payload.data != nullptr && payload.len > 0) {
-            text.assign(reinterpret_cast<const char *>(payload.data), payload.len);
-        }
-        wp_owned_bytes_free(&payload);
-        if (!text.empty()) process_frame(text);
-        return true;
-    }
-
-    void recv_loop() {
-        while (!done_.load() && !cancelled_.load()) {
-            ErrorGuard eg;
-            if (!recv_one(3000, &eg.e)) {
-                if (!is_ws_timeout(eg.e.status, eg.e)) {
-                    if (!done_.load() && !cancelled_.load()) {
-                        std::lock_guard<std::mutex> lk(state_mu_);
-                        if (!has_err_.load()) {
-                            err_code_ = eg.e.status != WP_OK ? eg.e.status : WP_ERR_STREAM;
-                            err_msg_ = eg.e.message ? eg.e.message : "WebSocket receive failed";
-                            has_err_.store(true);
-                        }
-                    }
-                    done_.store(true);
-                    cv_.notify_all();
-                    break;
-                }
-            }
-        }
-    }
-
-    void process_frame(std::string_view raw) {
+    void process_frame(std::string_view raw) override {
         auto doc = json::JsonDoc::parse(raw);
         if (!doc.has_value() || !yyjson_is_obj(doc->root())) return;
         auto mtype = json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "type")).value_or("");
@@ -533,8 +631,7 @@ private:
             return;
         }
         if (mtype == "session.done" || mtype == "transcript.done") {
-            done_.store(true);
-            cv_.notify_all();
+            signal_done();
             return;
         }
         if (mtype == "session.error" || mtype == "transcript.failed") {
@@ -548,20 +645,10 @@ private:
                 emit_event(cb_, user_data_, WP_TRANSCRIBE_WARNING, {}, {}, language_, msg);
                 return;
             }
-            {
-                std::lock_guard<std::mutex> lk(state_mu_);
-                err_code_ = WP_ERR_TRANSCRIPTION;
-                err_msg_ = msg;
-                has_err_.store(true);
-            }
+            record_bg_error(WP_ERR_TRANSCRIPTION, msg);
             emit_event(cb_, user_data_, WP_TRANSCRIBE_ERROR, {}, {}, language_, msg);
-            done_.store(true);
-            cv_.notify_all();
+            signal_done();
         }
-    }
-
-    void stop_recv_thread() {
-        if (recv_thread_.joinable()) recv_thread_.join();
     }
 
     SpeechAuthContext auth_;
@@ -569,22 +656,10 @@ private:
     std::string language_;
     wp_audio_event_fn cb_ = nullptr;
     void *user_data_ = nullptr;
-    wp_cancel_token_t *cancel_ = nullptr;
     std::string session_uuid_;
     std::string attempt_id_;
 
-    WsGuard ws_;
-    std::mutex send_mu_;
-    std::mutex state_mu_;
-    std::condition_variable cv_;
-    std::thread recv_thread_;
     std::atomic<bool> started_{false};
-    std::atomic<bool> done_{false};
-    std::atomic<bool> cancelled_{false};
-    std::atomic<bool> has_err_{false};
-    wp_status_t err_code_ = WP_OK;
-    std::string err_msg_;
-    std::size_t pushed_bytes_ = 0;
     std::vector<std::string> order_;
     std::map<std::string, Utt> utterances_;
 };
@@ -593,7 +668,7 @@ private:
 // Claude Speech-to-Text WebSocket Engine
 // -----------------------------------------------------------------------------
 
-class ClaudeSpeechSession final : public AudioStreamSession {
+class ClaudeSpeechSession final : public WsSpeechBase {
 public:
     ClaudeSpeechSession(
         SpeechAuthContext auth,
@@ -602,23 +677,25 @@ public:
         void *user_data,
         wp_cancel_token_t *cancel
     )
-        : auth_(std::move(auth)),
+        : WsSpeechBase(cancel, "claude"),
+          auth_(std::move(auth)),
           cfg_(cfg),
           language_(sv_c(cfg.language_hint)),
           cb_(cb),
-          user_data_(user_data),
-          cancel_(cancel) {
+          user_data_(user_data) {
+        cfg_.language_hint = {};
         if (cfg_.sample_rate_hz == 0) cfg_.sample_rate_hz = 16000;
         if (cfg_.channels == 0) cfg_.channels = 1;
         if (language_.empty()) language_ = "en-US";
     }
 
     ~ClaudeSpeechSession() override {
-        stop_recv_thread();
+        request_stop();
         ws_.reset();
     }
 
-    wp_status_t open(wp_error_t *err) override {
+    async::Task<wp_status_t> open_async(wp_error_t *err) override {
+        install_cancel_hook();
         std::string ws_origin = to_ws_origin(auth_.origin, "wss://claude.ai");
         std::string url = ws_origin + "/api/ws/speech_to_text/voice_stream?encoding=linear16"
                           "&sample_rate=" + std::to_string(cfg_.sample_rate_hz) +
@@ -639,63 +716,51 @@ public:
         };
         if (!cookie_hdr.empty()) headers.emplace_back("Cookie", cookie_hdr);
 
-        std::vector<wp_kv_t> hkv;
-        hkv.reserve(headers.size());
-        for (const auto &[k, v] : headers) {
-            hkv.push_back(wp_kv_t{providers::c_from_sv(k), providers::c_from_sv(v)});
-        }
-
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(ws_origin)) tcfg.allow_private_ips = 1;
 
         wp_ws_t *raw_ws = nullptr;
-        wp_status_t rc = wp_ws_connect(
-            nullptr,
-            providers::c_from_sv(url),
-            wp_kv_list_t{hkv.data(), hkv.size()},
-            &tcfg,
-            cancel_,
-            &raw_ws,
-            err
+        wp_status_t rc = co_await transport::ws_connect_async(
+            std::move(url), std::move(headers), tcfg, cancel_user_, &raw_ws, err
         );
-        if (rc != WP_OK || raw_ws == nullptr) return rc != WP_OK ? rc : WP_ERR_STREAM;
+        if (rc != WP_OK || raw_ws == nullptr) co_return rc != WP_OK ? rc : WP_ERR_STREAM;
         ws_.reset(raw_ws);
         emit_event(cb_, user_data_, WP_TRANSCRIBE_SESSION_STARTED, {}, {}, language_);
-        recv_thread_ = std::thread([this]() { recv_loop(); });
-        return WP_OK;
+        start_ws_recv_loop(co_await async::current_reactor());
+        co_return WP_OK;
     }
 
-    wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) override {
-        if (bytes == nullptr || len == 0) return WP_OK;
-        if (cancelled_.load() || ws_.handle == nullptr) {
-            return wp::core::set_error(
+    async::Task<wp_status_t> push_async(std::vector<std::uint8_t> bytes, wp_error_t *err) override {
+        if (bytes.empty()) co_return WP_OK;
+        if (cancelled_.load(std::memory_order_acquire) || ws_.handle == nullptr) {
+            co_return wp::core::set_error(
                 err, WP_ERR_INVALID_STATE, "Audio stream is closed or cancelled", "claude"
             );
         }
-        pushed_bytes_ += len;
-        std::lock_guard<std::mutex> slock(send_mu_);
-        return wp_ws_send(ws_.handle, wp_bytes_view_t{bytes, len}, WP_WS_BINARY, err);
+        pushed_bytes_ += bytes.size();
+        co_return co_await transport::ws_send_async(
+            ws_.handle, std::move(bytes), WP_WS_BINARY, bg_cancel_, err
+        );
     }
 
-    wp_status_t finish(std::string &out_result_json, wp_error_t *err) override {
+    async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
         if (ws_.handle != nullptr) {
             std::string close_msg = R"({"type":"CloseStream"})";
-            std::lock_guard<std::mutex> slock(send_mu_);
-            wp_ws_send(
-                ws_.handle,
-                wp_bytes_view_t{reinterpret_cast<const uint8_t *>(close_msg.data()), close_msg.size()},
-                WP_WS_TEXT,
-                nullptr
+            std::vector<uint8_t> wbuf(close_msg.begin(), close_msg.end());
+            (void)co_await transport::ws_send_async(
+                ws_.handle, std::move(wbuf), WP_WS_TEXT, bg_cancel_, nullptr
             );
         }
-        {
-            std::unique_lock<std::mutex> lk(state_mu_);
-            cv_.wait_for(lk, std::chrono::seconds(10), [this]() { return done_.load(); });
+        async::Reactor *r = co_await async::current_reactor();
+        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await stop_and_await_bg(r);
+        ws_close_and_reset();
+        remove_cancel_hook();
+
+        if (has_err_.load(std::memory_order_acquire)) {
+            co_return wp::core::set_error(err, err_code_, err_msg_, "claude");
         }
-        stop_recv_thread();
-        if (ws_.handle != nullptr) wp_ws_close(ws_.handle, nullptr);
-        if (has_err_.load()) return wp::core::set_error(err, err_code_, err_msg_, "claude");
 
         std::string full_text;
         std::vector<std::pair<std::string, std::string>> segments;
@@ -717,16 +782,16 @@ public:
         out_result_json = build_result_json(
             "claude", full_text, language_, cfg_.sample_rate_hz, pushed_bytes_, cfg_.channels, segments
         );
-        return WP_OK;
+        co_return WP_OK;
     }
 
-    wp_status_t cancel(wp_error_t *) override {
-        cancelled_.store(true);
-        done_.store(true);
-        cv_.notify_all();
-        if (ws_.handle != nullptr) wp_ws_close(ws_.handle, nullptr);
-        stop_recv_thread();
-        return WP_OK;
+    async::Task<wp_status_t> cancel_async(wp_error_t *) override {
+        request_stop();
+        async::Reactor *r = co_await async::current_reactor();
+        co_await stop_and_await_bg(r);
+        ws_close_and_reset();
+        remove_cancel_hook();
+        co_return WP_OK;
     }
 
 private:
@@ -745,40 +810,7 @@ private:
         return out;
     }
 
-    void recv_loop() {
-        while (!done_.load() && !cancelled_.load()) {
-            wp_owned_bytes_t payload{};
-            std::uint32_t flags = 0;
-            ErrorGuard eg;
-            wp_status_t rc = wp_ws_recv(ws_.handle, 3000, cancel_, &payload, &flags, &eg.e);
-            if (rc != WP_OK) {
-                if (is_ws_timeout(rc, eg.e)) continue;
-                if (!done_.load() && !cancelled_.load()) {
-                    std::lock_guard<std::mutex> lk(state_mu_);
-                    err_code_ = eg.e.status != WP_OK ? eg.e.status : WP_ERR_STREAM;
-                    err_msg_ = eg.e.message ? eg.e.message : "Claude WebSocket error";
-                    has_err_.store(true);
-                }
-                done_.store(true);
-                cv_.notify_all();
-                break;
-            }
-            if ((flags & WP_WS_CLOSE) != 0) {
-                wp_owned_bytes_free(&payload);
-                done_.store(true);
-                cv_.notify_all();
-                break;
-            }
-            std::string raw;
-            if (payload.data && payload.len > 0) {
-                raw.assign(reinterpret_cast<const char *>(payload.data), payload.len);
-            }
-            wp_owned_bytes_free(&payload);
-            if (!raw.empty()) process_frame(raw);
-        }
-    }
-
-    void process_frame(std::string_view raw) {
+    void process_frame(std::string_view raw) override {
         auto doc = json::JsonDoc::parse(raw);
         if (!doc.has_value() || !yyjson_is_obj(doc->root())) return;
         yyjson_val *root = doc->root();
@@ -839,8 +871,7 @@ private:
             return;
         }
         if (mtype == "TranscriptStreamEnd") {
-            done_.store(true);
-            cv_.notify_all();
+            signal_done();
             return;
         }
         if (mtype == "TranscriptError" || mtype == "error" || yyjson_obj_get(root, "error")) {
@@ -848,20 +879,10 @@ private:
                 json::JsonDoc::as_str(yyjson_obj_get(root, "message"))
                     .value_or("Claude speech-to-text failed")
             );
-            {
-                std::lock_guard<std::mutex> lk(state_mu_);
-                err_code_ = WP_ERR_TRANSCRIPTION;
-                err_msg_ = msg;
-                has_err_.store(true);
-            }
+            record_bg_error(WP_ERR_TRANSCRIPTION, msg);
             emit_event(cb_, user_data_, WP_TRANSCRIBE_ERROR, {}, {}, language_, msg);
-            done_.store(true);
-            cv_.notify_all();
+            signal_done();
         }
-    }
-
-    void stop_recv_thread() {
-        if (recv_thread_.joinable()) recv_thread_.join();
     }
 
     SpeechAuthContext auth_;
@@ -869,19 +890,7 @@ private:
     std::string language_;
     wp_audio_event_fn cb_ = nullptr;
     void *user_data_ = nullptr;
-    wp_cancel_token_t *cancel_ = nullptr;
 
-    WsGuard ws_;
-    std::mutex send_mu_;
-    std::mutex state_mu_;
-    std::condition_variable cv_;
-    std::thread recv_thread_;
-    std::atomic<bool> done_{false};
-    std::atomic<bool> cancelled_{false};
-    std::atomic<bool> has_err_{false};
-    wp_status_t err_code_ = WP_OK;
-    std::string err_msg_;
-    std::size_t pushed_bytes_ = 0;
     std::vector<std::string> finalized_;
     std::string interim_;
 };
@@ -890,7 +899,7 @@ private:
 // Grok STT WebSocket Engine
 // -----------------------------------------------------------------------------
 
-class GrokSpeechSession final : public AudioStreamSession {
+class GrokSpeechSession final : public WsSpeechBase {
 public:
     GrokSpeechSession(
         SpeechAuthContext auth,
@@ -899,22 +908,24 @@ public:
         void *user_data,
         wp_cancel_token_t *cancel
     )
-        : auth_(std::move(auth)),
+        : WsSpeechBase(cancel, "grok"),
+          auth_(std::move(auth)),
           cfg_(cfg),
           language_(sv_c(cfg.language_hint)),
           cb_(cb),
-          user_data_(user_data),
-          cancel_(cancel) {
+          user_data_(user_data) {
+        cfg_.language_hint = {};
         if (cfg_.sample_rate_hz == 0) cfg_.sample_rate_hz = 16000;
         if (cfg_.channels == 0) cfg_.channels = 1;
     }
 
     ~GrokSpeechSession() override {
-        stop_recv_thread();
+        request_stop();
         ws_.reset();
     }
 
-    wp_status_t open(wp_error_t *err) override {
+    async::Task<wp_status_t> open_async(wp_error_t *err) override {
+        install_cancel_hook();
         std::string ws_origin = to_ws_origin(auth_.origin, "wss://grok.com");
         std::string url = ws_origin + "/ws/v1/stt?sample_rate=" +
                           std::to_string(cfg_.sample_rate_hz) +
@@ -928,67 +939,57 @@ public:
         };
         if (!cookie_hdr.empty()) headers.emplace_back("Cookie", cookie_hdr);
 
-        std::vector<wp_kv_t> hkv;
-        hkv.reserve(headers.size());
-        for (const auto &[k, v] : headers) {
-            hkv.push_back(wp_kv_t{providers::c_from_sv(k), providers::c_from_sv(v)});
-        }
-
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(ws_origin)) tcfg.allow_private_ips = 1;
 
         wp_ws_t *raw_ws = nullptr;
-        wp_status_t rc = wp_ws_connect(
-            nullptr,
-            providers::c_from_sv(url),
-            wp_kv_list_t{hkv.data(), hkv.size()},
-            &tcfg,
-            cancel_,
-            &raw_ws,
-            err
+        wp_status_t rc = co_await transport::ws_connect_async(
+            std::move(url), std::move(headers), tcfg, cancel_user_, &raw_ws, err
         );
-        if (rc != WP_OK || raw_ws == nullptr) return rc != WP_OK ? rc : WP_ERR_STREAM;
+        if (rc != WP_OK || raw_ws == nullptr) co_return rc != WP_OK ? rc : WP_ERR_STREAM;
         ws_.reset(raw_ws);
 
-        for (int i = 0; i < 32 && !done_.load(); ++i) {
-            if (!recv_one(10000, err)) return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
-            if (started_.load()) break;
+        for (int i = 0; i < 32 && !done_.load(std::memory_order_acquire); ++i) {
+            if (!(co_await recv_one_async(10000, err))) {
+                co_return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
+            }
+            if (started_.load(std::memory_order_acquire)) break;
         }
-        recv_thread_ = std::thread([this]() { recv_loop(); });
-        return WP_OK;
+        start_ws_recv_loop(co_await async::current_reactor());
+        co_return WP_OK;
     }
 
-    wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) override {
-        if (bytes == nullptr || len == 0) return WP_OK;
-        if (cancelled_.load() || ws_.handle == nullptr) {
-            return wp::core::set_error(
+    async::Task<wp_status_t> push_async(std::vector<std::uint8_t> bytes, wp_error_t *err) override {
+        if (bytes.empty()) co_return WP_OK;
+        if (cancelled_.load(std::memory_order_acquire) || ws_.handle == nullptr) {
+            co_return wp::core::set_error(
                 err, WP_ERR_INVALID_STATE, "Audio stream is closed or cancelled", "grok"
             );
         }
-        pushed_bytes_ += len;
-        std::lock_guard<std::mutex> slock(send_mu_);
-        return wp_ws_send(ws_.handle, wp_bytes_view_t{bytes, len}, WP_WS_BINARY, err);
+        pushed_bytes_ += bytes.size();
+        co_return co_await transport::ws_send_async(
+            ws_.handle, std::move(bytes), WP_WS_BINARY, bg_cancel_, err
+        );
     }
 
-    wp_status_t finish(std::string &out_result_json, wp_error_t *err) override {
+    async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
         if (ws_.handle != nullptr) {
             std::string done_msg = R"({"type":"audio.done"})";
-            std::lock_guard<std::mutex> slock(send_mu_);
-            wp_ws_send(
-                ws_.handle,
-                wp_bytes_view_t{reinterpret_cast<const uint8_t *>(done_msg.data()), done_msg.size()},
-                WP_WS_TEXT,
-                nullptr
+            std::vector<uint8_t> wbuf(done_msg.begin(), done_msg.end());
+            (void)co_await transport::ws_send_async(
+                ws_.handle, std::move(wbuf), WP_WS_TEXT, bg_cancel_, nullptr
             );
         }
-        {
-            std::unique_lock<std::mutex> lk(state_mu_);
-            cv_.wait_for(lk, std::chrono::seconds(10), [this]() { return done_.load(); });
+        async::Reactor *r = co_await async::current_reactor();
+        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await stop_and_await_bg(r);
+        ws_close_and_reset();
+        remove_cancel_hook();
+
+        if (has_err_.load(std::memory_order_acquire)) {
+            co_return wp::core::set_error(err, err_code_, err_msg_, "grok");
         }
-        stop_recv_thread();
-        if (ws_.handle != nullptr) wp_ws_close(ws_.handle, nullptr);
-        if (has_err_.load()) return wp::core::set_error(err, err_code_, err_msg_, "grok");
 
         std::string full_text;
         std::vector<std::pair<std::string, std::string>> segments;
@@ -1001,16 +1002,16 @@ public:
         out_result_json = build_result_json(
             "grok", full_text, language_, cfg_.sample_rate_hz, pushed_bytes_, cfg_.channels, segments
         );
-        return WP_OK;
+        co_return WP_OK;
     }
 
-    wp_status_t cancel(wp_error_t *) override {
-        cancelled_.store(true);
-        done_.store(true);
-        cv_.notify_all();
-        if (ws_.handle != nullptr) wp_ws_close(ws_.handle, nullptr);
-        stop_recv_thread();
-        return WP_OK;
+    async::Task<wp_status_t> cancel_async(wp_error_t *) override {
+        request_stop();
+        async::Reactor *r = co_await async::current_reactor();
+        co_await stop_and_await_bg(r);
+        ws_close_and_reset();
+        remove_cancel_hook();
+        co_return WP_OK;
     }
 
 private:
@@ -1018,49 +1019,7 @@ private:
         return join_trimmed(finalized_, chunk_, interim_);
     }
 
-    bool recv_one(std::uint32_t timeout_ms, wp_error_t *err) {
-        wp_owned_bytes_t payload{};
-        std::uint32_t flags = 0;
-        wp_status_t rc = wp_ws_recv(ws_.handle, timeout_ms, cancel_, &payload, &flags, err);
-        if (rc != WP_OK) {
-            if (done_.load() || (err && is_ws_timeout(rc, *err) && done_.load())) return true;
-            return false;
-        }
-        if ((flags & WP_WS_CLOSE) != 0) {
-            wp_owned_bytes_free(&payload);
-            done_.store(true);
-            cv_.notify_all();
-            return true;
-        }
-        std::string raw;
-        if (payload.data && payload.len > 0) {
-            raw.assign(reinterpret_cast<const char *>(payload.data), payload.len);
-        }
-        wp_owned_bytes_free(&payload);
-        if (!raw.empty()) process_frame(raw);
-        return true;
-    }
-
-    void recv_loop() {
-        while (!done_.load() && !cancelled_.load()) {
-            ErrorGuard eg;
-            if (!recv_one(3000, &eg.e)) {
-                if (!is_ws_timeout(eg.e.status, eg.e)) {
-                    if (!done_.load() && !cancelled_.load()) {
-                        std::lock_guard<std::mutex> lk(state_mu_);
-                        err_code_ = eg.e.status != WP_OK ? eg.e.status : WP_ERR_STREAM;
-                        err_msg_ = eg.e.message ? eg.e.message : "Grok WebSocket error";
-                        has_err_.store(true);
-                    }
-                    done_.store(true);
-                    cv_.notify_all();
-                    break;
-                }
-            }
-        }
-    }
-
-    void process_frame(std::string_view raw) {
+    void process_frame(std::string_view raw) override {
         auto doc = json::JsonDoc::parse(raw);
         if (!doc.has_value() || !yyjson_is_obj(doc->root())) return;
         yyjson_val *root = doc->root();
@@ -1112,8 +1071,7 @@ private:
                     interim_.clear();
                 }
             }
-            done_.store(true);
-            cv_.notify_all();
+            signal_done();
             return;
         }
         if (mtype == "error" || yyjson_obj_get(root, "error")) {
@@ -1121,20 +1079,10 @@ private:
                 json::JsonDoc::as_str(yyjson_obj_get(root, "message"))
                     .value_or("Grok speech-to-text failed")
             );
-            {
-                std::lock_guard<std::mutex> lk(state_mu_);
-                err_code_ = WP_ERR_TRANSCRIPTION;
-                err_msg_ = msg;
-                has_err_.store(true);
-            }
+            record_bg_error(WP_ERR_TRANSCRIPTION, msg);
             emit_event(cb_, user_data_, WP_TRANSCRIBE_ERROR, {}, {}, language_, msg);
-            done_.store(true);
-            cv_.notify_all();
+            signal_done();
         }
-    }
-
-    void stop_recv_thread() {
-        if (recv_thread_.joinable()) recv_thread_.join();
     }
 
     SpeechAuthContext auth_;
@@ -1142,20 +1090,8 @@ private:
     std::string language_;
     wp_audio_event_fn cb_ = nullptr;
     void *user_data_ = nullptr;
-    wp_cancel_token_t *cancel_ = nullptr;
 
-    WsGuard ws_;
-    std::mutex send_mu_;
-    std::mutex state_mu_;
-    std::condition_variable cv_;
-    std::thread recv_thread_;
     std::atomic<bool> started_{false};
-    std::atomic<bool> done_{false};
-    std::atomic<bool> cancelled_{false};
-    std::atomic<bool> has_err_{false};
-    wp_status_t err_code_ = WP_OK;
-    std::string err_msg_;
-    std::size_t pushed_bytes_ = 0;
     std::string finalized_;
     std::string chunk_;
     std::string interim_;
@@ -1165,7 +1101,7 @@ private:
 // Gemini WebChannel v8 / S3 Protobuf Speech Engine
 // -----------------------------------------------------------------------------
 
-class GeminiSpeechSession final : public AudioStreamSession {
+class GeminiSpeechSession final : public CoroutineSpeechBase {
 public:
     GeminiSpeechSession(
         SpeechAuthContext auth,
@@ -1174,15 +1110,16 @@ public:
         void *user_data,
         wp_cancel_token_t *cancel
     )
-        : auth_(std::move(auth)),
+        : CoroutineSpeechBase(cancel, "gemini"),
+          auth_(std::move(auth)),
           cfg_(cfg),
           cb_(cb),
           user_data_(user_data),
-          cancel_(cancel),
           rid_(random_rid()) {
+        std::string hint = sv_c(cfg_.language_hint);
+        cfg_.language_hint = {};
         if (cfg_.sample_rate_hz == 0) cfg_.sample_rate_hz = 16000;
         if (cfg_.channels == 0) cfg_.channels = 1;
-        std::string hint = sv_c(cfg_.language_hint);
         resolved_lang_ = normalize_gemini_language(
             hint.empty() ? auth_.language : hint, "en-US"
         );
@@ -1191,11 +1128,11 @@ public:
     }
 
     ~GeminiSpeechSession() override {
-        cancelled_.store(true);
-        if (downlink_thread_.joinable()) downlink_thread_.join();
+        request_stop();
     }
 
-    wp_status_t open(wp_error_t *err) override {
+    async::Task<wp_status_t> open_async(wp_error_t *err) override {
+        install_cancel_hook();
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(base_url_)) tcfg.allow_private_ips = 1;
@@ -1206,27 +1143,27 @@ public:
         wp_status_t rc = wp_transport_create(
             nullptr, providers::c_from_sv(origin_base), &tcfg, nullptr, &raw_tr, err
         );
-        if (rc != WP_OK || raw_tr == nullptr) return rc != WP_OK ? rc : WP_ERR_STREAM;
+        if (rc != WP_OK || raw_tr == nullptr) co_return rc != WP_OK ? rc : WP_ERR_STREAM;
         transport_.reset(raw_tr);
 
         // 1. WebChannel v8 Handshake
         std::string hs_url = base_url_ + "?VER=8&RID=" + std::to_string(rid_) +
                              "&CVER=22&X-HTTP-Session-Id=gsessionid&zx=" + random_alnum(12) + "&t=1";
         providers::HttpRespGuard hs_resp;
-        rc = providers::http_send_raw(
+        rc = co_await providers::http_send_raw_async(
             transport_.handle,
             "POST",
-            hs_url,
+            std::move(hs_url),
             base_headers(true),
             auth_.cookies,
             "count=0",
             true,
-            cancel_,
+            cancel_token_,
             hs_resp,
             nullptr,
             err
         );
-        if (rc != WP_OK) return rc;
+        if (rc != WP_OK) co_return rc;
 
         wp_str_view_t gsid =
             wp_http_response_header(&hs_resp.raw, providers::c_from_sv("x-http-session-id"));
@@ -1240,13 +1177,18 @@ public:
             }
         }
         if (sid_.empty()) {
-            return wp::core::set_error(
+            co_return wp::core::set_error(
                 err, WP_ERR_TRANSCRIPTION, "Gemini WebChannel handshake returned no SID", "gemini"
             );
         }
 
-        // 2. Start background downlink GET stream
-        downlink_thread_ = std::thread([this]() { run_downlink(); });
+        // 2. Start reactor-native background downlink GET stream
+        async::Reactor *r = co_await async::current_reactor();
+        if (r != nullptr) {
+            bg_started_.store(true, std::memory_order_release);
+            auto self = std::static_pointer_cast<GeminiSpeechSession>(shared_from_this());
+            async::spawn_task(*r, run_downlink_task(std::move(self)), [](std::exception_ptr) {});
+        }
 
         // 3. Uplink S3 InitRequest
         auto init_pb = encode_s3_init_request(
@@ -1259,38 +1201,53 @@ public:
             kGeminiS3AppId,
             err
         );
-        if (!init_pb.has_value()) return WP_ERR_INVALID_ARG;
-        rc = send_uplink(*init_pb, err);
-        if (rc != WP_OK) return rc;
+        if (!init_pb.has_value()) {
+            co_await stop_and_await_bg(r);
+            co_return WP_ERR_INVALID_ARG;
+        }
+        rc = co_await send_uplink_async(std::move(*init_pb), err);
+        if (rc != WP_OK) {
+            co_await stop_and_await_bg(r);
+            co_return rc;
+        }
 
         // If raw PCM16, prepend streaming WAV header frame first
         if (cfg_.format == WP_AUDIO_PCM16) {
             auto hdr = streaming_wav_header(cfg_.sample_rate_hz, cfg_.channels);
             auto frame = encode_s3_audio_chunk(hdr.data(), hdr.size());
-            rc = send_uplink(frame, err);
-            if (rc != WP_OK) return rc;
+            rc = co_await send_uplink_async(std::move(frame), err);
+            if (rc != WP_OK) {
+                co_await stop_and_await_bg(r);
+                co_return rc;
+            }
         }
         emit_event(cb_, user_data_, WP_TRANSCRIBE_SESSION_STARTED, {}, {}, resolved_lang_);
-        return WP_OK;
+        co_return WP_OK;
     }
 
-    wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) override {
-        if (bytes == nullptr || len == 0) return WP_OK;
-        if (cancelled_.load()) {
-            return wp::core::set_error(err, WP_ERR_CANCELLED, "Gemini audio stream cancelled", "gemini");
+    async::Task<wp_status_t> push_async(std::vector<std::uint8_t> bytes, wp_error_t *err) override {
+        if (bytes.empty()) co_return WP_OK;
+        if (cancelled_.load(std::memory_order_acquire)) {
+            co_return wp::core::set_error(err, WP_ERR_CANCELLED, "Gemini audio stream cancelled", "gemini");
         }
-        pushed_bytes_ += len;
-        auto frame = encode_s3_audio_chunk(bytes, len);
-        return send_uplink(frame, err);
+        pushed_bytes_ += bytes.size();
+        auto frame = encode_s3_audio_chunk(bytes.data(), bytes.size());
+        co_return co_await send_uplink_async(std::move(frame), err);
     }
 
-    wp_status_t finish(std::string &out_result_json, wp_error_t *err) override {
-        if (!cancelled_.load()) {
+    async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
+        if (!cancelled_.load(std::memory_order_acquire)) {
             auto eod = encode_s3_end_of_data();
-            send_uplink(eod, nullptr);
+            (void)co_await send_uplink_async(std::move(eod), nullptr);
         }
-        if (downlink_thread_.joinable()) downlink_thread_.join();
-        if (has_err_.load()) return wp::core::set_error(err, err_code_, err_msg_, "gemini");
+        async::Reactor *r = co_await async::current_reactor();
+        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await stop_and_await_bg(r);
+        remove_cancel_hook();
+
+        if (has_err_.load(std::memory_order_acquire)) {
+            co_return wp::core::set_error(err, err_code_, err_msg_, "gemini");
+        }
 
         std::string full_text;
         std::vector<std::pair<std::string, std::string>> segments;
@@ -1318,14 +1275,15 @@ public:
             cfg_.channels,
             segments
         );
-        return WP_OK;
+        co_return WP_OK;
     }
 
-    wp_status_t cancel(wp_error_t *) override {
-        cancelled_.store(true);
-        done_.store(true);
-        if (downlink_thread_.joinable()) downlink_thread_.join();
-        return WP_OK;
+    async::Task<wp_status_t> cancel_async(wp_error_t *) override {
+        request_stop();
+        async::Reactor *r = co_await async::current_reactor();
+        co_await stop_and_await_bg(r);
+        remove_cancel_hook();
+        co_return WP_OK;
     }
 
 private:
@@ -1346,88 +1304,92 @@ private:
         return hdrs;
     }
 
-    wp_status_t send_uplink(const std::vector<std::uint8_t> &pb, wp_error_t *err) {
-        std::lock_guard<std::mutex> lk(uplink_mu_);
-        ++rid_;
-        ++aid_;
-        int cur_ofs = ofs_++;
-        std::string url = base_url_ + "?VER=8&gsessionid=" +
-                          providers::url_encode(gsessionid_) + "&SID=" +
-                          providers::url_encode(sid_) + "&RID=" + std::to_string(rid_) +
-                          "&AID=" + std::to_string(aid_) + "&zx=" + random_alnum(12) + "&t=1";
-        std::string b64 = encode_base64(pb.data(), pb.size());
-        std::string body =
-            "count=1&ofs=" + std::to_string(cur_ofs) + "&req0___data__=" + providers::url_encode(b64);
+    async::Task<wp_status_t> send_uplink_async(std::vector<std::uint8_t> pb, wp_error_t *err) {
+        std::string url;
+        std::string body;
+        {
+            std::lock_guard<std::mutex> lk(uplink_mu_);
+            ++rid_;
+            ++aid_;
+            int cur_ofs = ofs_++;
+            url = base_url_ + "?VER=8&gsessionid=" +
+                  providers::url_encode(gsessionid_) + "&SID=" +
+                  providers::url_encode(sid_) + "&RID=" + std::to_string(rid_) +
+                  "&AID=" + std::to_string(aid_) + "&zx=" + random_alnum(12) + "&t=1";
+            std::string b64 = encode_base64(pb.data(), pb.size());
+            body = "count=1&ofs=" + std::to_string(cur_ofs) + "&req0___data__=" + providers::url_encode(b64);
+        }
 
         providers::HttpRespGuard resp;
-        return providers::http_send_raw(
+        co_return co_await providers::http_send_raw_async(
             transport_.handle,
             "POST",
-            url,
+            std::move(url),
             base_headers(true),
             auth_.cookies,
-            body,
+            std::move(body),
             true,
-            cancel_,
+            cancel_token_,
             resp,
             nullptr,
             err
         );
     }
 
-    void run_downlink() {
-        std::string dl_url = base_url_ + "?gsessionid=" + providers::url_encode(gsessionid_) +
-                             "&VER=8&RID=rpc&SID=" + providers::url_encode(sid_) +
+    static async::Task<void> run_downlink_task(std::shared_ptr<GeminiSpeechSession> self) {
+        std::string dl_url = self->base_url_ + "?gsessionid=" + providers::url_encode(self->gsessionid_) +
+                             "&VER=8&RID=rpc&SID=" + providers::url_encode(self->sid_) +
                              "&AID=0&CI=0&TYPE=xmlhttp&zx=" + random_alnum(12) + "&t=1";
-
-        const auto hdrs = base_headers(false);
-        std::vector<wp_kv_t> hkv;
-        for (const auto &[k, v] : hdrs) {
-            hkv.push_back(wp_kv_t{providers::c_from_sv(k), providers::c_from_sv(v)});
-        }
-        std::vector<wp_kv_t> ckv;
-        for (const auto &[k, v] : auth_.cookies) {
-            ckv.push_back(wp_kv_t{providers::c_from_sv(k), providers::c_from_sv(v)});
-        }
-
-        wp_http_request_t req{};
-        wp_http_request_init(&req);
-        req.method = providers::c_from_sv("GET");
-        req.url = providers::c_from_sv(dl_url);
-        req.headers = wp_kv_list_t{hkv.data(), hkv.size()};
-        req.cookies = wp_kv_list_t{ckv.empty() ? nullptr : ckv.data(), ckv.size()};
-        req.check_status = 1;
 
         struct Ctx {
             GeminiSpeechSession *self;
             WebChannelFrameDecoder dec;
-        } ctx{this, WebChannelFrameDecoder()};
+        } ctx{self.get(), WebChannelFrameDecoder()};
 
         auto on_chunk = [](wp_bytes_view_t chunk, void *ud) -> int {
             auto *c = static_cast<Ctx *>(ud);
-            if (c->self->cancelled_.load() || c->self->done_.load()) return 1;
+            if (c->self->cancelled_.load(std::memory_order_acquire) ||
+                c->self->done_.load(std::memory_order_acquire)) {
+                return 1;
+            }
             std::string_view sv(reinterpret_cast<const char *>(chunk.data), chunk.len);
             for (const auto &frame_json : c->dec.feed(sv)) {
                 for (const auto &pb : extract_s3_payloads_from_webchannel_json(frame_json)) {
                     c->self->handle_s3(pb.data(), pb.size());
                 }
             }
-            return c->self->done_.load() ? 1 : 0;
+            return c->self->done_.load(std::memory_order_acquire) ? 1 : 0;
         };
 
+        wp_cancel_token local_cancel{self->bg_cancel_, Allocator::system()};
         ErrorGuard eg;
-        wp_status_t rc = wp_transport_stream(
-            transport_.handle, &req, cancel_, nullptr, on_chunk, &ctx, nullptr, &eg.e
+        wp_status_t rc = co_await providers::http_stream_async(
+            self->transport_.handle,
+            "GET",
+            std::move(dl_url),
+            self->base_headers(false),
+            self->auth_.cookies,
+            {},
+            true,
+            &local_cancel,
+            nullptr,
+            on_chunk,
+            nullptr,
+            &ctx,
+            nullptr,
+            &eg.e
         );
-        if (rc != WP_OK && !done_.load() && !cancelled_.load()) {
-            std::lock_guard<std::mutex> lk(state_mu_);
-            if (!has_err_.load()) {
-                err_code_ = eg.e.status != WP_OK ? eg.e.status : rc;
-                err_msg_ = eg.e.message ? eg.e.message : "Gemini WebChannel stream error";
-                has_err_.store(true);
-            }
+        if (rc != WP_OK && !self->done_.load(std::memory_order_acquire) &&
+            !self->cancelled_.load(std::memory_order_acquire) &&
+            !self->bg_cancel_->is_cancelled()) {
+            self->record_bg_error(
+                eg.e.status != WP_OK ? eg.e.status : rc,
+                eg.e.message ? eg.e.message : "Gemini WebChannel stream error"
+            );
         }
-        done_.store(true);
+        self->signal_done();
+        self->bg_exited_->cancel();
+        co_return;
     }
 
     std::string current_text_locked() const {
@@ -1453,14 +1415,9 @@ private:
             std::string msg = decoded->error_message.empty()
                                   ? "Gemini S3 recognition error"
                                   : decoded->error_message;
-            {
-                std::lock_guard<std::mutex> lk(state_mu_);
-                err_code_ = WP_ERR_TRANSCRIPTION;
-                err_msg_ = msg;
-                has_err_.store(true);
-            }
+            record_bg_error(WP_ERR_TRANSCRIPTION, msg);
             emit_event(cb_, user_data_, WP_TRANSCRIBE_ERROR, {}, {}, resolved_lang_, msg);
-            done_.store(true);
+            signal_done();
             return;
         }
         if (decoded->has_event) {
@@ -1498,7 +1455,7 @@ private:
             }
         }
         if (decoded->status == 1) {
-            done_.store(true);
+            signal_done();
         }
     }
 
@@ -1508,7 +1465,6 @@ private:
     std::string base_url_;
     wp_audio_event_fn cb_ = nullptr;
     void *user_data_ = nullptr;
-    wp_cancel_token_t *cancel_ = nullptr;
 
     providers::TransportGuard transport_;
     int rid_ = 10000;
@@ -1517,16 +1473,101 @@ private:
     std::string gsessionid_;
     std::string sid_;
     std::mutex uplink_mu_;
-    std::mutex state_mu_;
-    std::thread downlink_thread_;
-    std::atomic<bool> done_{false};
-    std::atomic<bool> cancelled_{false};
-    std::atomic<bool> has_err_{false};
-    wp_status_t err_code_ = WP_OK;
-    std::string err_msg_;
-    std::size_t pushed_bytes_ = 0;
     std::vector<std::string> finalized_;
     std::string interim_;
+};
+
+// Outer sync adapter holding a Shared reactor exclusively for blocking wp_audio_open_stream users
+class SyncReactorSpeechSession final : public AudioStreamSession {
+public:
+    SyncReactorSpeechSession(
+        std::unique_ptr<async::Reactor> reactor,
+        std::shared_ptr<AudioStreamSession> inner
+    )
+        : sync_reactor_(std::move(reactor)), inner_(std::move(inner)) {}
+
+    ~SyncReactorSpeechSession() override {
+        if (inner_ && sync_reactor_) {
+            (void)cancel(nullptr);
+        }
+        if (inner_) {
+            inner_->request_stop();
+        }
+        sync_reactor_.reset();
+        inner_.reset();
+    }
+
+    async::Task<wp_status_t> open_async(wp_error_t *err) override {
+        co_return co_await inner_->open_async(err);
+    }
+    async::Task<wp_status_t> push_async(std::vector<std::uint8_t> bytes, wp_error_t *err) override {
+        co_return co_await inner_->push_async(std::move(bytes), err);
+    }
+    async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
+        co_return co_await inner_->finish_async(out_result_json, err);
+    }
+    async::Task<wp_status_t> cancel_async(wp_error_t *err) override {
+        co_return co_await inner_->cancel_async(err);
+    }
+
+    wp_status_t open(wp_error_t *err) override {
+        return run_sync(dispatch_open_coro(inner_, err));
+    }
+    wp_status_t push(const std::uint8_t *bytes, std::size_t len, wp_error_t *err) override {
+        std::vector<std::uint8_t> buf;
+        if (bytes != nullptr && len > 0) buf.assign(bytes, bytes + len);
+        return run_sync(dispatch_push_coro(inner_, std::move(buf), err));
+    }
+    wp_status_t finish(std::string &out_result_json, wp_error_t *err) override {
+        return run_sync(dispatch_finish_coro(inner_, &out_result_json, err));
+    }
+    wp_status_t cancel(wp_error_t *err) override {
+        if (inner_) inner_->request_stop();
+        return run_sync(dispatch_cancel_coro(inner_, err));
+    }
+
+private:
+    static async::Task<wp_status_t> dispatch_open_coro(
+        std::shared_ptr<AudioStreamSession> s, wp_error_t *err
+    ) {
+        co_return co_await s->open_async(err);
+    }
+    static async::Task<wp_status_t> dispatch_push_coro(
+        std::shared_ptr<AudioStreamSession> s, std::vector<std::uint8_t> b, wp_error_t *err
+    ) {
+        co_return co_await s->push_async(std::move(b), err);
+    }
+    static async::Task<wp_status_t> dispatch_finish_coro(
+        std::shared_ptr<AudioStreamSession> s, std::string *out, wp_error_t *err
+    ) {
+        co_return co_await s->finish_async(*out, err);
+    }
+    static async::Task<wp_status_t> dispatch_cancel_coro(
+        std::shared_ptr<AudioStreamSession> s, wp_error_t *err
+    ) {
+        co_return co_await s->cancel_async(err);
+    }
+
+    wp_status_t run_sync(async::Task<wp_status_t> task) {
+        if (!sync_reactor_ || !inner_) return WP_ERR_INVALID_STATE;
+        auto prom = std::make_shared<std::promise<wp_status_t>>();
+        auto fut = prom->get_future();
+        async::spawn_task(
+            *sync_reactor_,
+            std::move(task),
+            [prom](std::optional<wp_status_t> res, std::exception_ptr ex) {
+                if (ex) {
+                    prom->set_value(WP_ERR_PROVIDER);
+                } else {
+                    prom->set_value(res.value_or(WP_ERR_PROVIDER));
+                }
+            }
+        );
+        return fut.get();
+    }
+
+    std::unique_ptr<async::Reactor> sync_reactor_;
+    std::shared_ptr<AudioStreamSession> inner_;
 };
 
 }  // namespace
@@ -1604,7 +1645,7 @@ std::string provider_audio_limits_json(wp_provider_type_t provider) {
     return jb.dump().value_or("{}");
 }
 
-std::unique_ptr<AudioStreamSession> create_speech_session(
+std::shared_ptr<AudioStreamSession> create_unopened_speech_session(
     const SpeechAuthContext &auth,
     const wp_audio_config_t *config,
     wp_audio_event_fn on_event,
@@ -1618,28 +1659,125 @@ std::unique_ptr<AudioStreamSession> create_speech_session(
     if (cfg.channels == 0) cfg.channels = 1;
     if (cfg.bits_per_sample == 0) cfg.bits_per_sample = 16;
 
-    std::unique_ptr<AudioStreamSession> sess;
     switch (auth.provider) {
         case WP_PROVIDER_CHATGPT:
-            sess = std::make_unique<ChatGPTSpeechSession>(auth, cfg, on_event, user_data, cancel);
-            break;
+            return std::make_shared<ChatGPTSpeechSession>(auth, cfg, on_event, user_data, cancel);
         case WP_PROVIDER_CLAUDE:
-            sess = std::make_unique<ClaudeSpeechSession>(auth, cfg, on_event, user_data, cancel);
-            break;
+            return std::make_shared<ClaudeSpeechSession>(auth, cfg, on_event, user_data, cancel);
         case WP_PROVIDER_GEMINI:
-            sess = std::make_unique<GeminiSpeechSession>(auth, cfg, on_event, user_data, cancel);
-            break;
+            return std::make_shared<GeminiSpeechSession>(auth, cfg, on_event, user_data, cancel);
         case WP_PROVIDER_GROK:
-            sess = std::make_unique<GrokSpeechSession>(auth, cfg, on_event, user_data, cancel);
-            break;
+            return std::make_shared<GrokSpeechSession>(auth, cfg, on_event, user_data, cancel);
         case WP_PROVIDER_UNKNOWN:
         default:
             wp::core::set_error(err, WP_ERR_INVALID_ARG, "Unsupported provider for audio stream");
             return nullptr;
     }
+}
 
-    if (sess->open(err) != WP_OK) return nullptr;
-    return sess;
+std::unique_ptr<AudioStreamSession> create_speech_session(
+    const SpeechAuthContext &auth,
+    const wp_audio_config_t *config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    wp_error_t *err
+) {
+    auto inner = create_unopened_speech_session(auth, config, on_event, user_data, cancel, err);
+    if (!inner) return nullptr;
+    std::unique_ptr<async::Reactor> reactor;
+    if (async::Reactor::create_shared(reactor, err) != WP_OK) {
+        return nullptr;
+    }
+    auto sync_sess = std::make_unique<SyncReactorSpeechSession>(
+        std::move(reactor), std::move(inner)
+    );
+    if (sync_sess->open(err) != WP_OK) return nullptr;
+    return sync_sess;
+}
+
+async::Task<wp_status_t> transcribe_audio_bytes_async(
+    SpeechAuthContext auth,
+    std::vector<std::uint8_t> audio_bytes,
+    wp_audio_config_t config,
+    wp_audio_event_fn on_event,
+    void *user_data,
+    wp_cancel_token_t *cancel,
+    std::string &out_result_json,
+    wp_error_t *err
+) {
+    if (audio_bytes.empty()) {
+        co_return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Audio input must not be empty");
+    }
+    wp_audio_config_t cfg = config;
+    const bool has_explicit_hint = (cfg.format != WP_AUDIO_PCM16);
+
+    auto info = inspect_audio_bytes(
+        audio_bytes.data(),
+        audio_bytes.size(),
+        {},
+        cfg.format,
+        has_explicit_hint,
+        cfg.sample_rate_hz,
+        cfg.channels,
+        err
+    );
+    if (!info.has_value()) co_return WP_ERR_INVALID_ARG;
+
+    std::vector<std::uint8_t> pcm;
+    std::uint32_t out_rate = info->sample_rate_hz > 0 ? info->sample_rate_hz : 16000;
+    std::uint16_t out_ch = info->channels > 0 ? info->channels : 1;
+    bool is_pcm_like =
+        (info->format == WP_AUDIO_WAV || info->format == WP_AUDIO_PCM16);
+
+    if (is_pcm_like) {
+        std::uint32_t target_rate =
+            (auth.provider == WP_PROVIDER_GEMINI) ? 16000 : (cfg.sample_rate_hz ? cfg.sample_rate_hz : out_rate);
+        if (!prepare_pcm16(
+                audio_bytes.data(),
+                audio_bytes.size(),
+                info->format,
+                info->sample_rate_hz,
+                info->channels,
+                target_rate,
+                1,
+                16000,
+                pcm,
+                out_rate,
+                out_ch,
+                err
+            )) {
+            co_return WP_ERR_INVALID_ARG;
+        }
+        cfg.format = WP_AUDIO_PCM16;
+        cfg.sample_rate_hz = out_rate;
+        cfg.channels = out_ch;
+    }
+
+    auto sess = create_unopened_speech_session(auth, &cfg, on_event, user_data, cancel, err);
+    if (!sess) co_return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
+
+    wp_status_t orc = co_await sess->open_async(err);
+    if (orc != WP_OK) {
+        (void)co_await sess->cancel_async(nullptr);
+        co_return orc;
+    }
+
+    const std::vector<std::uint8_t> &send_vec = is_pcm_like ? pcm : audio_bytes;
+    constexpr std::size_t kChunkBytes = 8192;
+    for (std::size_t off = 0; off < send_vec.size(); off += kChunkBytes) {
+        std::size_t n = std::min(kChunkBytes, send_vec.size() - off);
+        std::vector<std::uint8_t> chunk(
+            send_vec.begin() + static_cast<std::ptrdiff_t>(off),
+            send_vec.begin() + static_cast<std::ptrdiff_t>(off + n)
+        );
+        wp_status_t rc = co_await sess->push_async(std::move(chunk), err);
+        if (rc != WP_OK) {
+            (void)co_await sess->cancel_async(nullptr);
+            co_return rc;
+        }
+    }
+    co_return co_await sess->finish_async(out_result_json, err);
 }
 
 wp_status_t transcribe_audio_bytes(
@@ -1658,61 +1796,20 @@ wp_status_t transcribe_audio_bytes(
     }
     wp_audio_config_t cfg{};
     if (config != nullptr) cfg = *config;
-
-    auto info = inspect_audio_bytes(
-        audio_bytes,
-        audio_len,
-        {},
-        cfg.format,
-        config != nullptr && cfg.format != WP_AUDIO_PCM16,
-        cfg.sample_rate_hz,
-        cfg.channels,
-        err
+    SpeechAuthContext auth_copy = auth;
+    std::vector<std::uint8_t> buf(audio_bytes, audio_bytes + audio_len);
+    return async::drive_blocking(
+        transcribe_audio_bytes_async(
+            std::move(auth_copy),
+            std::move(buf),
+            cfg,
+            on_event,
+            user_data,
+            cancel,
+            out_result_json,
+            err
+        )
     );
-    if (!info.has_value()) return WP_ERR_INVALID_ARG;
-
-    std::vector<std::uint8_t> pcm;
-    std::uint32_t out_rate = info->sample_rate_hz > 0 ? info->sample_rate_hz : 16000;
-    std::uint16_t out_ch = info->channels > 0 ? info->channels : 1;
-    bool is_pcm_like =
-        (info->format == WP_AUDIO_WAV || info->format == WP_AUDIO_PCM16);
-
-    if (is_pcm_like) {
-        std::uint32_t target_rate =
-            (auth.provider == WP_PROVIDER_GEMINI) ? 16000 : (cfg.sample_rate_hz ? cfg.sample_rate_hz : out_rate);
-        if (!prepare_pcm16(
-                audio_bytes,
-                audio_len,
-                info->format,
-                info->sample_rate_hz,
-                info->channels,
-                target_rate,
-                1,
-                16000,
-                pcm,
-                out_rate,
-                out_ch,
-                err
-            )) {
-            return WP_ERR_INVALID_ARG;
-        }
-        cfg.format = WP_AUDIO_PCM16;
-        cfg.sample_rate_hz = out_rate;
-        cfg.channels = out_ch;
-    }
-
-    auto sess = create_speech_session(auth, &cfg, on_event, user_data, cancel, err);
-    if (!sess) return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
-
-    const std::uint8_t *send_ptr = is_pcm_like ? pcm.data() : audio_bytes;
-    const std::size_t send_len = is_pcm_like ? pcm.size() : audio_len;
-    constexpr std::size_t kChunkBytes = 8192;
-    for (std::size_t off = 0; off < send_len; off += kChunkBytes) {
-        std::size_t n = std::min(kChunkBytes, send_len - off);
-        wp_status_t rc = sess->push(send_ptr + off, n, err);
-        if (rc != WP_OK) return rc;
-    }
-    return sess->finish(out_result_json, err);
 }
 
 }  // namespace wp::core::audio

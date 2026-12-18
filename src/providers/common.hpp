@@ -13,9 +13,12 @@
 #include <utility>
 #include <vector>
 
+#include "async/reactor.hpp"
+#include "async/task.hpp"
 #include "concurrency/single_flight.hpp"
 #include "json/json.hpp"
 #include "state_machine.hpp"
+#include "transport/curl_transport.hpp"
 #include "webaiprovider/webaiprovider.h"
 
 namespace wp::core::providers {
@@ -118,14 +121,61 @@ std::optional<wp::core::json::JsonDoc> http_send_json(
     wp_error_t *err
 );
 
+async::Task<wp_status_t> http_send_raw_async(
+    wp_transport_t *transport,
+    std::string method,
+    std::string url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string body,
+    bool check_status,
+    wp_cancel_token_t *cancel,
+    HttpRespGuard &out_resp,
+    wp_timing_snapshot_t *out_timing,
+    wp_error_t *err
+);
+
+async::Task<std::optional<wp::core::json::JsonDoc>> http_send_json_async(
+    wp_transport_t *transport,
+    std::string method,
+    std::string url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string body,
+    bool check_status,
+    wp_cancel_token_t *cancel,
+    wp_error_t *err
+);
+
+async::Task<wp_status_t> http_stream_async(
+    wp_transport_t *transport,
+    std::string method,
+    std::string url,
+    std::vector<std::pair<std::string, std::string>> headers,
+    std::map<std::string, std::string> cookies,
+    std::string body,
+    bool check_status,
+    wp_cancel_token_t *cancel,
+    wp_http_head_cb on_head,
+    wp_http_chunk_cb on_chunk,
+    transport::BackpressureController *bp,
+    void *userdata,
+    wp_timing_snapshot_t *out_timing,
+    wp_error_t *err
+);
+
 std::string normalize_page_json(std::string_view raw, bool is_projects = false);
 std::string normalize_models_json(std::string_view raw);
 
 class ModelCatalog {
 public:
     using Fetch = std::function<wp_status_t(HttpRespGuard &, wp_error_t *)>;
+    using FetchAsync = std::function<async::Task<wp_status_t>(HttpRespGuard &, wp_error_t *)>;
     wp_status_t load(
         bool refresh, std::string_view provider, std::string &out, wp_error_t *err, const Fetch &fetch
+    );
+    async::Task<wp_status_t> load_async(
+        bool refresh, std::string provider, std::string &out, wp_error_t *err, FetchAsync fetch
     );
     void clear();
 
