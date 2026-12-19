@@ -3440,21 +3440,34 @@ static void py_op_notify_trampoline(
 
 static void py_op_clear_notifiers(PyOperationObject *self) {
     if (!self->notify_cbs) return;
-    PyObject *key = NULL;
-    PyObject *val = NULL;
-    Py_ssize_t pos = 0;
-    while (PyDict_Next(self->notify_cbs, &pos, &key, &val)) {
+    PyObject *keys = PyDict_Keys(self->notify_cbs);
+    if (!keys) {
+        PyErr_Clear();
+        PyDict_Clear(self->notify_cbs);
+        return;
+    }
+    Py_ssize_t n = PyList_GET_SIZE(keys);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject *key = PyList_GET_ITEM(keys, i);
+        PyObject *val = PyDict_GetItem(self->notify_cbs, key);
+        if (!val) continue;
+        Py_INCREF(val);
         uint64_t sub_id = (uint64_t)PyLong_AsUnsignedLongLong(key);
         PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)PyCapsule_GetPointer(val, "wp_op_notify");
         if (self->handle && sub_id != 0) {
-            wp_operation_unsubscribe_notify(self->handle, sub_id);
+            wp_operation_t *h = self->handle;
+            Py_BEGIN_ALLOW_THREADS
+            wp_operation_unsubscribe_notify(h, sub_id);
+            Py_END_ALLOW_THREADS
         }
         if (nctx) {
             Py_XDECREF(nctx->cb);
             free(nctx);
             PyCapsule_SetPointer(val, NULL);
         }
+        Py_DECREF(val);
     }
+    Py_DECREF(keys);
     PyDict_Clear(self->notify_cbs);
 }
 
@@ -3890,13 +3903,20 @@ static PyObject *PyOperation_unsubscribe_notify(PyOperationObject *self, PyObjec
     if (self->notify_cbs) {
         PyObject *cap = PyDict_GetItem(self->notify_cbs, key);
         if (cap) {
+            Py_INCREF(cap);
             PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)PyCapsule_GetPointer(cap, "wp_op_notify");
-            if (self->handle) wp_operation_unsubscribe_notify(self->handle, (uint64_t)sub_id);
+            if (self->handle) {
+                wp_operation_t *h = self->handle;
+                Py_BEGIN_ALLOW_THREADS
+                wp_operation_unsubscribe_notify(h, (uint64_t)sub_id);
+                Py_END_ALLOW_THREADS
+            }
             if (nctx) {
                 Py_XDECREF(nctx->cb);
                 free(nctx);
                 PyCapsule_SetPointer(cap, NULL);
             }
+            Py_DECREF(cap);
             PyDict_DelItem(self->notify_cbs, key);
         }
     }

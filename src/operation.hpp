@@ -8,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -176,12 +177,12 @@ private:
         uint64_t &out_seq,
         std::vector<NotifySub> &out_subs
     ) const;
-    static void dispatch_subscribers(
+    void dispatch_subscribers(
         wp_operation_t *handle,
         wp_operation_state_t st,
         uint64_t seq,
         const std::vector<NotifySub> &subs
-    );
+    ) const;
     static void record_error_locked(
         OwnedErrorSnapshot &dst,
         wp_status_t status,
@@ -212,6 +213,9 @@ private:
 
     uint64_t next_sub_id_ = 1;
     std::vector<NotifySub> subscribers_;
+    mutable size_t notify_in_flight_ = 0;
+    mutable std::thread::id notify_thread_{};
+    mutable std::condition_variable notify_cv_;
 
     std::vector<AssembledPart> parts_;
     std::string conversation_id_;

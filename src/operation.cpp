@@ -868,7 +868,7 @@ wp_status_t OperationEngine::subscribe_notify(
 }
 
 void OperationEngine::unsubscribe_notify(uint64_t sub_id) {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::unique_lock<std::mutex> lock(mu_);
     subscribers_.erase(
         std::remove_if(
             subscribers_.begin(), subscribers_.end(),
@@ -876,6 +876,9 @@ void OperationEngine::unsubscribe_notify(uint64_t sub_id) {
         ),
         subscribers_.end()
     );
+    if (notify_in_flight_ > 0 && notify_thread_ != std::this_thread::get_id()) {
+        notify_cv_.wait(lock, [this]() { return notify_in_flight_ == 0; });
+    }
 }
 
 wp_status_t OperationEngine::snapshot_response(
@@ -1147,6 +1150,10 @@ void OperationEngine::collect_subscribers_locked(
     out_state = state_;
     out_seq = next_seq_ - 1;
     out_subs = subscribers_;
+    if (out_handle != nullptr && !out_subs.empty()) {
+        ++notify_in_flight_;
+        notify_thread_ = std::this_thread::get_id();
+    }
 }
 
 void OperationEngine::dispatch_subscribers(
@@ -1154,8 +1161,21 @@ void OperationEngine::dispatch_subscribers(
     wp_operation_state_t st,
     uint64_t seq,
     const std::vector<NotifySub> &subs
-) {
+) const {
     if (handle == nullptr || subs.empty()) return;
+    struct NotifyGuard {
+        const OperationEngine *self;
+        ~NotifyGuard() {
+            std::lock_guard<std::mutex> lock(self->mu_);
+            if (self->notify_in_flight_ > 0) {
+                --self->notify_in_flight_;
+                if (self->notify_in_flight_ == 0) {
+                    self->notify_thread_ = std::thread::id{};
+                    self->notify_cv_.notify_all();
+                }
+            }
+        }
+    } guard{this};
     for (const auto &s : subs) {
         if (s.cb != nullptr) {
             s.cb(handle, st, seq, s.userdata);
