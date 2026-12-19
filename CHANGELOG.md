@@ -4,6 +4,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-19
+
+### Fixed
+
+- Added cross-platform runtime CA bundle discovery (`apply_default_ca_bundle`) in `src/transport/curl_transport.cpp` and `src/transport/curl_websocket.cpp` so prebuilt wheels and binaries verify TLS across all Linux distributions, macOS, Android, and Windows without failing with `CURLE_SSL_CACERT_BADFILE` (error 77). Honors `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, and `SSL_CERT_DIR`, enables `CURLSSLOPT_NATIVE_CA` on Windows, and caches distro CA bundle detection once per process via `std::call_once`.
+
 ## [3.2.1] - 2026-12-19
 
 ### Added

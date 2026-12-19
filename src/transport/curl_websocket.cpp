@@ -542,6 +542,8 @@ async::Task<wp_status_t> ws_connect_async(
     if (!cfg.verify_tls) {
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 0L);
+    } else {
+        apply_default_ca_bundle(easy);
     }
     if (!proxy.empty()) {
         curl_easy_setopt(easy, CURLOPT_PROXY, proxy.c_str());

@@ -8,6 +8,13 @@
 #include <thread>
 #include <utility>
 
+#ifdef _WIN32
+#  include <windows.h>
+#else
+#  include <sys/stat.h>
+#  include <unistd.h>
+#endif
+
 #include "async/dns_resolver.hpp"
 #include "concurrency/cancel_token.hpp"
 #include "error.hpp"
@@ -26,6 +33,78 @@ void cleanup_curl_global() { curl_global_cleanup(); }
 
 std::string sv_to_str(wp_str_view_t v) {
     return (v.data != nullptr && v.len > 0) ? std::string(v.data, v.len) : std::string();
+}
+
+bool is_readable_file(const char *path) noexcept {
+    if (path == nullptr || path[0] == '\0') return false;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+    struct stat st{};
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) && access(path, R_OK) == 0;
+#endif
+}
+
+bool is_readable_dir(const char *path) noexcept {
+    if (path == nullptr || path[0] == '\0') return false;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat st{};
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode) && access(path, R_OK | X_OK) == 0;
+#endif
+}
+
+struct DefaultCaConfig {
+    std::string ca_file;
+    std::string ca_dir;
+};
+
+const DefaultCaConfig &default_ca_config() {
+    static DefaultCaConfig cfg;
+    static std::once_flag once;
+    std::call_once(once, []() {
+#if !defined(_WIN32)
+        static constexpr const char *kCaFiles[] = {
+#if defined(__APPLE__)
+            "/etc/ssl/cert.pem",
+            "/opt/homebrew/etc/openssl@3/cert.pem",
+            "/usr/local/etc/openssl@3/cert.pem",
+            "/opt/homebrew/etc/ca-certificates/cert.pem",
+            "/usr/local/etc/ca-certificates/cert.pem",
+#else
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/ca-bundle.pem",
+            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+            "/etc/ssl/cert.pem",
+            "/etc/pki/tls/cacert.pem",
+            "/etc/ssl/certs/ca-bundle.crt",
+#endif
+        };
+        for (const char *path : kCaFiles) {
+            if (is_readable_file(path)) {
+                cfg.ca_file = path;
+                return;
+            }
+        }
+#if !defined(__APPLE__)
+        static constexpr const char *kCaDirs[] = {
+            "/etc/ssl/certs",
+            "/system/etc/security/cacerts",
+        };
+        for (const char *dir : kCaDirs) {
+            if (is_readable_dir(dir)) {
+                cfg.ca_dir = dir;
+                return;
+            }
+        }
+#endif
+#endif
+    });
+    return cfg;
 }
 
 std::string trim_copy(std::string_view s) {
@@ -352,6 +431,8 @@ void configure_easy_handle(
     if (!transport->config.verify_tls) {
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 0L);
+    } else {
+        apply_default_ca_bundle(easy);
     }
     if (!transport->config.allow_ipv6 ||
         (!is_ip_literal(host) && host != "localhost" && !has_ipv6_connectivity())) {
@@ -602,6 +683,37 @@ void ensure_curl_global_init() {
         curl_global_init(CURL_GLOBAL_DEFAULT);
         std::atexit(&cleanup_curl_global);
     });
+}
+
+void apply_default_ca_bundle(CURL *easy) noexcept {
+    if (easy == nullptr) return;
+    const char *env_file = std::getenv("SSL_CERT_FILE");
+    if (is_readable_file(env_file)) {
+        curl_easy_setopt(easy, CURLOPT_CAINFO, env_file);
+        return;
+    }
+    const char *curl_env = std::getenv("CURL_CA_BUNDLE");
+    if (is_readable_file(curl_env)) {
+        curl_easy_setopt(easy, CURLOPT_CAINFO, curl_env);
+        return;
+    }
+    const char *env_dir = std::getenv("SSL_CERT_DIR");
+    if (is_readable_dir(env_dir)) {
+        curl_easy_setopt(easy, CURLOPT_CAPATH, env_dir);
+        return;
+    }
+#ifdef _WIN32
+#  ifdef CURLSSLOPT_NATIVE_CA
+    curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#  endif
+#else
+    const DefaultCaConfig &cfg = default_ca_config();
+    if (!cfg.ca_file.empty()) {
+        curl_easy_setopt(easy, CURLOPT_CAINFO, cfg.ca_file.c_str());
+    } else if (!cfg.ca_dir.empty()) {
+        curl_easy_setopt(easy, CURLOPT_CAPATH, cfg.ca_dir.c_str());
+    }
+#endif
 }
 
 CurlShareGuard::CurlShareGuard() {

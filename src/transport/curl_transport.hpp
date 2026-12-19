@@ -19,6 +19,7 @@
 namespace wp::core::transport {
 
 void ensure_curl_global_init();
+void apply_default_ca_bundle(CURL *easy) noexcept;
 
 class CurlShareGuard {
 public:

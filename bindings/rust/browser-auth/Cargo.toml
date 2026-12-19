@@ -1,6 +1,6 @@
 [package]
 name = "webai-provider-browser-auth"
-version = "3.2.1"
+version = "3.2.2"
 edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/TahsinCr/webai-provider"
@@ -14,4 +14,4 @@ name = "webaiprovider_browser_auth"
 path = "lib.rs"
 
 [dependencies]
-webaiprovider = { package = "webai-provider", path = "../webaiprovider", version = "3.2.1" }
+webaiprovider = { package = "webai-provider", path = "../webaiprovider", version = "3.2.2" }

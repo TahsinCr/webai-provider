@@ -410,7 +410,7 @@ test("existing send, edit and retry keep immediate dispatch and typed response r
 
 test("native version, child cancellation and split frames", () => {
   assert.equal(wp.abiVersion(), 2 << 16);
-  assert.equal(wp.versionString(), "3.2.1");
+  assert.equal(wp.versionString(), "3.2.2");
   const token = new wp.CancelToken();
   const child = token.child();
   token.cancel();

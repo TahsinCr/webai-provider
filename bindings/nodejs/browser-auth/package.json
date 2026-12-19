@@ -1,6 +1,6 @@
 {
   "name": "@webai-provider/browser-auth",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "description": "Optional desktop browser profile and cookie extraction add-on for webai-provider",
   "license": "GPL-3.0-only",
   "repository": {
@@ -33,6 +33,6 @@
     "prebuilds/"
   ],
   "dependencies": {
-    "webai-provider": "^3.2.1"
+    "webai-provider": "^3.2.2"
   }
 }
