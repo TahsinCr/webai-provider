@@ -2,9 +2,8 @@ name: Rust Crates (crates.io)
 
 on:
   workflow_dispatch:
-  # Temporarily disabled until crates.io 24h name-reuse cooldown ends (2026-12-17T16:13:35Z).
-  # push:
-  #   tags: ["v*"]
+  push:
+    tags: ["v*"]
 
 concurrency:
   group: crates-${{ github.ref }}
