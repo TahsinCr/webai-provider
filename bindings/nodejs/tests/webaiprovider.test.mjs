@@ -438,7 +438,7 @@ test("Phase 4C-2: no legacy Client, static provider catalogs, EventBus, Audio.in
   assert.equal(wp.Client, undefined);
 
   // Concrete provider subclasses & static model catalogs
-  assert.equal(wp.ChatGPTModels.all().length, 9);
+  assert.equal(wp.ChatGPTModels.all().length, 21);
   assert.equal(wp.ClaudeModels.all().length, 13);
   assert.equal(wp.GeminiModels.all().length, 3);
   assert.equal(wp.GrokModels.all().length, 4);

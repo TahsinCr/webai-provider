@@ -632,13 +632,13 @@ class TestApi(unittest.IsolatedAsyncioTestCase):
     def test_catalogs_and_selection_resolver(self) -> None:
         self.assertEqual(ChatGPTModels.GPT_6_INSTANT.id, "gpt-6-instant")
         self.assertEqual(ClaudeModels.SONNET_5_5.id, "claude-sonnet-5-5")
-        self.assertEqual(GeminiModels.HYDROGEN.id, "gemini-hydrogen")
+        self.assertEqual(GeminiModels.HELIUM.id, "gemini-helium")
         self.assertEqual(GeminiModels.NEON.id, "gemini-neon")
         self.assertEqual(GeminiModels.CARBON.id, "gemini-carbon")
         self.assertEqual(
             [model.id for model in GeminiModels.list()],
             [
-                "gemini-hydrogen",
+                "gemini-helium",
                 "gemini-neon",
                 "gemini-carbon",
             ],
@@ -802,7 +802,7 @@ class TestApi(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider.requests[-1].effort, "standard")
 
             with self.assertRaises(RemoteNotFound):
-                await chat.responses.create("test", model=GeminiModels.HYDROGEN).start()
+                await chat.responses.create("test", model=GeminiModels.HELIUM).start()
 
             resolve_spy.assert_not_awaited()
             provider._load_catalog.assert_not_awaited()

@@ -800,9 +800,9 @@ void test_gemini_provider(const wp::Runtime &rt) {
                 ot_body =
                     R"([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,)"
                     R"([["8c46e95b1a07cecc","Auto",null,null,null,null,null,null,null,1,null,null,null,null,null,null,null,6],)"
-                    R"(["56fdd199312815e2","4 Hydrogen",null,null,null,null,null,null,null,20,null,null,null,null,null,null,null,1]],)"
+                    R"(["56fdd199312815e2","4 Helium",null,null,null,null,null,null,null,20,null,null,null,null,null,null,null,1]],)"
                     R"(null,null,null,null,null,null,null,null,)"
-                    R"([null,[[["",6,false,null,"Auto"],null,1],[["",1,false,null,"4 Hydrogen"],[[1,"Low"],[4,"Medium"],[2,"High"]],null]]]])";
+                    R"([null,[[["",6,false,null,"Auto"],null,1],[["",1,false,null,"4 Helium"],[[1,"Low"],[4,"Medium"],[2,"High"]],null]]]])";
                 return {200, "text/plain", make_batchexecute_response("otAQ7b", ot_body)};
             }
         }
@@ -920,10 +920,10 @@ void test_gemini_provider(const wp::Runtime &rt) {
     }
     auto real_models = cli.models().list_json(true).value();
     assert(real_models.find("\"default_model\":\"gemini-auto\"") != std::string::npos);
-    assert(real_models.find("\"id\":\"gemini-hydrogen\"") != std::string::npos);
+    assert(real_models.find("\"id\":\"gemini-helium\"") != std::string::npos);
     assert(real_models.find("\"extended\"") != std::string::npos);
     auto hres = cli.chats().send_stream(
-        "Hello Hydrogen", [](const wp::StreamEvent &) { return true; }, {}, "gemini-hydrogen", "medium"
+        "Hello Helium", [](const wp::StreamEvent &) { return true; }, {}, "gemini-helium", "medium"
     );
     assert(hres.has_value());
     {

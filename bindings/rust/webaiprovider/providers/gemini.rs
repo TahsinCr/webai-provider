@@ -31,19 +31,19 @@ macro_rules! gemini_efforts {
     };
 }
 
-gemini_efforts!(GEMINI_HYDROGEN_EFFORTS, "gemini-hydrogen");
+gemini_efforts!(GEMINI_HELIUM_EFFORTS, "gemini-helium");
 gemini_efforts!(GEMINI_NEON_EFFORTS, "gemini-neon");
 gemini_efforts!(GEMINI_CARBON_EFFORTS, "gemini-carbon");
 
 pub struct GeminiModels;
 
 impl GeminiModels {
-    pub const HYDROGEN: ModelRef = ModelRef {
+    pub const HELIUM: ModelRef = ModelRef {
         provider: ProviderType::Gemini,
-        id: "gemini-hydrogen",
-        name: "Gemini 4 Hydrogen",
+        id: "gemini-helium",
+        name: "Gemini 4 Helium",
         rank: 0,
-        efforts: GEMINI_HYDROGEN_EFFORTS,
+        efforts: GEMINI_HELIUM_EFFORTS,
         default_effort_id: None,
     };
     pub const NEON: ModelRef = ModelRef {
@@ -63,7 +63,7 @@ impl GeminiModels {
         default_effort_id: None,
     };
 
-    pub const ALL: &'static [ModelRef] = &[Self::HYDROGEN, Self::NEON, Self::CARBON];
+    pub const ALL: &'static [ModelRef] = &[Self::HELIUM, Self::NEON, Self::CARBON];
 
     pub fn all() -> &'static [ModelRef] {
         Self::ALL

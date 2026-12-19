@@ -109,6 +109,18 @@ class CatalogTests(unittest.TestCase):
                 "gpt-6-2",
                 "gpt-6-2-instant",
                 "gpt-6-2-thinking",
+                "gpt-5.6-sol-wm",
+                "gpt-5.6-terra-wm",
+                "gpt-5.6-luna-wm",
+                "gpt-6-astra-wm",
+                "gpt-6-sol-wm",
+                "gpt-6-luna-wm",
+                "gpt-6.1-sol-wm",
+                "gpt-6.1-terra-wm",
+                "gpt-6-2-thinking-wm",
+                "gpt-6.2-sol-wm",
+                "gpt-6.2-astra-wm",
+                "gpt-6.3-astra-wm",
             },
         )
         self.assertNotIn("gpt-5-6-mini", chatgpt_ids)
@@ -156,16 +168,16 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(
             tuple(model.id for model in GeminiModels.list()),
             (
-                "gemini-hydrogen",
+                "gemini-helium",
                 "gemini-neon",
                 "gemini-carbon",
             ),
         )
         self.assertEqual(GeminiModels.NEON.name, "Gemini 4 Neon")
         self.assertEqual(GeminiModels.CARBON.name, "Gemini 4 Carbon")
-        self.assertEqual(GeminiModels.HYDROGEN.name, "Gemini 4 Hydrogen")
+        self.assertEqual(GeminiModels.HELIUM.name, "Gemini 4 Helium")
         self.assertEqual(
-            [effort.id for effort in GeminiModels.HYDROGEN.efforts.list()],
+            [effort.id for effort in GeminiModels.HELIUM.efforts.list()],
             ["standard", "medium", "extended"],
         )
 
@@ -288,7 +300,7 @@ class DynamicCatalogTests(unittest.IsolatedAsyncioTestCase):
         from webaiprovider import ModelsCollection
 
         now = 100.0
-        first = ModelRef("gemini", "gemini-hydrogen", "Gemini 4 Hydrogen")
+        first = ModelRef("gemini", "gemini-helium", "Gemini 4 Helium")
         second = ModelRef("gemini", "gemini-neon", "Gemini 4 Neon")
         async_calls: list[bool] = []
 

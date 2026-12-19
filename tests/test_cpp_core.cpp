@@ -231,10 +231,10 @@ void test_static_models_and_sdk_helpers() {
     static_assert(wp::ChatGPTModels::GPT_6_2_THINKING.id == "gpt-6-2-thinking");
     static_assert(wp::GPT62ThinkingEfforts::HIGH.id == "extended");
     static_assert(wp::ClaudeModels::SONNET_5.default_effort_id == "medium:auto");
-    static_assert(wp::GeminiModels::HYDROGEN.efforts.size() == 3);
+    static_assert(wp::GeminiModels::HELIUM.efforts.size() == 3);
     static_assert(wp::GrokModels::GROK_3.id == "fast");
 
-    assert(wp::ChatGPTModels::all().size() == 9);
+    assert(wp::ChatGPTModels::all().size() == 21);
     assert(wp::ClaudeModels::all().size() == 13);
     assert(wp::GeminiModels::all().size() == 3);
     assert(wp::GrokModels::all().size() == 4);

@@ -11,7 +11,7 @@ import type {
 } from "../index";
 
 export const GeminiModels: {
-  readonly HYDROGEN: ModelRef<"gemini", "gemini-hydrogen">;
+  readonly HELIUM: ModelRef<"gemini", "gemini-helium">;
   readonly NEON: ModelRef<"gemini", "gemini-neon">;
   readonly CARBON: ModelRef<"gemini", "gemini-carbon">;
   readonly ALL: ReadonlyArray<ModelRef<"gemini", string>>;

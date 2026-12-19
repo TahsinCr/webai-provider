@@ -269,13 +269,51 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
         out_json,
         err,
         [this](HttpRespGuard &resp, wp_error_t *error) -> async::Task<wp_status_t> {
+            std::vector<std::pair<std::string, std::string>> headers = auth_headers(false);
+            std::string empty_body;
+            wp_error_t tpp_err{};
+            wp_error_init(&tpp_err);
+            wp_status_t tpp_rc = co_await http_send_raw_async(
+                transport_.handle,
+                "GET",
+                "/backend-api/tpp/models/?iim=false&include_icons=false",
+                headers,
+                cookies_,
+                empty_body,
+                true,
+                nullptr,
+                resp,
+                nullptr,
+                &tpp_err
+            );
+            if (tpp_rc == WP_OK) {
+                std::string_view body = resp.text();
+                if (body.find("\"models\"") != std::string_view::npos &&
+                    body.find("\"slug\"") != std::string_view::npos) {
+                    wp_error_reset(&tpp_err);
+                    co_return WP_OK;
+                }
+            } else if (tpp_rc == WP_ERR_CANCELLED || tpp_rc == WP_ERR_AUTH ||
+                       tpp_rc == WP_ERR_ACCOUNT_PAUSED || tpp_rc == WP_ERR_RATE_LIMITED) {
+                if (error != nullptr) {
+                    wp_error_reset(error);
+                    *error = tpp_err;
+                    tpp_err = {};
+                    wp_error_init(&tpp_err);
+                }
+                wp_error_reset(&tpp_err);
+                co_return tpp_rc;
+            }
+            wp_error_reset(&tpp_err);
+            wp_http_response_free(&resp.raw);
+            resp.raw = {};
             co_return co_await http_send_raw_async(
                 transport_.handle,
                 "GET",
                 "/backend-api/models",
-                auth_headers(false),
+                std::move(headers),
                 cookies_,
-                {},
+                empty_body,
                 true,
                 nullptr,
                 resp,

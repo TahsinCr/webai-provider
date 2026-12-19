@@ -247,7 +247,7 @@ class AccountsTests(unittest.TestCase):
         account = WebAIAccount.from_cookies(
             "gemini", {"__Secure-1PSID": "sid-1", "OSID": "o-1", "__Secure-OSID": "so-1"}
         )
-        catalog = ModelCatalog(ModelCatalogState.AVAILABLE, (Model("gemini-hydrogen", "Hydrogen"),))
+        catalog = ModelCatalog(ModelCatalogState.AVAILABLE, (Model("gemini-helium", "Helium"),))
 
         first = WebAIProvider(account)
         first._ensure_native_client = Mock(return_value=Mock())
@@ -259,7 +259,7 @@ class AccountsTests(unittest.TestCase):
         second._ensure_native_client = Mock(return_value=Mock())
         second._load_catalog = Mock(side_effect=AssertionError("expected cached catalog"))
         second.open()
-        self.assertEqual([item.id for item in second.models.list()], ["gemini-hydrogen"])
+        self.assertEqual([item.id for item in second.models.list()], ["gemini-helium"])
         with self.assertRaises(AccountPaused):
             with second._activity():
                 raise AccountPaused("expired")

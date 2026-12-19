@@ -22,10 +22,10 @@ struct Gemini {
     static constexpr bool supports_notebooks = true;
 };
 
-struct GeminiHydrogenEfforts {
-    static constexpr EffortRef STANDARD{WP_PROVIDER_GEMINI, "gemini-hydrogen", "standard", "Standard", 0};
-    static constexpr EffortRef MEDIUM{WP_PROVIDER_GEMINI, "gemini-hydrogen", "medium", "Medium", 1};
-    static constexpr EffortRef EXTENDED{WP_PROVIDER_GEMINI, "gemini-hydrogen", "extended", "Extended", 2};
+struct GeminiHeliumEfforts {
+    static constexpr EffortRef STANDARD{WP_PROVIDER_GEMINI, "gemini-helium", "standard", "Standard", 0};
+    static constexpr EffortRef MEDIUM{WP_PROVIDER_GEMINI, "gemini-helium", "medium", "Medium", 1};
+    static constexpr EffortRef EXTENDED{WP_PROVIDER_GEMINI, "gemini-helium", "extended", "Extended", 2};
     static constexpr std::array<EffortRef, 3> ALL{{STANDARD, MEDIUM, EXTENDED}};
 };
 
@@ -46,8 +46,8 @@ struct GeminiCarbonEfforts {
 struct GeminiModels {
     static constexpr wp_provider_type_t provider = WP_PROVIDER_GEMINI;
 
-    static constexpr ModelRef<GeminiHydrogenEfforts> HYDROGEN{
-        WP_PROVIDER_GEMINI, "gemini-hydrogen", "Gemini 4 Hydrogen", {}, GeminiHydrogenEfforts::ALL
+    static constexpr ModelRef<GeminiHeliumEfforts> HELIUM{
+        WP_PROVIDER_GEMINI, "gemini-helium", "Gemini 4 Helium", {}, GeminiHeliumEfforts::ALL
     };
     static constexpr ModelRef<GeminiNeonEfforts> NEON{
         WP_PROVIDER_GEMINI, "gemini-neon", "Gemini 4 Neon", {}, GeminiNeonEfforts::ALL
@@ -57,7 +57,7 @@ struct GeminiModels {
     };
 
     static constexpr std::array<StaticModelInfo, 3> ALL{{
-        HYDROGEN.erase(),
+        HELIUM.erase(),
         NEON.erase(),
         CARBON.erase(),
     }};

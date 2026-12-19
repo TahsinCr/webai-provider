@@ -57,10 +57,10 @@ class GeminiStreamError(StreamError, GeminiError):
     code = "gemini_stream_error"
 
 
-class GeminiHydrogenEfforts(EffortSet):
-    STANDARD: ClassVar[EffortRef] = effort_ref("gemini", "gemini-hydrogen", "standard")
-    MEDIUM: ClassVar[EffortRef] = effort_ref("gemini", "gemini-hydrogen", "medium")
-    EXTENDED: ClassVar[EffortRef] = effort_ref("gemini", "gemini-hydrogen", "extended")
+class GeminiHeliumEfforts(EffortSet):
+    STANDARD: ClassVar[EffortRef] = effort_ref("gemini", "gemini-helium", "standard")
+    MEDIUM: ClassVar[EffortRef] = effort_ref("gemini", "gemini-helium", "medium")
+    EXTENDED: ClassVar[EffortRef] = effort_ref("gemini", "gemini-helium", "extended")
 
 
 class GeminiNeonEfforts(EffortSet):
@@ -78,8 +78,8 @@ class GeminiCarbonEfforts(EffortSet):
 class GeminiModels(StaticModelCatalog):
     provider = "gemini"
 
-    HYDROGEN: ClassVar[ModelRef[GeminiHydrogenEfforts]] = ModelRef(
-        "gemini", "gemini-hydrogen", "Gemini 4 Hydrogen", efforts=GeminiHydrogenEfforts
+    HELIUM: ClassVar[ModelRef[GeminiHeliumEfforts]] = ModelRef(
+        "gemini", "gemini-helium", "Gemini 4 Helium", efforts=GeminiHeliumEfforts
     )
     NEON: ClassVar[ModelRef[GeminiNeonEfforts]] = ModelRef(
         "gemini", "gemini-neon", "Gemini 4 Neon", efforts=GeminiNeonEfforts
@@ -270,7 +270,7 @@ __all__ = [
     "GeminiDeepResearchTool",
     "GeminiError",
     "GeminiGenerationRejected",
-    "GeminiHydrogenEfforts",
+    "GeminiHeliumEfforts",
     "GeminiMessage",
     "GeminiModels",
     "GeminiNeonEfforts",

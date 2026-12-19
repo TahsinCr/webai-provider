@@ -344,7 +344,7 @@ std::string canonical_gemini_slug(
         }
         return false;
     };
-    if (remote == "56fdd199312815e2" && !has_tok("flash")) return "hydrogen";
+    if (remote == "56fdd199312815e2" && !has_tok("flash")) return "helium";
     std::string_view cat_sv = category;
     while (!cat_sv.empty() && cat_sv.front() == ' ') cat_sv.remove_prefix(1);
     while (!cat_sv.empty() && cat_sv.back() == ' ') cat_sv.remove_suffix(1);
@@ -368,7 +368,7 @@ std::string canonical_gemini_slug(
         if (c == ' ') c = '-';
     }
     if (raw_slug == "otomatik") return "auto";
-    if (raw_slug == "hidrojen") return "hydrogen";
+    if (raw_slug == "helyum" || raw_slug == "helium4p0") return "helium";
     if (raw_slug == "karbon") return "carbon";
     return raw_slug;
 }

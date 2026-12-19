@@ -100,7 +100,7 @@ export async function sdkContracts(
     tool: ToolKind.ImageGeneration,
   });
   await claude.chats.send("hi", { model: ClaudeModels.SONNET_5_5, tool: ToolKind.WebSearch });
-  await gemini.chats.send("hi", { model: GeminiModels.HYDROGEN, tool: ToolKind.DeepResearch });
+  await gemini.chats.send("hi", { model: GeminiModels.HELIUM, tool: ToolKind.DeepResearch });
   await grok.chats.send("hi", { model: GrokModels.GROK_3, tool: ToolKind.ImageGeneration });
   const err = new TimeoutError("timed out");
   void err;

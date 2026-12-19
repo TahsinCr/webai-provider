@@ -63,6 +63,45 @@ class GPT62ThinkingEfforts(EffortSet):
     HIGH: ClassVar[EffortRef] = EffortRef("chatgpt", "gpt-6-2-thinking", "extended", "High", rank=1)
 
 
+class _ChatGPTWorkModeEfforts(EffortSet):
+    """Typed effort set base for unified ChatGPT work-mode (`-wm`) models."""
+
+    MIN: ClassVar[EffortRef]
+    STANDARD: ClassVar[EffortRef]
+    EXTENDED: ClassVar[EffortRef]
+    XHIGH: ClassVar[EffortRef]
+    MAX: ClassVar[EffortRef]
+
+
+def _make_wm_efforts(model_id: str) -> type[_ChatGPTWorkModeEfforts]:
+    cls_name = f"ChatGPT_{model_id.replace('-', '_').replace('.', '_')}_Efforts"
+    return type(
+        cls_name,
+        (_ChatGPTWorkModeEfforts,),
+        {
+            "MIN": EffortRef("chatgpt", model_id, "min", "Min", rank=0),
+            "STANDARD": EffortRef("chatgpt", model_id, "standard", "Standard", rank=1),
+            "EXTENDED": EffortRef("chatgpt", model_id, "extended", "Extended", rank=2),
+            "XHIGH": EffortRef("chatgpt", model_id, "xhigh", "Extra High", rank=3),
+            "MAX": EffortRef("chatgpt", model_id, "max", "Max", rank=4),
+        },
+    )
+
+
+GPT56SolWmEfforts = _make_wm_efforts("gpt-5.6-sol-wm")
+GPT56TerraWmEfforts = _make_wm_efforts("gpt-5.6-terra-wm")
+GPT56LunaWmEfforts = _make_wm_efforts("gpt-5.6-luna-wm")
+GPT6AstraWmEfforts = _make_wm_efforts("gpt-6-astra-wm")
+GPT6SolWmEfforts = _make_wm_efforts("gpt-6-sol-wm")
+GPT6LunaWmEfforts = _make_wm_efforts("gpt-6-luna-wm")
+GPT61SolWmEfforts = _make_wm_efforts("gpt-6.1-sol-wm")
+GPT61TerraWmEfforts = _make_wm_efforts("gpt-6.1-terra-wm")
+GPT62ThinkingWmEfforts = _make_wm_efforts("gpt-6-2-thinking-wm")
+GPT62SolWmEfforts = _make_wm_efforts("gpt-6.2-sol-wm")
+GPT62AstraWmEfforts = _make_wm_efforts("gpt-6.2-astra-wm")
+GPT63AstraWmEfforts = _make_wm_efforts("gpt-6.3-astra-wm")
+
+
 class ChatGPTModels(StaticModelCatalog):
     provider = "chatgpt"
 
@@ -92,6 +131,42 @@ class ChatGPTModels(StaticModelCatalog):
     )
     GPT_6_2_THINKING: ClassVar[ModelRef[GPT62ThinkingEfforts]] = ModelRef(
         "chatgpt", "gpt-6-2-thinking", "GPT-6.2 Thinking", efforts=GPT62ThinkingEfforts
+    )
+    GPT_5_6_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-5.6-sol-wm", "GPT-5.6 Sol", efforts=GPT56SolWmEfforts
+    )
+    GPT_5_6_TERRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-5.6-terra-wm", "GPT-5.6 Terra", efforts=GPT56TerraWmEfforts
+    )
+    GPT_5_6_LUNA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-5.6-luna-wm", "GPT-5.6 Luna", efforts=GPT56LunaWmEfforts
+    )
+    GPT_6_ASTRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6-astra-wm", "GPT-6 Astra", efforts=GPT6AstraWmEfforts
+    )
+    GPT_6_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6-sol-wm", "GPT-6 Sol", efforts=GPT6SolWmEfforts
+    )
+    GPT_6_LUNA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6-luna-wm", "GPT-6 Luna", efforts=GPT6LunaWmEfforts
+    )
+    GPT_6_1_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6.1-sol-wm", "GPT-6.1 Sol", efforts=GPT61SolWmEfforts
+    )
+    GPT_6_1_TERRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6.1-terra-wm", "GPT-6.1 Terra", efforts=GPT61TerraWmEfforts
+    )
+    GPT_6_2_THINKING_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6-2-thinking-wm", "GPT-6.2", efforts=GPT62ThinkingWmEfforts
+    )
+    GPT_6_2_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6.2-sol-wm", "GPT-6.2 Sol", efforts=GPT62SolWmEfforts
+    )
+    GPT_6_2_ASTRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6.2-astra-wm", "GPT-6.2 Astra", efforts=GPT62AstraWmEfforts
+    )
+    GPT_6_3_ASTRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
+        "chatgpt", "gpt-6.3-astra-wm", "GPT-6.3 Astra", efforts=GPT63AstraWmEfforts
     )
 
 

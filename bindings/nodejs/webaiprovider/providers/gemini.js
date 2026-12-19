@@ -12,14 +12,14 @@ function geminiEfforts(modelId) {
   ];
 }
 
-const HYDROGEN = makeModel(P, "gemini-hydrogen", "Gemini 4 Hydrogen", 0, geminiEfforts("gemini-hydrogen"));
+const HELIUM = makeModel(P, "gemini-helium", "Gemini 4 Helium", 0, geminiEfforts("gemini-helium"));
 const NEON = makeModel(P, "gemini-neon", "Gemini 4 Neon", 1, geminiEfforts("gemini-neon"));
 const CARBON = makeModel(P, "gemini-carbon", "Gemini 4 Carbon", 2, geminiEfforts("gemini-carbon"));
 
-const ALL = Object.freeze([HYDROGEN, NEON, CARBON]);
+const ALL = Object.freeze([HELIUM, NEON, CARBON]);
 
 const GeminiModels = Object.freeze({
-  HYDROGEN,
+  HELIUM,
   NEON,
   CARBON,
   ALL,
