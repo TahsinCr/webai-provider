@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 import threading
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -44,7 +45,17 @@ class AsyncioReactor:
         self._poll_none = int(core.WP_POLL_NONE)
 
         rt = default_runtime()
-        if hasattr(loop, "add_reader") and hasattr(loop, "add_writer"):
+        # Windows ProactorEventLoop inherits BaseEventLoop.add_reader/add_writer stubs
+        # that raise NotImplementedError, so only use an external fd reactor on POSIX
+        # loops with real reader/writer registration.
+        can_watch_fds = (
+            sys.platform != "win32"
+            and callable(getattr(loop, "add_reader", None))
+            and callable(getattr(loop, "add_writer", None))
+            and getattr(type(loop), "add_reader", None) is not asyncio.BaseEventLoop.add_reader
+            and getattr(type(loop), "add_writer", None) is not asyncio.BaseEventLoop.add_writer
+        )
+        if can_watch_fds:
             self.is_shared = False
             self.raw = core.Reactor.create_external(
                 rt,
@@ -53,7 +64,6 @@ class AsyncioReactor:
                 self._wakeup,
             )
         else:
-            # Windows ProactorEventLoop does not expose add_reader/add_writer.
             self.is_shared = True
             self.raw = core.Reactor.create_shared(rt)
 

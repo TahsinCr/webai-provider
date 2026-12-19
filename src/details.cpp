@@ -22,6 +22,21 @@ using wp::core::set_error;
 using wp::core::json::JsonBuilder;
 using wp::core::json::JsonDoc;
 
+constexpr std::array<const char *, 9> kSourceKeys = {
+    "citations", "sources", "content_references", "annotations", "items",
+    "grouped_webpages", "webSearchResults", "web_search_results", "entries"
+};
+constexpr std::array<const char *, 6> kNestedKeys = {
+    "metadata", "native", "content", "candidate", "grounding_metadata", "groundingMetadata"
+};
+constexpr std::array<const char *, 8> kFileGroups = {
+    "files", "resources", "attachments", "artifacts",
+    "resource", "file", "output_files", "files_metadata"
+};
+constexpr std::array<const char *, 6> kContainers = {
+    "metadata", "native", "native_message", "content", "parts", "value"
+};
+
 std::string_view sv(wp_str_view_t v) noexcept {
     return (v.data != nullptr && v.len > 0) ? std::string_view(v.data, v.len) : std::string_view{};
 }
@@ -546,14 +561,6 @@ wp_status_t wp_details_extract_sources(
         items.push_back({std::string(url), std::nullopt, clean_text(t, 200), clean_text(sn, 1200), cited});
     };
 
-    static constexpr std::array<const char *, 9> kSourceKeys = {
-        "citations", "sources", "content_references", "annotations", "items",
-        "grouped_webpages", "webSearchResults", "web_search_results", "entries"
-    };
-    static constexpr std::array<const char *, 6> kNestedKeys = {
-        "metadata", "native", "content", "candidate", "grounding_metadata", "groundingMetadata"
-    };
-
     int budget = 2048;
     auto visit = [&](auto &self, yyjson_val *val, bool direct, std::string_view fallback, int depth) -> void {
         if (depth > 4 || budget-- <= 0 || items.size() >= 128 || val == nullptr) return;
@@ -722,10 +729,6 @@ wp_status_t wp_details_extract_artifacts(
         items.push_back(std::move(a));
     };
 
-    static constexpr std::array<const char *, 6> kNestedKeys = {
-        "metadata", "native", "content", "candidate", "grounding_metadata", "groundingMetadata"
-    };
-
     int budget = 2048;
     auto visit = [&](auto &self, yyjson_val *val, bool direct, std::string_view fallback, int depth) -> void {
         if (depth > 4 || budget-- <= 0 || items.size() >= 128 || val == nullptr) return;
@@ -844,14 +847,6 @@ wp_status_t wp_details_extract_file_references(
     };
     std::vector<FileRefItem> items;
     std::unordered_set<std::string> seen;
-
-    static constexpr std::array<const char *, 8> kFileGroups = {
-        "files", "resources", "attachments", "artifacts",
-        "resource", "file", "output_files", "files_metadata"
-    };
-    static constexpr std::array<const char *, 6> kContainers = {
-        "metadata", "native", "native_message", "content", "parts", "value"
-    };
 
     int budget = 2048;
     auto visit = [&](auto &self, yyjson_val *val, bool resource, std::string_view owner, int depth) -> void {
