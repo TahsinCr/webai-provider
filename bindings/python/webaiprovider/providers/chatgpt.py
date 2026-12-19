@@ -102,71 +102,119 @@ GPT62AstraWmEfforts = _make_wm_efforts("gpt-6.2-astra-wm")
 GPT63AstraWmEfforts = _make_wm_efforts("gpt-6.3-astra-wm")
 
 
+_STD_META: dict[str, bool] = {
+    "work_mode": False,
+    "supports_temporary": True,
+    "supports_project_only": True,
+}
+_WM_META: dict[str, bool] = {
+    "work_mode": True,
+    "supports_temporary": False,
+    "supports_project_only": False,
+}
+
+
 class ChatGPTModels(StaticModelCatalog):
     provider = "chatgpt"
 
     GPT_5_6_INSTANT: ClassVar[ModelRef[EffortSet]] = ModelRef(
-        "chatgpt", "gpt-5-6-instant", "GPT-5.6 Instant", efforts=EffortSet
+        "chatgpt", "gpt-5-6-instant", "GPT-5.6 Instant", efforts=EffortSet, metadata=_STD_META
     )
     GPT_5_6_THINKING: ClassVar[ModelRef[GPT56ThinkingEfforts]] = ModelRef(
-        "chatgpt", "gpt-5-6-thinking", "GPT-5.6 Thinking", efforts=GPT56ThinkingEfforts
+        "chatgpt",
+        "gpt-5-6-thinking",
+        "GPT-5.6 Thinking",
+        efforts=GPT56ThinkingEfforts,
+        metadata=_STD_META,
     )
     GPT_5_6_THINKING_MINI: ClassVar[ModelRef[EffortSet]] = ModelRef(
-        "chatgpt", "gpt-5-6-t-mini", "GPT-5.6 Thinking Mini", efforts=EffortSet
+        "chatgpt",
+        "gpt-5-6-t-mini",
+        "GPT-5.6 Thinking Mini",
+        efforts=EffortSet,
+        metadata=_STD_META,
     )
     GPT_6_INSTANT: ClassVar[ModelRef[EffortSet]] = ModelRef(
-        "chatgpt", "gpt-6-instant", "GPT-6 Instant", efforts=EffortSet
+        "chatgpt", "gpt-6-instant", "GPT-6 Instant", efforts=EffortSet, metadata=_STD_META
     )
     GPT_6_THINKING: ClassVar[ModelRef[GPT6ThinkingEfforts]] = ModelRef(
-        "chatgpt", "gpt-6-thinking", "GPT-6 Thinking", efforts=GPT6ThinkingEfforts
+        "chatgpt",
+        "gpt-6-thinking",
+        "GPT-6 Thinking",
+        efforts=GPT6ThinkingEfforts,
+        metadata=_STD_META,
     )
     GPT_6_THINKING_MINI: ClassVar[ModelRef[EffortSet]] = ModelRef(
-        "chatgpt", "gpt-6-t-mini", "GPT-6 Thinking Mini", efforts=EffortSet
+        "chatgpt", "gpt-6-t-mini", "GPT-6 Thinking Mini", efforts=EffortSet, metadata=_STD_META
     )
     GPT_6_2_AUTO: ClassVar[ModelRef[EffortSet]] = ModelRef(
-        "chatgpt", "gpt-6-2", "GPT-6.2 Auto", efforts=EffortSet
+        "chatgpt", "gpt-6-2", "GPT-6.2 Auto", efforts=EffortSet, metadata=_STD_META
     )
     GPT_6_2_INSTANT: ClassVar[ModelRef[EffortSet]] = ModelRef(
-        "chatgpt", "gpt-6-2-instant", "GPT-6.2 Instant", efforts=EffortSet
+        "chatgpt", "gpt-6-2-instant", "GPT-6.2 Instant", efforts=EffortSet, metadata=_STD_META
     )
     GPT_6_2_THINKING: ClassVar[ModelRef[GPT62ThinkingEfforts]] = ModelRef(
-        "chatgpt", "gpt-6-2-thinking", "GPT-6.2 Thinking", efforts=GPT62ThinkingEfforts
+        "chatgpt",
+        "gpt-6-2-thinking",
+        "GPT-6.2 Thinking",
+        efforts=GPT62ThinkingEfforts,
+        metadata=_STD_META,
     )
     GPT_5_6_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-5.6-sol-wm", "GPT-5.6 Sol", efforts=GPT56SolWmEfforts
+        "chatgpt", "gpt-5.6-sol-wm", "GPT-5.6 Sol", efforts=GPT56SolWmEfforts, metadata=_WM_META
     )
     GPT_5_6_TERRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-5.6-terra-wm", "GPT-5.6 Terra", efforts=GPT56TerraWmEfforts
+        "chatgpt",
+        "gpt-5.6-terra-wm",
+        "GPT-5.6 Terra",
+        efforts=GPT56TerraWmEfforts,
+        metadata=_WM_META,
     )
     GPT_5_6_LUNA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-5.6-luna-wm", "GPT-5.6 Luna", efforts=GPT56LunaWmEfforts
+        "chatgpt", "gpt-5.6-luna-wm", "GPT-5.6 Luna", efforts=GPT56LunaWmEfforts, metadata=_WM_META
     )
     GPT_6_ASTRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6-astra-wm", "GPT-6 Astra", efforts=GPT6AstraWmEfforts
+        "chatgpt", "gpt-6-astra-wm", "GPT-6 Astra", efforts=GPT6AstraWmEfforts, metadata=_WM_META
     )
     GPT_6_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6-sol-wm", "GPT-6 Sol", efforts=GPT6SolWmEfforts
+        "chatgpt", "gpt-6-sol-wm", "GPT-6 Sol", efforts=GPT6SolWmEfforts, metadata=_WM_META
     )
     GPT_6_LUNA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6-luna-wm", "GPT-6 Luna", efforts=GPT6LunaWmEfforts
+        "chatgpt", "gpt-6-luna-wm", "GPT-6 Luna", efforts=GPT6LunaWmEfforts, metadata=_WM_META
     )
     GPT_6_1_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6.1-sol-wm", "GPT-6.1 Sol", efforts=GPT61SolWmEfforts
+        "chatgpt", "gpt-6.1-sol-wm", "GPT-6.1 Sol", efforts=GPT61SolWmEfforts, metadata=_WM_META
     )
     GPT_6_1_TERRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6.1-terra-wm", "GPT-6.1 Terra", efforts=GPT61TerraWmEfforts
+        "chatgpt",
+        "gpt-6.1-terra-wm",
+        "GPT-6.1 Terra",
+        efforts=GPT61TerraWmEfforts,
+        metadata=_WM_META,
     )
     GPT_6_2_THINKING_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6-2-thinking-wm", "GPT-6.2", efforts=GPT62ThinkingWmEfforts
+        "chatgpt",
+        "gpt-6-2-thinking-wm",
+        "GPT-6.2",
+        efforts=GPT62ThinkingWmEfforts,
+        metadata=_WM_META,
     )
     GPT_6_2_SOL_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6.2-sol-wm", "GPT-6.2 Sol", efforts=GPT62SolWmEfforts
+        "chatgpt", "gpt-6.2-sol-wm", "GPT-6.2 Sol", efforts=GPT62SolWmEfforts, metadata=_WM_META
     )
     GPT_6_2_ASTRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6.2-astra-wm", "GPT-6.2 Astra", efforts=GPT62AstraWmEfforts
+        "chatgpt",
+        "gpt-6.2-astra-wm",
+        "GPT-6.2 Astra",
+        efforts=GPT62AstraWmEfforts,
+        metadata=_WM_META,
     )
     GPT_6_3_ASTRA_WM: ClassVar[ModelRef[_ChatGPTWorkModeEfforts]] = ModelRef(
-        "chatgpt", "gpt-6.3-astra-wm", "GPT-6.3 Astra", efforts=GPT63AstraWmEfforts
+        "chatgpt",
+        "gpt-6.3-astra-wm",
+        "GPT-6.3 Astra",
+        efforts=GPT63AstraWmEfforts,
+        metadata=_WM_META,
     )
 
 

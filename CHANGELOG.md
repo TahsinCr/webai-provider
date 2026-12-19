@@ -4,6 +4,17 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.4] - 2026-12-19
+
+### Changed
+
+- Merged ChatGPT's unified work-mode (`/backend-api/tpp/models/?iim=false&include_icons=false`) and standard (`/backend-api/models?iim=false&include_icons=false&is_gizmo=false`) model catalogs in `ChatGPTProviderEngine::list_models_async` (deduplicated by `slug`, filtering internal/alpha placeholders, and skipping the secondary fetch when falling back from `tpp/models`).
+- Tagged ChatGPT dynamic and static `ChatGPTModels` entries with context-support metadata (`work_mode`, `supports_temporary`, `supports_project_only`) without adding provider-specific parameters to the generic C ABI or multi-language APIs.
+
+### Fixed
+
+- Failed fast with `WP_ERR_UNSUPPORTED_OPERATION` (`UnsupportedOperationError`) before Sentinel or network requests when a ChatGPT work-mode (`-wm`) model is sent to a temporary chat (`temporary=True`), avoiding HTTP 400 errors and preventing silent model substitution.
+
 ## [3.2.3] - 2026-12-19
 
 ### Fixed

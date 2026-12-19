@@ -20,7 +20,7 @@ fn assert_send_sync<T: Send + Sync>() {}
 #[test]
 fn abi_version_decoders_lz4_and_static_send_sync() {
     assert_eq!(abi_version(), 0x20000);
-    assert_eq!(version_string(), "3.2.3");
+    assert_eq!(version_string(), "3.2.4");
     assert_eq!(sentinel_fnv1a_utf8("seed-🚀").unwrap(), "91c6ee9b");
     assert_eq!(parse_retry_after_ms("4.25", None), Some(4250));
     assert_eq!(parse_retry_after_ms("bad", None), None);

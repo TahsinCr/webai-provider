@@ -12,6 +12,68 @@ namespace wp::core::providers {
 
 namespace {
 
+bool is_wm_model(std::string_view model) noexcept {
+    return model.ends_with("-wm");
+}
+
+bool is_internal_chatgpt_model_slug(std::string_view slug) noexcept {
+    return slug.empty() ||
+           slug == "research" ||
+           slug == "gpt-instant-fallback" ||
+           slug.starts_with("chatgpt_alpha_model_external_access_reserved_");
+}
+
+std::string merge_chatgpt_model_catalogs(std::string_view tpp_raw, std::string_view reg_raw) {
+    auto tpp_doc = tpp_raw.empty() ? std::nullopt : json::JsonDoc::parse(tpp_raw, nullptr);
+    auto reg_doc = reg_raw.empty() ? std::nullopt : json::JsonDoc::parse(reg_raw, nullptr);
+    if ((!tpp_doc || !tpp_doc->root()) && (!reg_doc || !reg_doc->root())) {
+        return std::string(tpp_raw.empty() ? reg_raw : tpp_raw);
+    }
+
+    json::JsonBuilder jb;
+    auto *out_root = jb.make_root_obj();
+    auto *out_models = jb.new_arr();
+    std::unordered_set<std::string> seen;
+
+    auto append_models = [&](yyjson_val *root, bool from_tpp) {
+        if (!yyjson_is_obj(root)) return;
+        yyjson_val *arr = yyjson_obj_get(root, "models");
+        if (!yyjson_is_arr(arr)) return;
+        size_t idx = 0, max = 0;
+        yyjson_val *entry = nullptr;
+        yyjson_arr_foreach(arr, idx, max, entry) {
+            if (!yyjson_is_obj(entry)) continue;
+            auto slug = json::JsonDoc::as_str(yyjson_obj_get(entry, "slug"));
+            if (!slug.has_value() || is_internal_chatgpt_model_slug(*slug)) continue;
+            if (!seen.insert(std::string(*slug)).second) continue;
+
+            yyjson_mut_val *copy = yyjson_val_mut_copy(jb.doc(), entry);
+            if (!copy) continue;
+            const bool wm = from_tpp || is_wm_model(*slug) ||
+                            json::JsonDoc::as_bool(yyjson_obj_get(entry, "is_work_mode_model")) == true;
+            jb.obj_add_bool(copy, "work_mode", wm);
+            jb.obj_add_bool(copy, "supports_temporary", !wm);
+            jb.obj_add_bool(copy, "supports_project_only", !wm);
+            jb.arr_append(out_models, copy);
+        }
+    };
+
+    if (tpp_doc && tpp_doc->root()) append_models(tpp_doc->root(), true);
+    if (reg_doc && reg_doc->root()) append_models(reg_doc->root(), false);
+
+    jb.obj_add_val(out_root, "models", out_models);
+    if (tpp_doc && tpp_doc->root()) {
+        if (auto def = json::JsonDoc::as_str(yyjson_obj_get(tpp_doc->root(), "default_model_slug"))) {
+            jb.obj_add_str(out_root, "default_model", *def);
+        }
+    } else if (reg_doc && reg_doc->root()) {
+        if (auto def = json::JsonDoc::as_str(yyjson_obj_get(reg_doc->root(), "default_model_slug"))) {
+            jb.obj_add_str(out_root, "default_model", *def);
+        }
+    }
+    return jb.dump().value_or(std::string(tpp_raw.empty() ? reg_raw : tpp_raw));
+}
+
 wp_status_t classify_chatgpt_stream_error(
     yyjson_val *root,
     bool prefer_chat_limit,
@@ -263,12 +325,15 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
     std::string &out_json,
     wp_error_t *err
 ) {
+    std::string tpp_body;
+    std::string reg_body;
+    bool used_tpp = false;
     wp_status_t rc = co_await catalog_.load_async(
         force_refresh,
         "chatgpt",
-        out_json,
+        tpp_body,
         err,
-        [this](HttpRespGuard &resp, wp_error_t *error) -> async::Task<wp_status_t> {
+        [this, &used_tpp](HttpRespGuard &resp, wp_error_t *error) -> async::Task<wp_status_t> {
             std::vector<std::pair<std::string, std::string>> headers = auth_headers(false);
             std::string empty_body;
             wp_error_t tpp_err{};
@@ -290,6 +355,7 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
                 std::string_view body = resp.text();
                 if (body.find("\"models\"") != std::string_view::npos &&
                     body.find("\"slug\"") != std::string_view::npos) {
+                    used_tpp = true;
                     wp_error_reset(&tpp_err);
                     co_return WP_OK;
                 }
@@ -322,8 +388,43 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
             );
         }
     );
-    if (rc == WP_OK) out_json = normalize_models_json(out_json);
-    co_return rc;
+    if (rc != WP_OK) co_return rc;
+
+    // Also fetch standard (non-wm) models when TPP succeeded so temporary chats and
+    // project-only-memory projects have their supported models in the unified catalog.
+    if (used_tpp) {
+        HttpRespGuard reg_resp;
+        wp_error_t reg_err{};
+        wp_error_init(&reg_err);
+        wp_status_t reg_rc = co_await http_send_raw_async(
+            transport_.handle,
+            "GET",
+            "/backend-api/models?iim=false&include_icons=false&is_gizmo=false",
+            auth_headers(false),
+            cookies_,
+            {},
+            true,
+            nullptr,
+            reg_resp,
+            nullptr,
+            &reg_err
+        );
+        if (reg_rc == WP_OK) {
+            std::string_view rb = reg_resp.text();
+            if (rb.find("\"models\"") != std::string_view::npos &&
+                rb.find("\"slug\"") != std::string_view::npos) {
+                reg_body.assign(rb);
+            }
+        }
+        wp_error_reset(&reg_err);
+    }
+
+    if (used_tpp) {
+        out_json = normalize_models_json(merge_chatgpt_model_catalogs(tpp_body, reg_body));
+    } else {
+        out_json = normalize_models_json(merge_chatgpt_model_catalogs({}, tpp_body));
+    }
+    co_return WP_OK;
 }
 
 async::Task<wp_status_t> ChatGPTProviderEngine::list_chats_async(
@@ -647,21 +748,37 @@ async::Task<wp_status_t> ChatGPTProviderEngine::send_stream_async(
         jb.obj_add_str(root, "parent_message_id", generate_uuid_v4());
     }
 
+    const bool is_temp = (temporary_flag != 0);
+    if (is_temp && is_wm_model(model)) {
+        // ChatGPT disables work-mode (-wm) models in temporary chats and returns HTTP 400.
+        // Fail fast with a typed error instead of silently substituting another model.
+        emitter.emit_terminal_failure(false);
+        co_return set_error(
+            err,
+            WP_ERR_UNSUPPORTED_OPERATION,
+            "ChatGPT work-mode (-wm) models are not supported in temporary chats. Select a standard (non-wm) model.",
+            "chatgpt",
+            0,
+            -1,
+            WP_TRISTATE_FALSE
+        );
+    }
+
+    const std::string effective_model = model.empty() ? std::string("auto") : model;
     if (!project_id.empty()) {
         jb.obj_add_str(root, "gizmo_id", project_id);
         auto *cmode = jb.new_obj();
         jb.obj_add_str(cmode, "kind", "gizmo_interaction");
         jb.obj_add_str(cmode, "gizmo_id", project_id);
         jb.obj_add_val(root, "conversation_mode", cmode);
-    } else {
-        auto *cmode = jb.new_obj();
-        jb.obj_add_str(cmode, "kind", "primary_assistant");
-        jb.obj_add_val(root, "conversation_mode", cmode);
     }
-    jb.obj_add_str(root, "model", model.empty() ? std::string_view("auto") : std::string_view(model));
+    jb.obj_add_str(root, "model", effective_model);
     if (!effort.empty()) jb.obj_add_str(root, "thinking_effort", effort);
     jb.obj_add_i64(root, "timezone_offset_min", 0);
-    jb.obj_add_bool(root, "history_and_training_disabled", temporary_flag != 0);
+    jb.obj_add_bool(root, "history_and_training_disabled", is_temp);
+    if (is_temp) {
+        jb.obj_add_bool(root, "temporary_chat_requests_personalization", false);
+    }
     jb.obj_add_bool(root, "force_paragen", false);
     jb.obj_add_bool(root, "force_rate_limit", false);
     jb.obj_add_bool(root, "reset_rate_limits", false);
