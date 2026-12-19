@@ -2,9 +2,8 @@ name: Rust Crates (crates.io)
 
 on:
   workflow_dispatch:
-  # Temporarily disabled while re-tagging v3.2.0 (3.2.0 is already published on crates.io).
-  # push:
-  #   tags: ["v*"]
+  push:
+    tags: ["v*"]
 
 concurrency:
   group: crates-${{ github.ref }}
