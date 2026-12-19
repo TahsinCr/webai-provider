@@ -25,7 +25,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string make_chromium_v10_blob(std::string_view plain, bool with_v24_digest_prefix) {
+std::string make_chromium_v10_blob(
+    std::string_view plain,
+    bool with_v24_digest_prefix,
+    std::string_view host_key = ".chatgpt.com"
+) {
     static constexpr const unsigned char kSalt[] = "saltysalt";
     uint8_t key[16]{};
     assert(PKCS5_PBKDF2_HMAC("peanuts", 7, kSalt, 9, 1, EVP_sha1(), 16, key) == 1);
@@ -35,7 +39,11 @@ std::string make_chromium_v10_blob(std::string_view plain, bool with_v24_digest_
 
     std::string input;
     if (with_v24_digest_prefix) {
-        input.assign(32, '\xAB');
+        unsigned char digest[32]{};
+        unsigned int dlen = 0;
+        assert(EVP_Digest(host_key.data(), host_key.size(), digest, &dlen, EVP_sha256(), nullptr) == 1);
+        assert(dlen == 32);
+        input.append(reinterpret_cast<const char *>(digest), 32);
     }
     input.append(plain);
 
@@ -144,7 +152,14 @@ void test_profiles_and_sqlite_extraction() {
     insert_chromium_encrypted_cookie(
         chrom_db,
         "__Secure-next-auth.session-token",
-        make_chromium_v10_blob("gpt-v10-secret", true),
+        make_chromium_v10_blob("gpt-v10-secret", true, ".chatgpt.com"),
+        ".chatgpt.com"
+    );
+    // Wrong host_key digest must be rejected cleanly instead of returning garbage bytes.
+    insert_chromium_encrypted_cookie(
+        chrom_db,
+        "corrupt-hash-cookie",
+        make_chromium_v10_blob("bad-secret", true, ".wrong.example"),
         ".chatgpt.com"
     );
 
@@ -161,6 +176,10 @@ void test_profiles_and_sqlite_extraction() {
         {
             "CREATE TABLE moz_cookies(name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, isSecure INTEGER);",
             "INSERT INTO moz_cookies VALUES('__Secure-1PSID', 'gem-ff-val', '.google.com', '/', 1893456000, 1);",
+            "INSERT INTO moz_cookies VALUES('OSID', 'gem-osid-specific', 'gemini.google.com', '/', 1893456000, 1);",
+            "INSERT INTO moz_cookies VALUES('OSID', 'gem-osid-parent', '.google.com', '/', 1993456000, 1);",
+            "INSERT INTO moz_cookies VALUES('OSID', 'ogs-sibling-ignore', 'ogs.google.com', '/', 1993456000, 1);",
+            "INSERT INTO moz_cookies VALUES('SIBLING_ONLY', 'mail-ignore', 'mail.google.com', '/', 1893456000, 1);",
             "INSERT INTO moz_cookies VALUES('noise', 'skip-me', '.mozilla.org', '/', 1893456000, 1);",
         }
     );
@@ -196,9 +215,21 @@ void test_profiles_and_sqlite_extraction() {
             WP_PROVIDER_GEMINI, sel_ff, wp_str_view_t{nullptr, 0}, nullptr, &ff_cookies, &err
         ) == WP_OK
     );
-    assert(ff_cookies.count == 1);
-    assert(std::string_view(ff_cookies.items[0].value.data, ff_cookies.items[0].value.len) ==
-           "gem-ff-val");
+    assert(ff_cookies.count == 2);
+    bool saw_psid = false;
+    bool saw_osid = false;
+    for (size_t i = 0; i < ff_cookies.count; ++i) {
+        std::string_view n(ff_cookies.items[i].name.data, ff_cookies.items[i].name.len);
+        std::string_view v(ff_cookies.items[i].value.data, ff_cookies.items[i].value.len);
+        if (n == "__Secure-1PSID") {
+            assert(v == "gem-ff-val");
+            saw_psid = true;
+        } else if (n == "OSID") {
+            assert(v == "gem-osid-specific");
+            saw_osid = true;
+        }
+    }
+    assert(saw_psid && saw_osid);
     wp_browser_cookie_list_free(&ff_cookies);
 
     // Direct profile extraction
@@ -215,7 +246,7 @@ void test_profiles_and_sqlite_extraction() {
             &err
         ) == WP_OK
     );
-    assert(direct.count == 1);
+    assert(direct.count == 2);
     wp_browser_cookie_list_free(&direct);
 
     // Missing profile check

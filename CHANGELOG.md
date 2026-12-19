@@ -4,6 +4,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.3] - 2026-12-19
+
+### Fixed
+
+- Filtered browser cookies using RFC 6265 host matching (`cookie_applies_to_host`) across Chromium SQLite, Firefox SQLite, and CDP extraction in `src/browser_auth.cpp`, preventing sibling subdomain cookies (e.g., `ogs.google.com`, `mail.google.com`) from causing `CookieMismatch` redirects on Gemini.
+- Deduplicated extracted cookies by name (`upsert_decoded_cookie`), preferring the most-specific host, newest expiry, and shortest path.
+- Inferred browser keyring names from profile paths (`infer_browser_name_from_paths`) when extracting directly from a profile so Brave / `brave-origin` and other Chromium browsers resolve the right OS keyring secret instead of falling back to Chrome.
+- Validated Chromium `v10`/`v11` decrypted payloads against `SHA256(host_key)` (for `meta_version >= 24`) and printable ASCII cookie values (`is_valid_cookie_value`), tested all unique libsecret/KWallet key candidates on Linux with winning-key caching, and cleanly skipped `v20` App-Bound Encryption cookies with `WP_ERR_PROFILE_DECRYPTION`.
+
 ## [3.2.2] - 2026-12-19
 
 ### Fixed

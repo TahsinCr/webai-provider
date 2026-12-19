@@ -377,6 +377,16 @@ std::string_view policy_domain(const wp_cookie_policy_info_t &pol) noexcept {
     return {};
 }
 
+std::string_view policy_target_host(const wp_cookie_policy_info_t &pol) noexcept {
+    if (pol.host.data && pol.host.len > 0) {
+        return std::string_view(pol.host.data, pol.host.len);
+    }
+    if (pol.browser_domain.data && pol.browser_domain.len > 0) {
+        return std::string_view(pol.browser_domain.data, pol.browser_domain.len);
+    }
+    return {};
+}
+
 bool domain_matches_policy(std::string_view cookie_host, std::string_view browser_domain) {
     std::string h = ascii_lower(cookie_host);
     if (!h.empty() && h.front() == '.') h.erase(0, 1);
@@ -385,6 +395,73 @@ bool domain_matches_policy(std::string_view cookie_host, std::string_view browse
     if (h.empty() || b.empty()) return false;
     if (h == b) return true;
     return h.size() > b.size() && h[h.size() - b.size() - 1] == '.' && h.ends_with(b);
+}
+
+bool cookie_applies_to_host(std::string_view cookie_host, std::string_view target_host) {
+    std::string h = ascii_lower(cookie_host);
+    bool is_domain = !h.empty() && h.front() == '.';
+    if (is_domain) h.erase(0, 1);
+    std::string t = ascii_lower(target_host);
+    if (!t.empty() && t.front() == '.') t.erase(0, 1);
+    if (h.empty() || t.empty()) return false;
+    if (h == t) return true;
+    // RFC 6265: a parent domain cookie (e.g. .google.com) applies to target_host
+    // (e.g. gemini.google.com), whereas sibling subdomains (e.g. ogs.google.com,
+    // mail.google.com) must NOT be sent and cause CookieMismatch redirects.
+    return t.size() > h.size() && t[t.size() - h.size() - 1] == '.' && t.ends_with(h);
+}
+
+bool cookie_host_matches(
+    std::string_view cookie_host,
+    std::string_view browser_domain,
+    std::string_view target_host
+) {
+    if (!target_host.empty()) {
+        return cookie_applies_to_host(cookie_host, target_host);
+    }
+    return domain_matches_policy(cookie_host, browser_domain);
+}
+
+std::string infer_browser_name_from_paths(const fs::path &db_path, const fs::path &key_path) {
+    std::string combined = ascii_lower(db_path.string() + " " + key_path.string());
+    if (combined.find("brave-origin") != std::string::npos ||
+        combined.find("brave") != std::string::npos) {
+        return "brave";
+    }
+    if (combined.find("microsoft-edge") != std::string::npos ||
+        combined.find("msedge") != std::string::npos ||
+        combined.find("\\edge\\") != std::string::npos ||
+        combined.find("/edge/") != std::string::npos) {
+        return "edge";
+    }
+    if (combined.find("vivaldi") != std::string::npos) return "vivaldi";
+    if (combined.find("opera") != std::string::npos) return "opera";
+    if (combined.find("chromium") != std::string::npos) return "chromium";
+    if (combined.find("chrome") != std::string::npos) return "chrome";
+    return {};
+}
+
+bool is_valid_cookie_value(std::string_view v) noexcept {
+    if (v.empty()) return false;
+    for (unsigned char c : v) {
+        // Reject control characters, NUL, non-ASCII garbage from wrong decryption keys,
+        // and header-breaking delimiters.
+        if (c < 0x20u || c > 0x7Eu || c == ';' || c == '\r' || c == '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool matches_chromium_host_hash(std::string_view plain, std::string_view host_key) noexcept {
+    if (plain.size() < 32) return false;
+    unsigned char digest[32]{};
+    unsigned int dlen = 0;
+    if (EVP_Digest(host_key.data(), host_key.size(), digest, &dlen, EVP_sha256(), nullptr) != 1 ||
+        dlen != 32) {
+        return false;
+    }
+    return std::memcmp(plain.data(), digest, 32) == 0;
 }
 
 #if defined(__linux__)
@@ -488,7 +565,14 @@ std::optional<std::string> run_kwallet_query(
     return out;
 }
 
-std::optional<std::string> lookup_linux_kwallet_password(std::string_view app_name) {
+void push_unique_pw(std::vector<std::string> &out, std::string pw) {
+    if (pw.empty()) return;
+    if (std::find(out.begin(), out.end(), pw) == out.end()) {
+        out.push_back(std::move(pw));
+    }
+}
+
+void lookup_linux_kwallet_passwords(std::string_view app_name, std::vector<std::string> &out) {
     struct Entry {
         const char *folder;
         const char *key;
@@ -501,21 +585,28 @@ std::optional<std::string> lookup_linux_kwallet_password(std::string_view app_na
         candidates.push_back({"Edge Keys", "Microsoft Edge Safe Storage"});
     } else if (low.find("chromium") != std::string::npos) {
         candidates.push_back({"Chromium Keys", "Chromium Safe Storage"});
+    } else if (low.find("vivaldi") != std::string::npos) {
+        candidates.push_back({"Vivaldi Keys", "Vivaldi Safe Storage"});
+    } else if (low.find("opera") != std::string::npos) {
+        candidates.push_back({"Opera Keys", "Opera Safe Storage"});
     }
     candidates.push_back({"Chrome Keys", "Chrome Safe Storage"});
     candidates.push_back({"Chromium Keys", "Chromium Safe Storage"});
     candidates.push_back({"Brave Keys", "Brave Safe Storage"});
+    candidates.push_back({"Edge Keys", "Microsoft Edge Safe Storage"});
+    candidates.push_back({"Vivaldi Keys", "Vivaldi Safe Storage"});
 
     static constexpr const char *kWallets[] = {"kdewallet", "Default"};
     for (const char *wallet : kWallets) {
         for (const auto &c : candidates) {
-            if (auto pw = run_kwallet_query(wallet, c.folder, c.key)) return pw;
+            if (auto pw = run_kwallet_query(wallet, c.folder, c.key)) {
+                push_unique_pw(out, std::move(*pw));
+            }
         }
     }
-    return std::nullopt;
 }
 
-std::optional<std::string> lookup_linux_secret_password(std::string_view app_name) {
+std::vector<std::string> lookup_linux_secret_passwords(std::string_view app_name) {
     using LookupFn = char *(*)(const void *schema, void *cancellable, void *error, ...);
     using FreeFn = void (*)(char *password);
 
@@ -536,6 +627,7 @@ std::optional<std::string> lookup_linux_secret_password(std::string_view app_nam
         }
     }
 
+    std::vector<std::string> results;
     if (lookup_sync && free_pw) {
         // SecretSchema layout matching GNOME libsecret chrome_libsecret_os_crypt_password_v2
         struct CompatAttribute {
@@ -559,26 +651,27 @@ std::optional<std::string> lookup_linux_secret_password(std::string_view app_nam
         schema.flags = 2;  // SECRET_SCHEMA_DONT_MATCH_NAME
         schema.attributes[0] = {"application", 0};
 
-        auto try_lookup = [&](const std::string &candidate) -> std::optional<std::string> {
+        auto try_lookup = [&](const std::string &candidate) {
             char *pw = lookup_sync(&schema, nullptr, nullptr, "application", candidate.c_str(), nullptr);
-            if (pw == nullptr) return std::nullopt;
-            std::string result(pw);
+            if (pw == nullptr) return;
+            push_unique_pw(results, std::string(pw));
             free_pw(pw);
-            return result;
         };
 
-        std::string app(app_name);
+        std::string app = ascii_lower(app_name);
         if (!app.empty()) {
-            if (auto pw = try_lookup(app)) return pw;
+            try_lookup(app);
+            if (app.find("brave") != std::string::npos) {
+                try_lookup("brave");
+                try_lookup("brave-origin");
+            }
         }
-        if (app != "chrome") {
-            if (auto pw = try_lookup("chrome")) return pw;
-        }
-        if (app != "chromium") {
-            if (auto pw = try_lookup("chromium")) return pw;
+        for (const char *fallback : {"brave", "chrome", "chromium", "edge", "vivaldi", "opera"}) {
+            try_lookup(fallback);
         }
     }
-    return lookup_linux_kwallet_password(app_name);
+    lookup_linux_kwallet_passwords(app_name, results);
+    return results;
 }
 #endif
 
@@ -703,9 +796,35 @@ struct DecodedCookie {
     bool secure = false;
 };
 
+void upsert_decoded_cookie(std::vector<DecodedCookie> &out, DecodedCookie candidate) {
+    auto norm_len = [](std::string_view dom) noexcept -> size_t {
+        if (!dom.empty() && dom.front() == '.') return dom.size() - 1;
+        return dom.size();
+    };
+    auto is_better = [&](const DecodedCookie &a, const DecodedCookie &b) noexcept -> bool {
+        size_t al = norm_len(a.domain);
+        size_t bl = norm_len(b.domain);
+        if (al != bl) return al > bl;
+        if (a.expires_unix != b.expires_unix) return a.expires_unix > b.expires_unix;
+        if (a.path.size() != b.path.size()) return a.path.size() < b.path.size();
+        return false;
+    };
+
+    for (auto &existing : out) {
+        if (existing.name == candidate.name) {
+            if (is_better(candidate, existing)) {
+                existing = std::move(candidate);
+            }
+            return;
+        }
+    }
+    out.push_back(std::move(candidate));
+}
+
 wp_status_t extract_from_firefox_db(
     const fs::path &db_path,
     std::string_view browser_domain,
+    std::string_view target_host,
     std::vector<DecodedCookie> &out,
     wp_error_t *err
 ) {
@@ -734,7 +853,7 @@ wp_status_t extract_from_firefox_db(
                                 : std::string();
         };
         std::string host = col_str(2);
-        if (!domain_matches_policy(host, browser_domain)) continue;
+        if (!cookie_host_matches(host, browser_domain, target_host)) continue;
         DecodedCookie c;
         c.name = col_str(0);
         c.value = col_str(1);
@@ -742,7 +861,9 @@ wp_status_t extract_from_firefox_db(
         c.path = col_str(3);
         c.expires_unix = sqlite3_column_int64(stmt, 4);
         c.secure = sqlite3_column_int(stmt, 5) != 0;
-        if (!c.name.empty() && !c.value.empty()) out.push_back(std::move(c));
+        if (!c.name.empty() && is_valid_cookie_value(c.value)) {
+            upsert_decoded_cookie(out, std::move(c));
+        }
     }
 
     sqlite3_finalize(stmt);
@@ -755,6 +876,7 @@ wp_status_t extract_from_chromium_db(
     const fs::path &key_file_path,
     std::string_view browser_name,
     std::string_view browser_domain,
+    std::string_view target_host,
     std::vector<DecodedCookie> &out,
     wp_error_t *err
 ) {
@@ -790,11 +912,20 @@ wp_status_t extract_from_chromium_db(
     }
 
     std::optional<std::vector<uint8_t>> key_v10;
-#if !defined(_WIN32)
+#if defined(__linux__)
     std::optional<std::vector<uint8_t>> key_v11;
+    std::vector<std::vector<uint8_t>> candidate_keys_v11;
     bool tried_v11 = false;
 #endif
     bool had_decrypt_error = false;
+
+    auto validate_and_strip = [&](std::string &plain, std::string_view host) -> bool {
+        if (meta_version >= 24) {
+            if (!matches_chromium_host_hash(plain, host)) return false;
+            plain.erase(0, 32);
+        }
+        return is_valid_cookie_value(plain);
+    };
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         auto col_str = [&](int idx) -> std::string {
@@ -804,7 +935,7 @@ wp_status_t extract_from_chromium_db(
                                 : std::string();
         };
         std::string host = col_str(3);
-        if (!domain_matches_policy(host, browser_domain)) continue;
+        if (!cookie_host_matches(host, browser_domain, target_host)) continue;
 
         std::string name = col_str(0);
         std::string val = col_str(1);
@@ -813,6 +944,11 @@ wp_status_t extract_from_chromium_db(
 
         if (val.empty() && enc_ptr != nullptr && enc_len > 3) {
             std::string_view prefix(reinterpret_cast<const char *>(enc_ptr), 3);
+            // v20 (Chromium App-Bound Encryption) requires interactive /auth login.
+            if (prefix == "v20") {
+                had_decrypt_error = true;
+                continue;
+            }
             std::optional<std::string> decrypted;
 #if defined(_WIN32)
             if (prefix == "v10" || prefix == "v11") {
@@ -820,7 +956,13 @@ wp_status_t extract_from_chromium_db(
                     key_v10 = load_win_chromium_master_key(key_file_path);
                 }
                 if (key_v10) {
-                    decrypted = aes256_gcm_decrypt_chromium(enc_ptr, static_cast<size_t>(enc_len), *key_v10);
+                    if (auto d = aes256_gcm_decrypt_chromium(
+                            enc_ptr, static_cast<size_t>(enc_len), *key_v10
+                        )) {
+                        if (validate_and_strip(*d, host)) {
+                            decrypted = std::move(*d);
+                        }
+                    }
                 }
             }
 #else
@@ -833,38 +975,58 @@ wp_status_t extract_from_chromium_db(
 #endif
                 }
                 if (key_v10) {
-                    decrypted = aes128_cbc_decrypt_chromium(
-                        enc_ptr + 3, static_cast<size_t>(enc_len - 3), *key_v10
-                    );
+                    if (auto d = aes128_cbc_decrypt_chromium(
+                            enc_ptr + 3, static_cast<size_t>(enc_len - 3), *key_v10
+                        )) {
+                        if (validate_and_strip(*d, host)) {
+                            decrypted = std::move(*d);
+                        }
+                    }
                 }
             } else if (prefix == "v11") {
-                if (!tried_v11) {
-                    tried_v11 = true;
 #if defined(__linux__)
-                    std::string app = browser_name.empty() ? std::string("chrome") : std::string(browser_name);
-                    if (auto pw = lookup_linux_secret_password(app)) {
-                        key_v11 = derive_chromium_posix_key(*pw, 1);
-                    }
-#endif
-                }
                 if (key_v11) {
-                    decrypted = aes128_cbc_decrypt_chromium(
-                        enc_ptr + 3, static_cast<size_t>(enc_len - 3), *key_v11
-                    );
+                    if (auto d = aes128_cbc_decrypt_chromium(
+                            enc_ptr + 3, static_cast<size_t>(enc_len - 3), *key_v11
+                        )) {
+                        if (validate_and_strip(*d, host)) {
+                            decrypted = std::move(*d);
+                        }
+                    }
+                } else {
+                    if (!tried_v11) {
+                        tried_v11 = true;
+                        std::string app =
+                            browser_name.empty() ? std::string("chrome") : std::string(browser_name);
+                        for (const auto &pw : lookup_linux_secret_passwords(app)) {
+                            if (auto k = derive_chromium_posix_key(pw, 1)) {
+                                candidate_keys_v11.push_back(std::move(*k));
+                            }
+                        }
+                    }
+                    for (const auto &cand_key : candidate_keys_v11) {
+                        if (auto d = aes128_cbc_decrypt_chromium(
+                                enc_ptr + 3, static_cast<size_t>(enc_len - 3), cand_key
+                            )) {
+                            if (validate_and_strip(*d, host)) {
+                                key_v11 = cand_key;
+                                decrypted = std::move(*d);
+                                break;
+                            }
+                        }
+                    }
                 }
+#endif
             }
 #endif
             if (!decrypted) {
                 had_decrypt_error = true;
                 continue;
             }
-            if (meta_version >= 24 && decrypted->size() >= 32) {
-                decrypted->erase(0, 32);
-            }
             val = std::move(*decrypted);
         }
 
-        if (name.empty() || val.empty()) continue;
+        if (name.empty() || !is_valid_cookie_value(val)) continue;
 
         int64_t chrome_us = sqlite3_column_int64(stmt, 5);
         int64_t unix_sec = chrome_us > 11644473600000000LL ? (chrome_us / 1000000LL - 11644473600LL) : 0;
@@ -876,7 +1038,7 @@ wp_status_t extract_from_chromium_db(
         c.path = col_str(4);
         c.expires_unix = unix_sec;
         c.secure = sqlite3_column_int(stmt, 6) != 0;
-        out.push_back(std::move(c));
+        upsert_decoded_cookie(out, std::move(c));
     }
 
     sqlite3_finalize(stmt);
@@ -1035,6 +1197,7 @@ wp_status_t wp_browser_extract_cookies_from_profile(
     if (prc != WP_OK) return prc;
 
     std::string_view bdom = policy_domain(pol);
+    std::string_view thost = policy_target_host(pol);
     std::string fam = ascii_lower(std::string_view(family.data, family.len));
     fs::path db_p(std::string(cookies_path.data, cookies_path.len));
     fs::path key_p = (key_file_path.data && key_file_path.len > 0)
@@ -1044,9 +1207,10 @@ wp_status_t wp_browser_extract_cookies_from_profile(
     std::vector<DecodedCookie> cookies;
     wp_status_t rc = WP_OK;
     if (fam == "firefox") {
-        rc = extract_from_firefox_db(db_p, bdom, cookies, err);
+        rc = extract_from_firefox_db(db_p, bdom, thost, cookies, err);
     } else if (fam == "chromium") {
-        rc = extract_from_chromium_db(db_p, key_p, {}, bdom, cookies, err);
+        std::string browser_name = infer_browser_name_from_paths(db_p, key_p);
+        rc = extract_from_chromium_db(db_p, key_p, browser_name, bdom, thost, cookies, err);
     } else {
         return set_error(err, WP_ERR_PROFILE, "Unsupported browser family");
     }
@@ -1075,6 +1239,7 @@ wp_status_t wp_browser_extract_cookies(
     wp_status_t prc = wp_cookie_policy_get(provider, &pol, err);
     if (prc != WP_OK) return prc;
     std::string_view bdom = policy_domain(pol);
+    std::string_view thost = policy_target_host(pol);
 
     wp_browser_profile_list_t plist{};
     wp_status_t lrc = wp_browser_list_profiles(browser_selector, allocator, &plist, err);
@@ -1109,8 +1274,8 @@ wp_status_t wp_browser_extract_cookies(
 
     std::vector<DecodedCookie> cookies;
     wp_status_t rc = (fam == "firefox")
-                         ? extract_from_firefox_db(db_p, bdom, cookies, err)
-                         : extract_from_chromium_db(db_p, key_p, browser, bdom, cookies, err);
+                         ? extract_from_firefox_db(db_p, bdom, thost, cookies, err)
+                         : extract_from_chromium_db(db_p, key_p, browser, bdom, thost, cookies, err);
     if (rc != WP_OK) return rc;
     if (cookies.empty()) {
         return set_error(
@@ -1142,6 +1307,7 @@ wp_status_t wp_browser_cdp_extract_cookies(
     pol.struct_size = sizeof(pol);
     if (wp_cookie_policy_get(provider, &pol, err) != WP_OK) return WP_ERR_INVALID_ARG;
     std::string_view bdom = policy_domain(pol);
+    std::string_view thost = policy_target_host(pol);
 
     std::string origin;
     std::string base_path;
@@ -1267,7 +1433,8 @@ wp_status_t wp_browser_cdp_extract_cookies(
                 auto name = JsonDoc::as_str(yyjson_obj_get(item, "name"));
                 auto val = JsonDoc::as_str(yyjson_obj_get(item, "value"));
                 if (!dom || !name || !val || name->empty() || val->empty()) continue;
-                if (!domain_matches_policy(*dom, bdom)) continue;
+                if (!cookie_host_matches(*dom, bdom, thost)) continue;
+                if (!is_valid_cookie_value(*val)) continue;
                 DecodedCookie c;
                 c.name.assign(*name);
                 c.value.assign(*val);
@@ -1277,7 +1444,7 @@ wp_status_t wp_browser_cdp_extract_cookies(
                     c.expires_unix = static_cast<int64_t>(*ex);
                 }
                 c.secure = JsonDoc::as_bool(yyjson_obj_get(item, "secure")) == true;
-                cookies.push_back(std::move(c));
+                upsert_decoded_cookie(cookies, std::move(c));
             }
         }
         break;
