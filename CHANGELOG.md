@@ -4,6 +4,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- Added the unified ChatGPT work-mode model catalog endpoint (`GET /backend-api/tpp/models/?iim=false&include_icons=false`) as the primary source in `ChatGPTProviderEngine::list_models_async` with automatic fallback to `/backend-api/models`.
+- Added all 12 live unified ChatGPT `-wm` models (`gpt-5.6-sol-wm`, `gpt-5.6-terra-wm`, `gpt-5.6-luna-wm`, `gpt-6-astra-wm`, `gpt-6-sol-wm`, `gpt-6-luna-wm`, `gpt-6.1-sol-wm`, `gpt-6.1-terra-wm`, `gpt-6-2-thinking-wm`, `gpt-6.2-sol-wm`, `gpt-6.2-astra-wm`, `gpt-6.3-astra-wm`) with 5 typed thinking efforts (`min`, `standard`, `extended`, `xhigh`, `max`) across C++20, Python, Rust, and Node.js/TypeScript static catalogs (21 total `ChatGPTModels`).
+
+### Changed
+
+- Renamed Gemini's `56fdd199312815e2` (`Helium4p0` / `Helyum`) mapping and static model definitions from `HYDROGEN` / `gemini-hydrogen` to `HELIUM` / `gemini-helium` (`Gemini 4 Helium`) across C++20, Python, Rust, and Node.js/TypeScript.
+- Re-enabled automatic crates.io publishing on `v*` tags in `.github/workflows/crates.yml`.
+
+### Notes
+
+- ChatGPT and Claude requests now consume from their unified account usage quotas, whereas Gemini maintains a separate web quota.
+
 ## [3.2.0] - 2026-12-19
 
 ### Added
