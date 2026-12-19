@@ -20,7 +20,7 @@
 
 Her dilde kırılgan web protokollerini baştan yazmayın. WebAI Provider; yüksek performanslı **C++20 / C99 ABI yerel motorunu** **C/C++20**, **Python** (asenkron ve bloklayan), **Rust** (senkron ve çalışma zamanından bağımsız asenkron) ve **Node.js** (N-API v8 + TypeScript) için tutarlı SDK'larla birleştirir; yerel çerez ve CDP okuma için de isteğe bağlı masaüstü **`browser-auth`** eklentilerini sunar.
 
-> **Kapsam notu:** WebAI Provider, web AI sohbet oturumları için bağımsız bir istemci kütüphanesidir. Kullanılabilen modeller, özellikler ve kullanım sınırları web AI aboneliğinize ve hesap düzeyinize bağlıdır. Sağlayıcı web siteleri ve özel web protokolleri önceden haber verilmeksizin değişebilir. Bu projenin OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
+> **Kapsam notu:** WebAI Provider, web AI sohbet oturumları için bağımsız bir istemci kütüphanesidir. Kullanılabilen modeller, özellikler ve kullanım sınırları web AI aboneliğinize ve hesap düzeyinize bağlıdır. ChatGPT ve Claude istekleri birleşik hesap kullanım kotalarından düşer; Gemini'nin ise ayrı bir web kotası vardır. Sağlayıcı web siteleri ve özel web protokolleri önceden haber verilmeksizin değişebilir. Bu projenin OpenAI, Anthropic, Google veya xAI ile resmi bir bağlantısı yoktur.
 
 [Paketler ve SDK'lar][packages] · [Kurulum ve Derleme][install] · [Hızlı Başlangıç][quick-start] · [Mimari][architecture] · [Güvenlik][security] · [Geliştirme][development] · [Bağımlılıklar][dependencies]
 

@@ -20,7 +20,7 @@
 
 Stop re-implementing fragile web protocols per language. WebAI Provider pairs a high-performance **C++20 / C99 ABI native engine** with idiomatic, consistent SDKs for **C/C++20**, **Python** (async & blocking), **Rust** (sync & runtime-agnostic async), and **Node.js** (N-API v8 + TypeScript), plus optional desktop **`browser-auth`** add-ons for local cookie and CDP extraction.
 
-> **Scope note:** WebAI Provider is an independent client library for web AI chat sessions. Available models, features, and usage limits depend on your web AI subscription and account tier. Provider websites and private web protocols can change without notice. This project is not affiliated with OpenAI, Anthropic, Google, or xAI.
+> **Scope note:** WebAI Provider is an independent client library for web AI chat sessions. Available models, features, and usage limits depend on your web AI subscription and account tier. ChatGPT and Claude requests consume from their unified account usage quotas, whereas Gemini maintains a separate web quota. Provider websites and private web protocols can change without notice. This project is not affiliated with OpenAI, Anthropic, Google, or xAI.
 
 [Packages & SDKs][packages] · [Install & Build][install] · [Quick Start][quick-start] · [Architecture][architecture] · [Security][security] · [Development][development] · [Dependencies][dependencies]
 

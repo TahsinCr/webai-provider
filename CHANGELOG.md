@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-19
+
 ### Added
 
 - Added the unified ChatGPT work-mode model catalog endpoint (`GET /backend-api/tpp/models/?iim=false&include_icons=false`) as the primary source in `ChatGPTProviderEngine::list_models_async` with automatic fallback to `/backend-api/models`.

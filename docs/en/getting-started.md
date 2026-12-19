@@ -2,7 +2,7 @@
 
 # 01 · Getting Started, Installation, and Accounts
 
-This guide shows you how to build and install **WebAI Provider (`v3.2.0`)** in **C**, **Python**, **Rust**, and **Node.js**, read cookies from local desktop browsers via the optional `browser-auth` add-ons (or load your own credentials), manage account lifecycle, and send your first prompt.
+This guide shows you how to build and install **WebAI Provider (`v3.2.1`)** in **C**, **Python**, **Rust**, and **Node.js**, read cookies from local desktop browsers via the optional `browser-auth` add-ons (or load your own credentials), manage account lifecycle, and send your first prompt.
 
 ---
 
@@ -85,7 +85,7 @@ cargo test
 
 In 3.2.0, `cmake --install build/release --prefix "$PWD/target/local"` installs core headers and libraries locally. Point `WP_CORE_LIB_DIR` at the installed static library directory. The Node addon requires Node and libuv headers. After building, use `npm run test:offline` to verify SDK contracts without an account.
 
-For an offline installation with npm 12, run `npm run pack:local` from the checkout after building. Install the resulting host-specific tarball from `target/npm-local/` in your consuming project with `npm install --offline /absolute/path/to/webai-provider-3.2.0-linux-x64.tgz` on Linux x64. This private package includes the local addon, needs the same system libraries and runs no install scripts. Ordinary source packages and CI prebuilds retain their existing behavior.
+For an offline installation with npm 12, run `npm run pack:local` from the checkout after building. Install the resulting host-specific tarball from `target/npm-local/` in your consuming project with `npm install --offline /absolute/path/to/webai-provider-3.2.1-linux-x64.tgz` on Linux x64. This private package includes the local addon, needs the same system libraries and runs no install scripts. Ordinary source packages and CI prebuilds retain their existing behavior.
 
 Requires **Node.js 18+** and `node-gyp`. Native addons compile pure C99 Node-API (`wp_napi.c`) bindings against `libwebaiprovider` (and `libwebaiprovider_browser_auth` for the add-on):
 
