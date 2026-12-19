@@ -740,9 +740,44 @@ async::Task<wp_status_t> ChatGPTProviderEngine::send_stream_async(
         jb.obj_add_str(root, "branching_from_message_id", branch->message_id);
         jb.obj_add_str(root, "parent_message_id", branch->message_id);
     } else if (!chat_id.empty()) {
+        std::string resolved_parent = target_msg;
+        if (action_val == WP_ACTION_RETRY && !target_msg.empty()) {
+            // ChatGPT action="variant" expects parent_message_id to point to the user prompt
+            // node whose reply is regenerated; passing the assistant message id returns an
+            // empty 200 SSE stream. Resolve up the mapping chain when needed.
+            std::string conv_raw;
+            wp_error_t gerr{};
+            wp_error_init(&gerr);
+            if (co_await get_chat_async(chat_id, conv_raw, &gerr) == WP_OK) {
+                if (auto doc = json::JsonDoc::parse(conv_raw, nullptr);
+                    doc.has_value() && yyjson_is_obj(doc->root())) {
+                    yyjson_val *mapping = yyjson_obj_get(doc->root(), "mapping");
+                    if (yyjson_is_obj(mapping)) {
+                        std::string cur = target_msg;
+                        for (int depth = 0; depth < 32 && !cur.empty(); ++depth) {
+                            yyjson_val *node = yyjson_obj_get(mapping, cur.c_str());
+                            if (!yyjson_is_obj(node)) break;
+                            yyjson_val *msg = yyjson_obj_get(node, "message");
+                            yyjson_val *author = yyjson_is_obj(msg) ? yyjson_obj_get(msg, "author") : nullptr;
+                            auto role = yyjson_is_obj(author)
+                                            ? json::JsonDoc::as_str(yyjson_obj_get(author, "role"))
+                                            : std::nullopt;
+                            if (role == "user") {
+                                resolved_parent = cur;
+                                break;
+                            }
+                            auto par = json::JsonDoc::as_str(yyjson_obj_get(node, "parent"));
+                            if (!par.has_value() || par->empty() || *par == cur) break;
+                            cur.assign(*par);
+                        }
+                    }
+                }
+            }
+            wp_error_reset(&gerr);
+        }
         jb.obj_add_str(root, "conversation_id", chat_id);
         jb.obj_add_str(
-            root, "parent_message_id", !target_msg.empty() ? target_msg : generate_uuid_v4()
+            root, "parent_message_id", !resolved_parent.empty() ? resolved_parent : generate_uuid_v4()
         );
     } else {
         jb.obj_add_str(root, "parent_message_id", generate_uuid_v4());

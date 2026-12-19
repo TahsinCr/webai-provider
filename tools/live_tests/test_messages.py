@@ -162,11 +162,25 @@ def _incognito_temporary_chat_steps(case):
         case.context.skip("chats.temporary: unsupported")
         case.skipTest("Provider does not support temporary incognito chats")
 
+    selected_model = Models.LOW
+    if Capability.MODELS in capabilities:
+        catalog = yield case.context.session.models.list()
+        temp_models = [
+            item
+            for item in catalog
+            if (getattr(item, "metadata", None) or {}).get("supports_temporary", True)
+        ]
+        if temp_models:
+            selected_model = next(
+                (item for item in temp_models if "instant" in item.id),
+                temp_models[0],
+            )
+
     marker = f"{case.context.marker}-incognito"
     chat = yield case.context.session.chats.create(title=marker, temporary=True)
     case.assertTrue(chat.temporary)
     try:
-        operation = chat.responses.create(f"{marker} Reply with only: OK", model=Models.LOW)
+        operation = chat.responses.create(f"{marker} Reply with only: OK", model=selected_model)
         response = yield case.call_or_skip_rate_limit(
             "responses.temporary.send", operation.start, chat=chat
         )

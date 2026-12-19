@@ -43,7 +43,7 @@ def _select_live_models(provider: str, models):
         ]
         return latest_claude_5 or models
     if provider == "gemini":
-        preferred = [item for item in models if item.id in {"gemini-hydrogen", "gemini-neon"}]
+        preferred = [item for item in models if item.id in {"gemini-helium", "gemini-neon"}]
         return preferred or models
     return models
 
@@ -77,10 +77,15 @@ def _catalog_and_model_steps(case):
 
     for model in models:
         marker = f"{case.context.marker}-m-{model.id}"
-        entry = None if use_temporary else case.context.new_remote("chat", marker)
+        model_meta = getattr(model, "metadata", None)
+        supports_temp = (
+            model_meta.get("supports_temporary", True) if isinstance(model_meta, dict) else True
+        )
+        model_temporary = use_temporary and bool(supports_temp)
+        entry = None if model_temporary else case.context.new_remote("chat", marker)
         chat = None
         try:
-            chat = yield case.context.session.chats.create(title=marker, temporary=use_temporary)
+            chat = yield case.context.session.chats.create(title=marker, temporary=model_temporary)
             if entry is not None:
                 case.context.record_chat_id(entry, chat)
             efforts = model.efforts.list()

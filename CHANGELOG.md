@@ -4,6 +4,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.5] - 2026-12-20
+
+### Fixed
+
+- Resolved `parent_message_id` to the originating user prompt node in `ChatGPTProviderEngine::send_stream_async` when retrying (`WP_ACTION_RETRY` / `action="variant"`) against an assistant message ID, fixing empty 200 SSE streams (`StreamError: ChatGPT stream ended before completion`).
+- Updated live test helpers to select `supports_temporary`-compatible models for incognito temporary chats (`tools/live_tests/test_messages.py`), use disposable persistent chats for work-mode (`-wm`) models (`tools/live_tests/test_models.py`), and match the renamed `gemini-helium` model ID.
+
 ## [3.2.4] - 2026-12-19
 
 ### Changed
