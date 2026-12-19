@@ -87,7 +87,7 @@ jobs:
       - run: python -m pip install --no-build-isolation -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: python bindings/python/tests/run_tests.py
+      - run: python -u -X faulthandler bindings/python/tests/run_tests.py
 
   native:
     name: Native C/C++, Rust, Node.js, and CPython Bridges
@@ -160,6 +160,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/package-tests/bindings/python"
           cp -R bindings/python/tests "$RUNNER_TEMP/package-tests/bindings/python/tests"
+          cp -R fixtures "$RUNNER_TEMP/package-tests/fixtures"
       - name: Test installed wheel
         working-directory: ${{ runner.temp }}/package-tests
         run: python -m unittest discover -s bindings/python/tests -t bindings/python -p 'test_*.py' -v

@@ -2135,6 +2135,12 @@ std::optional<std::string> SentinelVM::execute(
     }
 
     auto reg = std::make_shared<JsObject>();
+    struct RegClearGuard {
+        std::shared_ptr<JsObject> &r;
+        ~RegClearGuard() {
+            if (r) r->entries.clear();
+        }
+    } reg_clear_guard{reg};
     const std::string queue_k = std::to_string(spec_.vm_queue_register);
     const std::string window_k = std::to_string(spec_.vm_window_register);
     const std::string key_k = std::to_string(spec_.vm_key_register);
