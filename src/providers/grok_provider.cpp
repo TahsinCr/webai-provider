@@ -1205,13 +1205,19 @@ async::Task<wp_status_t> GrokProviderEngine::download_resource_async(
         wp_transport_config_init(&cfg);
         rc = wp_transport_create(nullptr, c_from_sv(kAssetOrigin), &cfg, nullptr, &asset_tr.handle, err);
         if (rc != WP_OK) co_return rc;
+        std::vector<std::pair<std::string, std::string>> asset_headers{
+            {"accept", "*/*"},
+            {"origin", "https://grok.com"},
+            {"referer", "https://grok.com/"},
+        };
+        std::string empty_body;
         rc = co_await http_send_raw_async(
             asset_tr.handle,
             "GET",
             std::move(full_url),
-            {{"accept", "*/*"}, {"origin", "https://grok.com"}, {"referer", "https://grok.com/"}},
+            std::move(asset_headers),
             cookies_,
-            {},
+            empty_body,
             true,
             nullptr,
             resp,
@@ -1219,13 +1225,15 @@ async::Task<wp_status_t> GrokProviderEngine::download_resource_async(
             err
         );
     } else {
+        std::vector<std::pair<std::string, std::string>> req_headers = default_headers();
+        std::string empty_body;
         rc = co_await http_send_raw_async(
             transport_.handle,
             "GET",
             std::move(resource_uri),
-            default_headers(),
+            std::move(req_headers),
             cookies_,
-            {},
+            empty_body,
             true,
             nullptr,
             resp,
