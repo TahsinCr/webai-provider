@@ -14,11 +14,10 @@ use crate::error::{
 };
 use crate::events::EventBus;
 use crate::models::{
-    inspect_audio, query_items_json, resolve_model_selection_json, search_models_json,
-    AccountInfo, AttachmentInfo, AudioConfig, AudioInfo, AudioFormat, AudioLimits, ChatPage,
-    DownloadedResource, MatchMode, ModelCatalog, ProjectInfo, ProjectOptions, ProjectPage,
-    ResearchSession, Response, SendOptions, TranscriptionEvent, TranscriptionEventKind,
-    TranscriptionResult,
+    inspect_audio, query_items_json, resolve_model_selection_json, search_models_json, AccountInfo,
+    AttachmentInfo, AudioConfig, AudioFormat, AudioInfo, AudioLimits, ChatPage, DownloadedResource,
+    MatchMode, ModelCatalog, ProjectInfo, ProjectOptions, ProjectPage, ResearchSession, Response,
+    SendOptions, TranscriptionEvent, TranscriptionEventKind, TranscriptionResult,
 };
 use crate::operation::MessageOperation;
 use crate::providers::{
@@ -86,7 +85,9 @@ impl Runtime {
 
 impl fmt::Debug for Runtime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Runtime").field("raw", &self.inner.0).finish()
+        f.debug_struct("Runtime")
+            .field("raw", &self.inner.0)
+            .finish()
     }
 }
 
@@ -352,13 +353,7 @@ pub(crate) fn create_client_inner<P: ProviderSpec>(
     let mut raw = null_mut();
     let mut err = ErrorGuard::new();
     let rc = unsafe {
-        sys::wp_client_create(
-            runtime.raw(),
-            account.raw(),
-            &o,
-            &mut raw,
-            err.as_mut_ptr(),
-        )
+        sys::wp_client_create(runtime.raw(), account.raw(), &o, &mut raw, err.as_mut_ptr())
     };
     if rc != sys::WP_OK || raw.is_null() {
         return Err(err.into_error(rc));
@@ -393,7 +388,9 @@ pub(crate) fn build_native_audio_config(cfg: &AudioConfig) -> sys::wp_audio_conf
     }
 }
 
-pub(crate) fn parse_native_audio_event(ev: *const sys::wp_transcription_event_t) -> TranscriptionEvent {
+pub(crate) fn parse_native_audio_event(
+    ev: *const sys::wp_transcription_event_t,
+) -> TranscriptionEvent {
     let e = unsafe { &*ev };
     TranscriptionEvent {
         kind: TranscriptionEventKind::from_raw(e.kind),
@@ -591,7 +588,11 @@ impl<'a, P: ProviderSpec> ChatsCollection<'a, P> {
             sys::wp_chats_list_all_with_projects(
                 self.provider.inner.raw,
                 if limit == 0 { 1_000_000 } else { limit },
-                if project_limit == 0 { 1_000 } else { project_limit },
+                if project_limit == 0 {
+                    1_000
+                } else {
+                    project_limit
+                },
                 page_size,
                 max_pages,
                 cancel.map_or(null_mut(), |c| c.raw()),
@@ -873,7 +874,9 @@ impl<'a, P: ProviderSpec + SupportsProjects> ProjectsCollection<'a, P> {
     pub fn options(&self) -> Result<ProjectOptions> {
         let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
         let mut err = ErrorGuard::new();
-        let rc = unsafe { sys::wp_projects_options(self.provider.inner.raw, &mut out, err.as_mut_ptr()) };
+        let rc = unsafe {
+            sys::wp_projects_options(self.provider.inner.raw, &mut out, err.as_mut_ptr())
+        };
         let raw = owned_out_to_string(rc, out, &err)?;
         Ok(ProjectOptions::from_json(raw))
     }
@@ -1283,9 +1286,8 @@ impl<'a> Research<'a> {
 
     pub fn cancel(&self, session_id: &str) -> Result<()> {
         let mut err = ErrorGuard::new();
-        let rc = unsafe {
-            sys::wp_research_cancel(self.raw, str_view(session_id), err.as_mut_ptr())
-        };
+        let rc =
+            unsafe { sys::wp_research_cancel(self.raw, str_view(session_id), err.as_mut_ptr()) };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }

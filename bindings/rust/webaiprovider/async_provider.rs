@@ -91,8 +91,10 @@ impl<P: ProviderSpec> AsyncWebAIProvider<P> {
     pub async fn open(&self) -> Result<()> {
         let raw = self.inner.raw;
         let reactor = self.reactor.raw();
-        submit_status(|cb, ud, err| unsafe { sys::wp_client_open_async(raw, reactor, cb, ud, err) })
-            .await?;
+        submit_status(|cb, ud, err| unsafe {
+            sys::wp_client_open_async(raw, reactor, cb, ud, err)
+        })
+        .await?;
         self.inner.events.emit("provider.opened", None, None, "{}");
         Ok(())
     }
@@ -134,7 +136,11 @@ impl<P: ProviderSpec> AsyncWebAIProvider<P> {
         Ok(AccountInfo { raw_json: json })
     }
 
-    pub async fn ask(&self, prompt: &str, selection: impl Into<ModelSelection>) -> Result<Response> {
+    pub async fn ask(
+        &self,
+        prompt: &str,
+        selection: impl Into<ModelSelection>,
+    ) -> Result<Response> {
         let opts = SendOptions::new().model(selection);
         self.chats().send(prompt, &opts).await
     }
@@ -597,7 +603,9 @@ impl<'a> AsyncModelsCollection<'a> {
     }
 
     pub async fn list(&self, force_refresh: bool) -> Result<ModelCatalog> {
-        Ok(ModelCatalog::from_json(self.list_json(force_refresh).await?))
+        Ok(ModelCatalog::from_json(
+            self.list_json(force_refresh).await?,
+        ))
     }
 }
 
@@ -684,7 +692,9 @@ impl<'a> AsyncAudio<'a> {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
         }
-        Ok(AudioLimits::from_json(crate::error::owned_str_to_string(out)))
+        Ok(AudioLimits::from_json(crate::error::owned_str_to_string(
+            out,
+        )))
     }
 
     pub fn inspect(

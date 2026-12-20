@@ -61,10 +61,7 @@ impl OperationHandle {
         send_opts.action = opts.action.to_raw();
         send_opts.target_message_id = str_view(&opts.target_message_id);
         send_opts.project_id = str_view(&opts.project_id);
-        send_opts.cancel_token = opts
-            .cancel_token
-            .as_ref()
-            .map_or(null_mut(), |c| c.raw());
+        send_opts.cancel_token = opts.cancel_token.as_ref().map_or(null_mut(), |c| c.raw());
 
         let att_inputs: Vec<sys::wp_attachment_input_t> = opts
             .attachments
@@ -129,9 +126,8 @@ impl OperationHandle {
     fn snapshot_response(&self) -> Result<Response> {
         let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
         let mut err = ErrorGuard::new();
-        let rc = unsafe {
-            sys::wp_operation_snapshot_response(self.0.raw, &mut out, err.as_mut_ptr())
-        };
+        let rc =
+            unsafe { sys::wp_operation_snapshot_response(self.0.raw, &mut out, err.as_mut_ptr()) };
         if rc != sys::WP_OK {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Err(err.into_error(rc));
@@ -249,7 +245,11 @@ impl MessageOperation {
         unsafe { sys::wp_operation_unregister_observer(self.handle.0.raw, observer_id) };
     }
 
-    pub fn poll_events(&self, from_seq: u64, max_events: u32) -> Result<(Vec<StreamEvent>, u64, bool)> {
+    pub fn poll_events(
+        &self,
+        from_seq: u64,
+        max_events: u32,
+    ) -> Result<(Vec<StreamEvent>, u64, bool)> {
         self.handle.poll_events(from_seq, max_events)
     }
 
@@ -358,9 +358,7 @@ impl Drop for AsyncMessageOperation {
             self.raw_notify_ptr = null();
         }
         if self.observer_id != 0 {
-            unsafe {
-                sys::wp_operation_unregister_observer(self.handle.0.raw, self.observer_id)
-            };
+            unsafe { sys::wp_operation_unregister_observer(self.handle.0.raw, self.observer_id) };
             self.observer_id = 0;
         }
     }
@@ -448,11 +446,7 @@ impl AsyncMessageOperation {
                 if next_seq > *from_seq {
                     *from_seq = next_seq;
                     let _ = unsafe {
-                        sys::wp_operation_ack_events(
-                            self.handle.0.raw,
-                            self.observer_id,
-                            *from_seq,
-                        )
+                        sys::wp_operation_ack_events(self.handle.0.raw, self.observer_id, *from_seq)
                     };
                 }
                 return Ok(Some(events));
@@ -470,11 +464,7 @@ impl AsyncMessageOperation {
                 if next_seq2 > *from_seq {
                     *from_seq = next_seq2;
                     let _ = unsafe {
-                        sys::wp_operation_ack_events(
-                            self.handle.0.raw,
-                            self.observer_id,
-                            *from_seq,
-                        )
+                        sys::wp_operation_ack_events(self.handle.0.raw, self.observer_id, *from_seq)
                     };
                 }
                 return Ok(Some(events2));

@@ -4,6 +4,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+
+- Formatted Rust binding crates and tests under `bindings/rust/` with default `rustfmt` rules (`cargo fmt`), with no behavioral changes.
+
 ## [3.2.6] - 2026-12-20
 
 ### Fixed

@@ -107,8 +107,8 @@ fn event_bus_and_static_provider_models() {
     assert_eq!(GeminiModels::all().len(), 3);
     assert_eq!(GrokModels::all().len(), 4);
 
-    let sel: ModelSelection = ChatGPTModels::GPT_5_6_THINKING
-        .select(ChatGPTModels::GPT_5_6_THINKING.efforts[1]);
+    let sel: ModelSelection =
+        ChatGPTModels::GPT_5_6_THINKING.select(ChatGPTModels::GPT_5_6_THINKING.efforts[1]);
     assert_eq!(sel.model.as_deref(), Some("gpt-5-6-thinking"));
     assert_eq!(sel.effort.as_deref(), Some("extended"));
     let tier: ModelSelection = Models::High.into();
@@ -160,7 +160,10 @@ fn c_backed_helpers_and_stores() {
 
     let mem = MemoryCredentialStore::new();
     mem.save(&acc).unwrap();
-    assert_eq!(mem.load(ProviderType::Grok, "acc-1").unwrap(), Some(acc.clone()));
+    assert_eq!(
+        mem.load(ProviderType::Grok, "acc-1").unwrap(),
+        Some(acc.clone())
+    );
     assert_eq!(mem.list(Some(ProviderType::Grok)).unwrap().len(), 1);
     assert!(mem.delete(ProviderType::Grok, "acc-1").unwrap());
     assert_eq!(mem.load(ProviderType::Grok, "acc-1").unwrap(), None);

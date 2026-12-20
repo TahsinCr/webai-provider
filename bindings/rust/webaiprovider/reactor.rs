@@ -56,7 +56,8 @@ impl Reactor {
     pub fn new_shared(runtime: &Runtime) -> Result<Self> {
         let mut handle: *mut sys::wp_reactor_t = null_mut();
         let mut err = ErrorGuard::new();
-        let rc = unsafe { sys::wp_reactor_create_shared(runtime.raw(), &mut handle, err.as_mut_ptr()) };
+        let rc =
+            unsafe { sys::wp_reactor_create_shared(runtime.raw(), &mut handle, err.as_mut_ptr()) };
         if rc != sys::WP_OK || handle.is_null() {
             return Err(err.into_error(rc));
         }
@@ -94,7 +95,9 @@ impl Reactor {
 
     pub fn on_socket(&self, sock: sys::wp_socket_t, events_mask: u32) -> Result<()> {
         let mut err = ErrorGuard::new();
-        let rc = unsafe { sys::wp_reactor_on_socket(self.inner.raw, sock, events_mask, err.as_mut_ptr()) };
+        let rc = unsafe {
+            sys::wp_reactor_on_socket(self.inner.raw, sock, events_mask, err.as_mut_ptr())
+        };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
         }
@@ -305,7 +308,11 @@ where
     let mut err = ErrorGuard::new();
     let rc = call(Some(bytes_trampoline), raw, err.as_mut_ptr());
     if rc != sys::WP_OK {
-        unsafe { drop(Arc::from_raw(raw as *const Mutex<FutureState<(Vec<u8>, String)>>)) };
+        unsafe {
+            drop(Arc::from_raw(
+                raw as *const Mutex<FutureState<(Vec<u8>, String)>>,
+            ))
+        };
         return ReactorFuture::ready_err(err.into_error(rc));
     }
     ReactorFuture { state }
@@ -324,7 +331,11 @@ where
     let mut err = ErrorGuard::new();
     let rc = call(Some(audio_stream_trampoline), raw, err.as_mut_ptr());
     if rc != sys::WP_OK {
-        unsafe { drop(Arc::from_raw(raw as *const Mutex<FutureState<RawAudioStreamPtr>>)) };
+        unsafe {
+            drop(Arc::from_raw(
+                raw as *const Mutex<FutureState<RawAudioStreamPtr>>,
+            ))
+        };
         return ReactorFuture::ready_err(err.into_error(rc));
     }
     ReactorFuture { state }

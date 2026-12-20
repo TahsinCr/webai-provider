@@ -153,7 +153,12 @@ impl NativeStore {
         let payload = encode_account(account);
         let mut err = ErrorGuard::new();
         let rc = unsafe {
-            sys::wp_store_save(self.0.raw, str_view(&key), str_view(&payload), err.as_mut_ptr())
+            sys::wp_store_save(
+                self.0.raw,
+                str_view(&key),
+                str_view(&payload),
+                err.as_mut_ptr(),
+            )
         };
         if rc != sys::WP_OK {
             return Err(err.into_error(rc));
@@ -164,9 +169,8 @@ impl NativeStore {
     fn load_key(&self, key: &str) -> Result<Option<StoredAccount>> {
         let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
         let mut err = ErrorGuard::new();
-        let rc = unsafe {
-            sys::wp_store_load(self.0.raw, str_view(key), &mut out, err.as_mut_ptr())
-        };
+        let rc =
+            unsafe { sys::wp_store_load(self.0.raw, str_view(key), &mut out, err.as_mut_ptr()) };
         if rc == sys::WP_ERR_REMOTE_NOT_FOUND {
             unsafe { sys::wp_owned_str_free(&mut out) };
             return Ok(None);

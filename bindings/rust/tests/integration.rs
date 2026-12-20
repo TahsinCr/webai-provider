@@ -97,8 +97,10 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String)> {
         }
         buf.extend_from_slice(&tmp[..n]);
     }
-    let body = String::from_utf8_lossy(&buf[header_end..header_end + content_len.min(buf.len() - header_end)])
-        .into_owned();
+    let body = String::from_utf8_lossy(
+        &buf[header_end..header_end + content_len.min(buf.len() - header_end)],
+    )
+    .into_owned();
     Some((first_line, body))
 }
 
@@ -327,9 +329,19 @@ fn a2_shared_reactor_48_concurrent_requests_and_streams() {
                 br#"{"models":[{"modelId":"grok-3","modelMode":"MODEL_MODE_FAST","name":"Grok 3"}]}"#,
             );
         } else if first.starts_with("POST /rest/app-chat/conversations/new") {
-            send_resp(sock, "200 OK", "application/x-ndjson", grok_ndjson.as_bytes());
+            send_resp(
+                sock,
+                "200 OK",
+                "application/x-ndjson",
+                grok_ndjson.as_bytes(),
+            );
         } else {
-            send_resp(sock, "200 OK", "application/json", br#"{"userId":"grok-u1"}"#);
+            send_resp(
+                sock,
+                "200 OK",
+                "application/json",
+                br#"{"userId":"grok-u1"}"#,
+            );
         }
     });
 
@@ -369,7 +381,9 @@ fn a2_shared_reactor_48_concurrent_requests_and_streams() {
         .map(|_| {
             let p = provider.clone();
             async move {
-                let op = p.chats().operation("hi from rust a2", &SendOptions::new())?;
+                let op = p
+                    .chats()
+                    .operation("hi from rust a2", &SendOptions::new())?;
                 op.collect().await
             }
         })
@@ -402,7 +416,9 @@ fn browser_auth_sqlite_and_login_validation() {
     .is_err());
 
     let rt = Runtime::shared().unwrap();
-    assert!(cdp_extract_cookies(&rt, ProviderType::ChatGPT, "http://127.0.0.1:1", 200, None).is_err());
+    assert!(
+        cdp_extract_cookies(&rt, ProviderType::ChatGPT, "http://127.0.0.1:1", 200, None).is_err()
+    );
     assert!(login_interactive(
         &rt,
         ProviderType::ChatGPT,

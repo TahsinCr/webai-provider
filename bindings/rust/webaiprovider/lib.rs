@@ -37,9 +37,9 @@ pub use models::{
 pub use operation::{AsyncMessageOperation, MessageOperation};
 pub use provider::{
     Account, AccountOptions, Audio, AudioStream, CancelToken, Chat, ChatGPTWebAIProvider,
-    ChatsCollection, ClaudeWebAIProvider, GeminiWebAIProvider, GrokWebAIProvider,
-    ModelsCollection, Project, ProjectsCollection, ProviderOptions, Research, Runtime,
-    SentinelRuntime, WebAIProvider,
+    ChatsCollection, ClaudeWebAIProvider, GeminiWebAIProvider, GrokWebAIProvider, ModelsCollection,
+    Project, ProjectsCollection, ProviderOptions, Research, Runtime, SentinelRuntime,
+    WebAIProvider,
 };
 pub use providers::chatgpt::ChatGPTModels;
 pub use providers::claude::ClaudeModels;
@@ -259,7 +259,8 @@ pub fn lz4_compress(src: &[u8]) -> Result<Vec<u8>> {
     let out = MaybeUninit::<sys::wp_owned_bytes_t>::zeroed();
     let mut o = unsafe { out.assume_init() };
     let mut err = error::ErrorGuard::new();
-    let rc = unsafe { sys::wp_lz4_compress(error::bytes_view(src), null(), &mut o, err.as_mut_ptr()) };
+    let rc =
+        unsafe { sys::wp_lz4_compress(error::bytes_view(src), null(), &mut o, err.as_mut_ptr()) };
     if rc != sys::WP_OK {
         unsafe { sys::wp_owned_bytes_free(&mut o) };
         return Err(err.into_error(rc));

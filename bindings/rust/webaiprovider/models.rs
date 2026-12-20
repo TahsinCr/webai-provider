@@ -333,11 +333,7 @@ pub fn extract_file_references(events_json: &str) -> Result<Vec<FileReference>> 
     let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
     let mut err = ErrorGuard::new();
     let rc = unsafe {
-        sys::wp_details_extract_file_references(
-            str_view(events_json),
-            &mut out,
-            err.as_mut_ptr(),
-        )
+        sys::wp_details_extract_file_references(str_view(events_json), &mut out, err.as_mut_ptr())
     };
     if rc != sys::WP_OK {
         unsafe { sys::wp_owned_str_free(&mut out) };

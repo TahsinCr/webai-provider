@@ -458,10 +458,17 @@ pub type wp_async_status_cb =
 pub type wp_async_str_cb =
     Option<unsafe extern "C" fn(wp_status_t, wp_str_view_t, *const wp_error_t, *mut c_void)>;
 pub type wp_async_bytes_cb = Option<
-    unsafe extern "C" fn(wp_status_t, wp_bytes_view_t, wp_str_view_t, *const wp_error_t, *mut c_void),
+    unsafe extern "C" fn(
+        wp_status_t,
+        wp_bytes_view_t,
+        wp_str_view_t,
+        *const wp_error_t,
+        *mut c_void,
+    ),
 >;
-pub type wp_async_audio_stream_cb =
-    Option<unsafe extern "C" fn(wp_status_t, *mut wp_audio_stream_t, *const wp_error_t, *mut c_void)>;
+pub type wp_async_audio_stream_cb = Option<
+    unsafe extern "C" fn(wp_status_t, *mut wp_audio_stream_t, *const wp_error_t, *mut c_void),
+>;
 
 extern "C" {
     pub fn wp_abi_version() -> u32;

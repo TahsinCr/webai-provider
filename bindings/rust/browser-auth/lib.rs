@@ -56,7 +56,10 @@ impl<T> Future for BlockingFuture<T> {
 }
 
 /// Offload inherently blocking local SQLite / OS-keyring / browser-launch work.
-fn spawn_blocking_task<T, F>(cancel_on_drop: Option<CancelToken>, f: F) -> impl Future<Output = T> + Send + 'static
+fn spawn_blocking_task<T, F>(
+    cancel_on_drop: Option<CancelToken>,
+    f: F,
+) -> impl Future<Output = T> + Send + 'static
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -661,8 +664,14 @@ impl<P: ProviderSpec> BrowserProviderExt for AsyncWebAIProvider<P> {
         timeout_ms: u32,
         headless: bool,
     ) -> Result<Self> {
-        WebAIProvider::<P>::from_login(provider, browser_selector, profile_id, timeout_ms, headless)?
-            .into_async()
+        WebAIProvider::<P>::from_login(
+            provider,
+            browser_selector,
+            profile_id,
+            timeout_ms,
+            headless,
+        )?
+        .into_async()
     }
 }
 
