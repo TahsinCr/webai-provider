@@ -151,7 +151,22 @@ fn main() {
         lib_dir.join(lib_name).display()
     );
 
+    println!("cargo:rerun-if-env-changed=WP_CORE_LIB_DIR");
+    println!("cargo:rerun-if-env-changed=WP_EXTRA_LIB_DIRS");
+
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    let mut extra_lib_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(extra) = env::var("WP_EXTRA_LIB_DIRS") {
+        let sep = if target_os == "windows" { ';' } else { ':' };
+        for raw in extra.split(sep).filter(|s| !s.trim().is_empty()) {
+            let p = PathBuf::from(raw.trim());
+            if p.exists() {
+                let canon = p.canonicalize().unwrap_or(p);
+                println!("cargo:rustc-link-search=native={}", canon.display());
+                extra_lib_dirs.push(canon);
+            }
+        }
+    }
     println!("cargo:rustc-link-lib=static=webaiprovider");
     link_yyjson_if_bundled(&lib_dir);
 
@@ -159,8 +174,20 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib=libcurl");
         println!("cargo:rustc-link-lib=dylib=lz4");
         println!("cargo:rustc-link-lib=dylib=libcrypto");
+        for search_dir in extra_lib_dirs.iter().chain(std::iter::once(&lib_dir)) {
+            if let Some(zlib) = ["libzs", "zlib", "zs", "zlibstatic"]
+                .iter()
+                .find(|name| search_dir.join(format!("{name}.lib")).is_file())
+            {
+                println!("cargo:rustc-link-lib=static={zlib}");
+                break;
+            }
+        }
         println!("cargo:rustc-link-lib=dylib=ws2_32");
         println!("cargo:rustc-link-lib=dylib=crypt32");
+        println!("cargo:rustc-link-lib=dylib=secur32");
+        println!("cargo:rustc-link-lib=dylib=iphlpapi");
+        println!("cargo:rustc-link-lib=dylib=user32");
     } else {
         println!("cargo:rustc-link-lib=dylib=curl");
         println!("cargo:rustc-link-lib=dylib=lz4");

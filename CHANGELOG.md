@@ -4,6 +4,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.7] - 2026-12-20
+
+### Fixed
+
+- Emitted `WP_EXTRA_LIB_DIRS` native search paths and Windows transitive system/static libraries (`secur32`, `iphlpapi`, `user32`, plus auto-detected `libzs`/`zlib`/`zs`/`zlibstatic`) directly from `bindings/rust/webaiprovider/build.rs`, removing the need for downstream Rust consumers to inject manual `RUSTFLAGS` on macOS and Windows.
+
 ### Changed
 
 - Formatted Rust binding crates and tests under `bindings/rust/` with default `rustfmt` rules (`cargo fmt`), with no behavioral changes.
