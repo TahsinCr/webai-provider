@@ -4,6 +4,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.6] - 2026-12-20
+
+### Fixed
+
+- Sent `temporary_chat_requests_personalization: false` only when creating a new ChatGPT temporary chat (`is_temp && chat_id.empty()`) in `ChatGPTProviderEngine::send_stream_async`, fixing `HTTP 422` (`value_error: temporary_chat_requests_personalization can only be set when creating a temporary chat`) on the 2nd and subsequent messages in temporary chats.
+
 ## [3.2.5] - 2026-12-20
 
 ### Fixed

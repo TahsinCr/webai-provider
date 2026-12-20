@@ -811,7 +811,8 @@ async::Task<wp_status_t> ChatGPTProviderEngine::send_stream_async(
     if (!effort.empty()) jb.obj_add_str(root, "thinking_effort", effort);
     jb.obj_add_i64(root, "timezone_offset_min", 0);
     jb.obj_add_bool(root, "history_and_training_disabled", is_temp);
-    if (is_temp) {
+    if (is_temp && chat_id.empty()) {
+        // ChatGPT rejects temporary_chat_requests_personalization on follow-up turns (HTTP 422).
         jb.obj_add_bool(root, "temporary_chat_requests_personalization", false);
     }
     jb.obj_add_bool(root, "force_paragen", false);
