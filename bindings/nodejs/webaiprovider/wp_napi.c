@@ -332,10 +332,29 @@ struct wp_uv_reactor {
     napi_ref async_resource_ref;
     napi_async_context async_ctx;
     int open_handles;
+    int active_ops;
     bool closing;
     bool destroyed;
     send_stream_req_t *active_streams;
 };
+
+static void uv_reactor_op_begin(wp_uv_reactor_t *ctx) {
+    if (!ctx || ctx->closing) return;
+    ctx->active_ops += 1;
+    if (ctx->active_ops == 1) {
+        uv_ref((uv_handle_t *)&ctx->wakeup_async);
+    }
+}
+
+static void uv_reactor_op_end(wp_uv_reactor_t *ctx) {
+    if (!ctx || ctx->closing) return;
+    if (ctx->active_ops > 0) {
+        ctx->active_ops -= 1;
+        if (ctx->active_ops == 0) {
+            uv_unref((uv_handle_t *)&ctx->wakeup_async);
+        }
+    }
+}
 
 static void uv_reactor_handle_closed(wp_uv_reactor_t *ctx) {
     if (!ctx) return;
@@ -2102,10 +2121,15 @@ typedef struct {
     wp_cstr_buf_t s3;
     uint8_t *in_bytes;
     size_t in_bytes_len;
+    bool op_counted;
 } client_async_req_t;
 
 static void free_client_async_req(client_async_req_t *r) {
     if (!r) return;
+    if (r->op_counted) {
+        uv_reactor_op_end(r->uvr);
+        r->op_counted = false;
+    }
     free(r->s1.data);
     free(r->s2.data);
     free(r->s3.data);
@@ -2334,6 +2358,8 @@ static napi_value js_client_async_call(napi_env env, napi_callback_info info) {
     }
 
     wp_reactor_t *reactor = uvr->reactor;
+    uv_reactor_op_begin(r->uvr);
+    r->op_counted = true;
     switch (op) {
         case ASYNC_OPEN:
             rc = wp_client_open_async(w->handle, reactor, on_client_async_status, r, &err);
