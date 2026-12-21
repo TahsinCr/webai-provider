@@ -1588,6 +1588,10 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_project_attachments_async(
     wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", std::move(path), auth_headers(), cookies_, {}, true, nullptr, resp, nullptr, err
     );
+    if (rc == WP_ERR_REMOTE_NOT_FOUND) {
+        if (err) wp_error_reset(err);
+        co_return co_await get_project_async(std::move(project_id), out_json, err);
+    }
     if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
     co_return WP_OK;
