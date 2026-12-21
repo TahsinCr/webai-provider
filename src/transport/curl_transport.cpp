@@ -20,6 +20,7 @@
 #include "error.hpp"
 #include "handles.hpp"
 #include "timing.hpp"
+#include "transport/tap_recorder.hpp"
 
 #ifndef WP_HAS_CURL_IMPERSONATE
 #  define WP_HAS_CURL_IMPERSONATE 0
@@ -851,6 +852,20 @@ async::Task<wp_status_t> transport_send_async(
     TransferState st;
     std::shared_ptr<concurrency::CancelTokenState> cancel_state =
         cancel_token ? cancel_token->state : nullptr;
+    TapRecorder *tap = active_tap_recorder();
+    std::string tap_method, tap_url, tap_ct;
+    std::vector<uint8_t> tap_req_body;
+    if (tap != nullptr) {
+        tap_method = prepared.method;
+        tap_url = prepared.url;
+        tap_req_body = prepared.body;
+        for (const auto &[k, v] : prepared.headers) {
+            if (iequals_ascii(k, "content-type")) {
+                tap_ct = v;
+                break;
+            }
+        }
+    }
     wp_status_t rc = co_await execute_curl_transfer_async(
         transport,
         std::move(prepared),
@@ -864,6 +879,19 @@ async::Task<wp_status_t> transport_send_async(
         out_timing,
         err
     );
+    if (tap != nullptr && st.status_code > 0) {
+        tap->record_http(
+            tap_method,
+            tap_url,
+            tap_ct,
+            tap_req_body.empty() ? nullptr : tap_req_body.data(),
+            tap_req_body.size(),
+            st.status_code,
+            st.headers,
+            st.body.empty() ? nullptr : st.body.data(),
+            st.body.size()
+        );
+    }
     if (rc != WP_OK) co_return rc;
 
     out_resp->status_code = st.status_code;
@@ -924,19 +952,100 @@ async::Task<wp_status_t> transport_stream_async(
     TransferState st;
     std::shared_ptr<concurrency::CancelTokenState> cancel_state =
         cancel_token ? cancel_token->state : nullptr;
-    co_return co_await execute_curl_transfer_async(
+    TapRecorder *tap = active_tap_recorder();
+    if (tap == nullptr) {
+        co_return co_await execute_curl_transfer_async(
+            transport,
+            std::move(prepared),
+            /*is_stream=*/true,
+            std::move(cancel_state),
+            on_head,
+            on_chunk,
+            bp,
+            userdata,
+            st,
+            out_timing,
+            err
+        );
+    }
+
+    struct StreamTapCtx {
+        wp_http_head_cb orig_head;
+        wp_http_chunk_cb orig_chunk;
+        void *orig_ud;
+        std::chrono::steady_clock::time_point last_ts;
+        std::vector<std::pair<uint32_t, std::string>> chunks;
+    };
+    StreamTapCtx tap_ctx{on_head, on_chunk, userdata, std::chrono::steady_clock::now(), {}};
+    std::string tap_method = prepared.method;
+    std::string tap_url = prepared.url;
+    std::string tap_ct;
+    for (const auto &[k, v] : prepared.headers) {
+        if (iequals_ascii(k, "content-type")) {
+            tap_ct = v;
+            break;
+        }
+    }
+    std::vector<uint8_t> tap_req_body = prepared.body;
+
+    auto head_wrap = [](const wp_http_head_t *head, void *ud) -> int {
+        auto *ctx = static_cast<StreamTapCtx *>(ud);
+        return ctx->orig_head ? ctx->orig_head(head, ctx->orig_ud) : 0;
+    };
+    auto chunk_wrap = [](wp_bytes_view_t chunk, void *ud) -> int {
+        auto *ctx = static_cast<StreamTapCtx *>(ud);
+        auto now = std::chrono::steady_clock::now();
+        uint32_t delay = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - ctx->last_ts).count()
+        );
+        ctx->last_ts = now;
+        if (chunk.data != nullptr && chunk.len > 0) {
+            ctx->chunks.emplace_back(
+                delay, std::string(reinterpret_cast<const char *>(chunk.data), chunk.len)
+            );
+        }
+        return ctx->orig_chunk ? ctx->orig_chunk(chunk, ctx->orig_ud) : 0;
+    };
+    wp_status_t rc = co_await execute_curl_transfer_async(
         transport,
         std::move(prepared),
         /*is_stream=*/true,
         std::move(cancel_state),
-        on_head,
-        on_chunk,
+        on_head ? head_wrap : nullptr,
+        chunk_wrap,
         bp,
-        userdata,
+        &tap_ctx,
         st,
         out_timing,
         err
     );
+    if (st.status_code > 0) {
+        if (!tap_ctx.chunks.empty()) {
+            tap->record_http_stream(
+                tap_method,
+                tap_url,
+                tap_ct,
+                tap_req_body.empty() ? nullptr : tap_req_body.data(),
+                tap_req_body.size(),
+                st.status_code,
+                st.headers,
+                tap_ctx.chunks
+            );
+        } else {
+            tap->record_http(
+                tap_method,
+                tap_url,
+                tap_ct,
+                tap_req_body.empty() ? nullptr : tap_req_body.data(),
+                tap_req_body.size(),
+                st.status_code,
+                st.headers,
+                st.body.empty() ? nullptr : st.body.data(),
+                st.body.size()
+            );
+        }
+    }
+    co_return rc;
 }
 
 }  // namespace wp::core::transport

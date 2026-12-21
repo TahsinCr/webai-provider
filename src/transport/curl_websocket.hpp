@@ -25,6 +25,7 @@ struct wp_ws {
     bool closed = false;
     bool use_raw_rfc6455 = false;
     std::vector<uint8_t> raw_rx_buf;
+    uint64_t tap_ws_id = 0;
 };
 
 namespace wp::core::transport {

@@ -22,6 +22,7 @@
 #include "error.hpp"
 #include "transport/curl_transport.hpp"
 #include "transport/network_policy.hpp"
+#include "transport/tap_recorder.hpp"
 
 #ifndef WP_HAS_CURL_WEBSOCKETS
 #  define WP_HAS_CURL_WEBSOCKETS 0
@@ -439,6 +440,17 @@ async::Task<wp_status_t> raw_ws_recv_message_async(
     }
 
     if (out_flags != nullptr) *out_flags = mapped_flags;
+    if (ws->tap_ws_id != 0) {
+        if (TapRecorder *tap = active_tap_recorder()) {
+            tap->record_ws_frame(
+                ws->tap_ws_id,
+                /*inbound=*/true,
+                mapped_flags,
+                accum.empty() ? nullptr : accum.data(),
+                accum.size()
+            );
+        }
+    }
     if (accum.empty()) co_return WP_OK;
     co_return ws->allocator.make_owned_bytes(accum.data(), accum.size(), out_payload, err);
 }
@@ -598,6 +610,10 @@ async::Task<wp_status_t> ws_connect_async(
         co_return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to allocate wp_ws_t");
     }
     try {
+        uint64_t tap_id = 0;
+        if (TapRecorder *tap = active_tap_recorder()) {
+            tap_id = tap->begin_ws_session(url);
+        }
         *out_ws = new (raw) wp_ws{
             alloc,
             nullptr,
@@ -608,6 +624,7 @@ async::Task<wp_status_t> ws_connect_async(
             false,
             use_raw,
             std::move(initial_rx),
+            tap_id,
         };
     } catch (...) {
         reactor->release_kept_easy(easy, /*cleanup_easy=*/true);
@@ -635,6 +652,17 @@ async::Task<wp_status_t> ws_send_async(
         co_return wp::core::set_error(err, WP_ERR_INVALID_STATE, "No active reactor bound to WebSocket coroutine");
     }
 
+    if (ws->tap_ws_id != 0) {
+        if (TapRecorder *tap = active_tap_recorder()) {
+            tap->record_ws_frame(
+                ws->tap_ws_id,
+                /*inbound=*/false,
+                flags,
+                payload.empty() ? nullptr : payload.data(),
+                payload.size()
+            );
+        }
+    }
     if (ws->use_raw_rfc6455) {
         co_return co_await raw_ws_send_frame_async(
             *reactor, ws, std::move(payload), flags, std::move(cancel), err
@@ -783,6 +811,17 @@ async::Task<wp_status_t> ws_recv_async(
     }
 
     if (out_flags != nullptr) *out_flags = mapped_flags;
+    if (ws->tap_ws_id != 0) {
+        if (TapRecorder *tap = active_tap_recorder()) {
+            tap->record_ws_frame(
+                ws->tap_ws_id,
+                /*inbound=*/true,
+                mapped_flags,
+                accum.empty() ? nullptr : accum.data(),
+                accum.size()
+            );
+        }
+    }
     if (accum.empty()) co_return WP_OK;
     co_return ws->allocator.make_owned_bytes(accum.data(), accum.size(), out_payload, err);
 #endif
@@ -884,11 +923,23 @@ wp_status_t wp_ws_close(wp_ws_t *ws, wp_error_t *err) {
 #endif
     }
     ws->closed = true;
+    if (ws->tap_ws_id != 0) {
+        if (wp::core::transport::TapRecorder *tap = wp::core::transport::active_tap_recorder()) {
+            tap->end_ws_session(ws->tap_ws_id);
+        }
+        ws->tap_ws_id = 0;
+    }
     return WP_OK;
 }
 
 void wp_ws_destroy(wp_ws_t *ws) {
     if (ws == nullptr) return;
+    if (ws->tap_ws_id != 0) {
+        if (wp::core::transport::TapRecorder *tap = wp::core::transport::active_tap_recorder()) {
+            tap->end_ws_session(ws->tap_ws_id);
+        }
+        ws->tap_ws_id = 0;
+    }
     if (ws->easy != nullptr) {
         if (ws->owned_multi != nullptr) {
             curl_multi_remove_handle(ws->owned_multi, ws->easy);
