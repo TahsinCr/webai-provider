@@ -10,6 +10,7 @@ option(WP_BUILD_SHARED "Build shared library libwebaiprovider" ON)
 option(WP_BUILD_STATIC "Build static library libwebaiprovider" ON)
 option(WP_BUILD_TESTS "Build native C/C++ test binaries" ON)
 option(WP_BUILD_BENCHMARKS "Build native C99 benchmark suite" ON)
+option(WP_BUILD_LIVE_TOOLS "Build native live test & VCR replay tools" ON)
 option(WP_BUILD_ADDONS "Build optional desktop addon targets" OFF)
 option(WP_ENABLE_SANITIZERS "Enable ASan and UBSan on supported compilers" OFF)
 option(WP_ALLOW_FETCH_DEPS "Allow FetchContent fallback when optional deps are missing" OFF)
@@ -58,6 +59,7 @@ set(WP_CORE_CXX_SOURCES
     src/json/json.cpp
     src/transport/retry.cpp
     src/transport/network_policy.cpp
+    src/transport/tap_recorder.cpp
     src/transport/curl_transport.cpp
     src/transport/curl_websocket.cpp
     src/providers/common.cpp
@@ -346,4 +348,70 @@ if(WP_BUILD_BENCHMARKS AND WP_BUILD_STATIC)
     if(WP_BUILD_TESTS)
         add_test(NAME native_benchmarks_smoke COMMAND wp_benchmarks --quick)
     endif()
+endif()
+
+if(WP_BUILD_LIVE_TOOLS AND WP_BUILD_STATIC)
+    find_package(Threads REQUIRED)
+    set(WP_LIVE_COMMON_SOURCES
+        tools/live_tests/common/credentials.cpp
+        tools/live_tests/common/journal.cpp
+        tools/live_tests/common/report.cpp
+    )
+
+    add_executable(wp_live_tests
+        ${WP_LIVE_COMMON_SOURCES}
+        tools/live_tests/c_live_runner/scenarios.cpp
+        tools/live_tests/c_live_runner/main.cpp
+    )
+    target_include_directories(wp_live_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/live_tests/common
+    )
+    target_compile_definitions(wp_live_tests PRIVATE
+        WP_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    wp_apply_target_flags(wp_live_tests)
+    target_link_libraries(wp_live_tests PRIVATE
+        webaiprovider_static
+        wp::yyjson
+        wp::crypto
+        Threads::Threads
+    )
+    if(WP_BUILD_ADDONS AND TARGET webaiprovider_browser_auth_static)
+        target_compile_definitions(wp_live_tests PRIVATE WP_HAS_BROWSER_AUTH=1)
+        target_link_libraries(wp_live_tests PRIVATE webaiprovider_browser_auth_static)
+    endif()
+
+    add_executable(wp_replay_server
+        tools/live_tests/replay_server/matcher.cpp
+        tools/live_tests/replay_server/http_ws_server.cpp
+        tools/live_tests/replay_server/main.cpp
+    )
+    target_include_directories(wp_replay_server PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/live_tests/common
+    )
+    wp_apply_target_flags(wp_replay_server)
+    target_link_libraries(wp_replay_server PRIVATE
+        webaiprovider_static
+        wp::yyjson
+        wp::crypto
+        Threads::Threads
+    )
+
+    add_executable(wp_api_parity_c
+        tools/live_tests/parity/c_parity/main.cpp
+        tools/live_tests/common/credentials.cpp
+    )
+    target_include_directories(wp_api_parity_c PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/live_tests/common
+    )
+    wp_apply_target_flags(wp_api_parity_c)
+    target_link_libraries(wp_api_parity_c PRIVATE
+        webaiprovider_static
+        wp::yyjson
+        wp::crypto
+        Threads::Threads
+    )
 endif()

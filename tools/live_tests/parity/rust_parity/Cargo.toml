@@ -1,0 +1,10 @@
+[package]
+name = "webai-parity-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+webai-provider = { path = "../../../../bindings/rust/webaiprovider" }

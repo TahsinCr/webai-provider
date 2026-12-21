@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Stage 2 Python full-path parity runner against wp_replay_server (0 remote requests)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "bindings" / "python"))
+
+from webaiprovider import _core  # noqa: E402
+
+
+def _dummy_cookie(provider: str) -> dict[str, str]:
+    return {
+        "chatgpt": {"__Secure-next-auth.session-token": "parity_dummy_cookie"},
+        "claude": {"sessionKey": "sk-ant-parity-dummy"},
+        "gemini": {"__Secure-1PSID": "parity_dummy_psid"},
+        "grok": {"sso": "parity_dummy_sso"},
+    }.get(provider, {"__Secure-next-auth.session-token": "parity_dummy_cookie"})
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--origin", required=True)
+    parser.add_argument("--provider", default="chatgpt")
+    args = parser.parse_args()
+
+    checks: list[dict[str, object]] = []
+    passed = 0
+    failed = 0
+
+    def rec(name: str, ok: bool, t0: float, note: str = "") -> None:
+        nonlocal passed, failed
+        ms = int((time.monotonic() - t0) * 1000)
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+        entry: dict[str, object] = {"name": name, "ok": ok, "ms": ms}
+        if note:
+            entry["note"] = note
+        checks.append(entry)
+
+    rt = _core.Runtime()
+    acc = _core.Account(rt, args.provider, _dummy_cookie(args.provider), id="parity", name="parity")
+    cli = _core.Client(
+        rt, acc, origin_override=args.origin, allow_private_ips=True, verify_tls=False
+    )
+
+    t0 = time.monotonic()
+    try:
+        cli.open()
+        rec("client.open", bool(cli.capabilities()), t0)
+    except Exception as exc:
+        rec("client.open", False, t0, str(exc))
+        print(json.dumps({"binding": "python", "provider": args.provider, "passed": passed, "failed": failed, "checks": checks}))
+        return 1
+
+    t1 = time.monotonic()
+    try:
+        models_raw = cli.models_list(False)
+        rec("models.list", len(models_raw) > 2, t1)
+    except Exception as exc:
+        rec("models.list", False, t1, str(exc))
+
+    t2 = time.monotonic()
+    try:
+        cli.chats_list_page("", 10)
+        rec("chats.list", True, t2)
+    except Exception as exc:
+        rec("chats.list", False, t2, str(exc))
+
+    if args.provider == "chatgpt":
+        t3 = time.monotonic()
+        try:
+            raw = cli.projects_attachments_list("proj_fb")
+            ok = "file_fb_1" in raw
+            rec("projects.att_404_fallback", ok, t3, "" if ok else "missing file_fb_1")
+        except Exception as exc:
+            rec("projects.att_404_fallback", False, t3, str(exc))
+
+    t4 = time.monotonic()
+    try:
+        cli.projects_get("fault_404")
+        rec("errors.not_found", False, t4, "expected not found error")
+    except Exception as exc:
+        msg = f"{type(exc).__name__}: {exc}".lower()
+        ok = "not found" in msg or "notfound" in msg or "404" in msg
+        rec("errors.not_found", ok, t4, "" if ok else msg)
+
+    cli.close()
+    rec("client.close", True, time.monotonic())
+    print(json.dumps({"binding": "python", "provider": args.provider, "passed": passed, "failed": failed, "checks": checks}))
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
