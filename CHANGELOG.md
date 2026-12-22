@@ -6,10 +6,6 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [3.3.0] - 2026-12-22
 
-### Breaking Changes
-
-- **C99 ABI bumped to `3.0.0` (`0x30000`, `libwebaiprovider.so.3`):** Existing native C binaries linked against `libwebaiprovider.so.2` are not ABI-compatible and must be recompiled against the `3.0.0` headers. Rather than introducing duplicate `v2` structs, `wp_audio_config_t` and `wp_transcription_event_t` now carry `uint32_t struct_size` plus the new lifecycle/timing fields; callers must initialize `wp_audio_config_t` via `wp_audio_config_init()`. Python, Rust, and Node.js SDK consumers pick up the updated ABI through their rebuilt packages. `libwebaiprovider_browser_auth.so.2` is unchanged.
-
 ### Added
 
 - Expanded C99 ABI (`3.0.0` / `0x30000`, `libwebaiprovider.so.3`) with `uint32_t struct_size` on `wp_audio_config_t` and `wp_transcription_event_t` (single clean struct layout without duplicate `v2` types), `wp_audio_config_init`, `wp_audio_limits_for_provider`, `wp_audio_validate_for_provider`, and `wp_audio_validate` (`include/webaiprovider/{abi,types,webaiprovider}.h`, `src/client.cpp`).
@@ -30,7 +26,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
-- Bumped package versions to `3.3.0` and C ABI major version to `3.0.0` (`libwebaiprovider.so.3`; `libwebaiprovider_browser_auth.so.2` unchanged).
+- Bumped package versions to `3.3.0` and C99 ABI major version to `3.0.0` (`0x30000`, `libwebaiprovider.so.3`; `libwebaiprovider_browser_auth.so.2` unchanged). Existing native C binaries linked against `libwebaiprovider.so.2` must be recompiled against the `3.0.0` headers and initialize `wp_audio_config_t` via `wp_audio_config_init()` (no duplicate `v2` structs; Python, Rust, and Node.js SDK consumers pick this up through their rebuilt packages).
 - Updated `tools/live_tests/README.md`, `tools/live_tests/parity/scenarios_spec.md`, `CMakeLists.txt`, and `.gitignore` for the native C++20 `wp_live_tests` / `wp_replay_server` / `wp_api_parity_c` targets and ignored local `./data/recordings/` tapes.
 - Updated `run_live_tests.sh` to support `--stage live|replay|all`, `--provider`, `--binding`, `--scenario`, `--account`, `--browser`, `--all-models`, `--deep-research`, `--no-record`, `--no-faults`, `--recover`, `--clean-recordings`, and `--with-offline`.
 
