@@ -680,10 +680,11 @@ wp_status_t GeminiProviderEngine::parse_otAQ7b_catalog(
         gm.capacity = capacity;
         gm.capacity_slot = capacity_slot;
         gm.default_thinking = pe.implicit_code;
+        gm.default_effort = pe.default_effort;
         if (!gm.default_thinking.has_value() && !pe.efforts.empty()) {
             gm.default_thinking = pe.efforts.front().second;
+            if (gm.default_effort.empty()) gm.default_effort = pe.efforts.front().first;
         }
-        gm.default_effort = pe.default_effort;
         gm.efforts = pe.efforts;
         gm.description = std::string(
             json::JsonDoc::as_str(arr_idx(row, 12))

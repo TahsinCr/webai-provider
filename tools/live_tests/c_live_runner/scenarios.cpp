@@ -376,6 +376,7 @@ ProviderRunOutcome run_provider_live(
 
     // 1. Models
     std::string first_model_id;
+    std::string first_model_effort;
     std::string alt_model_id;
     if (wants_scenario(opts, "models") && has_cap(WP_CAP_MODELS)) {
         wp::core::transport::TapScenarioScope sc("models");
@@ -426,6 +427,24 @@ ProviderRunOutcome run_provider_live(
                             if (first_model_id.empty() || first_is_auto) {
                                 first_model_id.assign(*id);
                                 first_is_auto = false;
+                                first_model_effort.clear();
+                                yyjson_val *effs = yyjson_obj_get(m, "thinking_efforts");
+                                if (!yyjson_is_arr(effs)) effs = yyjson_obj_get(m, "efforts");
+                                if (yyjson_is_arr(effs)) {
+                                    size_t ei = 0, em = yyjson_arr_size(effs);
+                                    yyjson_val *ev = nullptr;
+                                    yyjson_arr_foreach(effs, ei, em, ev) {
+                                        std::string_view eid;
+                                        if (auto s = wp::core::json::JsonDoc::as_str(ev)) eid = *s;
+                                        else if (yyjson_is_obj(ev)) {
+                                            if (auto s = wp::core::json::JsonDoc::as_str(yyjson_obj_get(ev, "id"))) eid = *s;
+                                        }
+                                        if (eid == "standard" || eid == "low") {
+                                            first_model_effort.assign(eid);
+                                            break;
+                                        }
+                                    }
+                                }
                             } else if (alt_model_id.empty() && *id != first_model_id) {
                                 alt_model_id.assign(*id);
                                 break;
@@ -492,6 +511,7 @@ ProviderRunOutcome run_provider_live(
             sopts.prompt = sv("Reply with exactly TEMP_OK");
             sopts.temporary = 1;
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             if (rc == WP_OK && cap.got_terminal) {
@@ -510,6 +530,7 @@ ProviderRunOutcome run_provider_live(
             wp_chat_send_options_init(&sopts);
             sopts.prompt = sv(prompt_text);
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             if (!cap.chat_id.empty()) {
@@ -550,6 +571,7 @@ ProviderRunOutcome run_provider_live(
             sopts.chat_id = sv(live_chat_id);
             sopts.prompt = sv(follow_prompt);
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             if (!cap.last_message_id.empty()) last_msg_id = cap.last_message_id;
@@ -569,6 +591,7 @@ ProviderRunOutcome run_provider_live(
             sopts.action = WP_ACTION_RETRY;
             sopts.target_message_id = sv(last_msg_id);
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             if (!cap.last_message_id.empty()) last_msg_id = cap.last_message_id;
@@ -585,6 +608,7 @@ ProviderRunOutcome run_provider_live(
             sopts.target_message_id = sv(last_msg_id);
             sopts.prompt = sv(edited_prompt);
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             if (!cap.last_message_id.empty()) last_msg_id = cap.last_message_id;
@@ -625,6 +649,7 @@ ProviderRunOutcome run_provider_live(
             sopts.temporary = 1;
             sopts.tool = WP_TOOL_WEB_SEARCH;
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             report.push({"live", "core", "sync", provider, "tools", "tool.web_search", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
@@ -639,6 +664,7 @@ ProviderRunOutcome run_provider_live(
             sopts.temporary = 1;
             sopts.tool = WP_TOOL_IMAGE_GENERATION;
             if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            if (!first_model_effort.empty()) sopts.effort = sv(first_model_effort);
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             report.push({"live", "core", "sync", provider, "tools", "tool.image_gen", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
