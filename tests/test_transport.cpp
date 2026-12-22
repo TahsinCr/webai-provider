@@ -600,6 +600,17 @@ void test_custom_transport_vtable() {
     assert(mctx.calls == 1);
 }
 
+void test_http_501_maps_to_unsupported() {
+    wp_error_t err{};
+    wp_error_init(&err);
+    wp_status_t st = wp::core::transport::check_http_status(
+        501, {}, "grok", nullptr, &err
+    );
+    assert(st == WP_ERR_UNSUPPORTED_OPERATION);
+    assert(err.http_status == 501);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
@@ -608,6 +619,7 @@ int main() {
     test_policies_errors_rate_limit_and_ssrf(srv);
     test_websocket_retry_after_and_lz4(srv);
     test_custom_transport_vtable();
+    test_http_501_maps_to_unsupported();
     std::cout << "All native HTTP/2, WebSocket, yyjson, lz4, and policy tests passed." << std::endl;
     return 0;
 }

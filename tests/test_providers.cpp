@@ -1245,12 +1245,87 @@ void test_shared_reactor_async_and_operation(const wp::Runtime &rt) {
     wp_error_reset(&err);
 }
 
+void test_claude_retry_content_blocks_and_http_501(wp::Runtime &rt) {
+    std::string captured_retry_body;
+    LoopbackServer srv([&](const MockRequest &req) -> MockResponse {
+        if (req.method == "GET" && req.path == "/api/bootstrap") {
+            return {
+                200,
+                "application/json",
+                R"({"account":{"memberships":[{"organization":{"uuid":"org-retry-1","capabilities":["chat"]}}]}})"
+            };
+        }
+        if (req.path.find("/chat_conversations/cid-retry-1") != std::string::npos &&
+            req.method == "GET") {
+            return {
+                200,
+                "application/json",
+                R"({"uuid":"cid-retry-1","chat_messages":[{"uuid":"u1","sender":"human","text":"","parent_message_uuid":"00000000-0000-4000-8000-000000000000","content":[{"type":"text","text":"hello retry"}]},{"uuid":"a1","sender":"assistant","text":"","parent_message_uuid":"u1","content":[{"type":"text","text":"old answer"}]}]})"
+            };
+        }
+        if (req.path.find("/chat_conversations/cid-retry-1/completion") != std::string::npos &&
+            req.method == "POST") {
+            captured_retry_body = req.body;
+            return {
+                200,
+                "text/event-stream",
+                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"uuid\":\"a2\"}}\n\n"
+                "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"retried!\"}}\n\n"
+                "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            };
+        }
+        if (req.path.find("/projects/proj-501") != std::string::npos) {
+            return {501, "application/json", R"({"error":"not_implemented"})"};
+        }
+        return {404, "application/json", R"({"error":"not found"})"};
+    });
+
+    auto acc = wp::Account::from_cookies(
+                   rt, WP_PROVIDER_CLAUDE, {{"sessionKey", "sk-ant-retry-test"}}
+    )
+                   .value();
+    std::string origin = srv.base_url();
+    wp_client_options_t opts = make_loopback_opts(origin);
+    auto cli = wp::ClaudeWebAIProvider::create(rt, acc, &opts).value();
+    assert(cli.open().has_value());
+
+    wp_chat_send_options_t sopts{};
+    wp_chat_send_options_init(&sopts);
+    sopts.chat_id = wp_str_view_t{"cid-retry-1", 11};
+    sopts.action = WP_ACTION_RETRY;
+    sopts.target_message_id = wp_str_view_t{"a1", 2};
+    std::string got;
+    auto cb = [](const wp_stream_event_t *ev, void *ud) -> int {
+        if (ev->kind == WP_EVENT_OUTPUT_DELTA && ev->text.data && ev->text.len > 0) {
+            static_cast<std::string *>(ud)->append(ev->text.data, ev->text.len);
+        }
+        return 0;
+    };
+    wp_error_t err{};
+    wp_error_init(&err);
+    assert(wp_chats_send_stream(cli.raw(), &sopts, cb, &got, nullptr, &err) == WP_OK);
+    assert(captured_retry_body.find("\"prompt\":\"hello retry\"") != std::string::npos);
+    assert(got == "retried!");
+
+    wp_owned_str_t p501{};
+    assert(
+        wp_projects_get(cli.raw(), wp_str_view_t{"proj-501", 8}, &p501, &err) ==
+        WP_ERR_UNSUPPORTED_OPERATION
+    );
+    wp_owned_str_free(&p501);
+    wp_error_reset(&err);
+    assert(cli.close().has_value());
+}
+
 }  // namespace
 
 int main() {
     auto rt = wp::Runtime::create().value();
     test_chatgpt_provider(rt);
     test_claude_provider(rt);
+    test_claude_retry_content_blocks_and_http_501(rt);
     test_gemini_provider(rt);
     test_grok_provider(rt);
     test_shared_reactor_async_and_operation(rt);
