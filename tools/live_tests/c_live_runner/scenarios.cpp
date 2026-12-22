@@ -949,6 +949,7 @@ ProviderRunOutcome run_provider_live(
         if (!wav.empty() && gate.tick("audio.transcribe", gerr)) {
             auto t1 = std::chrono::steady_clock::now();
             wp_audio_config_t acfg{};
+            wp_audio_config_init(&acfg);
             acfg.format = WP_AUDIO_WAV;
             acfg.sample_rate_hz = 16000;
             acfg.channels = 1;
@@ -963,6 +964,7 @@ ProviderRunOutcome run_provider_live(
         if (!wav.empty() && gate.tick("audio.transcribe_stream", gerr)) {
             auto t1s = std::chrono::steady_clock::now();
             wp_audio_config_t acfg{};
+            wp_audio_config_init(&acfg);
             acfg.format = WP_AUDIO_WAV;
             acfg.sample_rate_hz = 16000;
             acfg.channels = 1;
@@ -977,6 +979,7 @@ ProviderRunOutcome run_provider_live(
         if (gate.tick("audio.stream", gerr)) {
             auto t2 = std::chrono::steady_clock::now();
             wp_audio_config_t acfg{};
+            wp_audio_config_init(&acfg);
             acfg.format = WP_AUDIO_PCM16;
             acfg.sample_rate_hz = 16000;
             acfg.channels = 1;
@@ -986,12 +989,19 @@ ProviderRunOutcome run_provider_live(
             wp_status_t rc = wp_audio_open_stream(client, &acfg, on_audio_event, &ev_count, nullptr, &stream, &werr);
             if (rc == WP_OK && stream != nullptr) {
                 std::vector<uint8_t> pcm(960, 0);
+                wp_status_t push_rc = WP_OK;
                 for (int i = 0; i < 4; ++i) {
-                    (void)wp_audio_stream_push(stream, pcm.data(), pcm.size(), nullptr);
+                    push_rc = wp_audio_stream_push(stream, pcm.data(), pcm.size(), &werr);
+                    if (push_rc != WP_OK) break;
                 }
-                wp_owned_str_t fin{};
-                rc = wp_audio_stream_finish(stream, &fin, &werr);
-                wp_owned_str_free(&fin);
+                if (push_rc != WP_OK) {
+                    rc = push_rc;
+                    (void)wp_audio_stream_cancel(stream, nullptr);
+                } else {
+                    wp_owned_str_t fin{};
+                    rc = wp_audio_stream_finish(stream, &fin, &werr);
+                    wp_owned_str_free(&fin);
+                }
                 wp_audio_stream_destroy(stream);
             }
             report.push({"live", "core", "sync", provider, "audio", "audio.session", classify_status(rc), elapsed_ms(t2), rc == WP_OK ? ("events=" + std::to_string(ev_count)) : extract_err_note(rc, werr)});
@@ -1000,6 +1010,7 @@ ProviderRunOutcome run_provider_live(
         if (gate.tick("audio.cancel", gerr)) {
             auto t3 = std::chrono::steady_clock::now();
             wp_audio_config_t acfg{};
+            wp_audio_config_init(&acfg);
             acfg.format = WP_AUDIO_PCM16;
             acfg.sample_rate_hz = 16000;
             acfg.channels = 1;
@@ -1009,66 +1020,16 @@ ProviderRunOutcome run_provider_live(
             wp_status_t rc = wp_audio_open_stream(client, &acfg, on_audio_event, &ev_count, nullptr, &stream, &werr);
             if (rc == WP_OK && stream != nullptr) {
                 std::vector<uint8_t> pcm(960, 0);
-                (void)wp_audio_stream_push(stream, pcm.data(), pcm.size(), nullptr);
-                rc = wp_audio_stream_cancel(stream, &werr);
+                wp_status_t push_rc = wp_audio_stream_push(stream, pcm.data(), pcm.size(), &werr);
+                if (push_rc != WP_OK) {
+                    rc = push_rc;
+                    (void)wp_audio_stream_cancel(stream, nullptr);
+                } else {
+                    rc = wp_audio_stream_cancel(stream, &werr);
+                }
                 wp_audio_stream_destroy(stream);
             }
             report.push({"live", "core", "sync", provider, "audio", "audio.session_cancel", classify_status(rc), elapsed_ms(t3), rc == WP_OK ? "cancelled" : extract_err_note(rc, werr)});
-        }
-
-        if (opts.probe_audio_limits && provider == "chatgpt" && gate.tick("audio.probe_limits", gerr)) {
-            struct ProbeState {
-                std::atomic<int64_t> expires_at_ms{-1};
-                std::atomic<bool> saw_server_stop{false};
-                std::atomic<bool> saw_expired{false};
-                std::atomic<bool> saw_disconnected{false};
-                std::atomic<size_t> events{0};
-            } pstate;
-            auto on_probe = [](const wp_transcription_event_t *ev, void *ud) {
-                if (ev == nullptr) return;
-                auto *st = static_cast<ProbeState *>(ud);
-                st->events.fetch_add(1, std::memory_order_relaxed);
-                if (ev->session_expires_at_ms >= 0) {
-                    st->expires_at_ms.store(ev->session_expires_at_ms, std::memory_order_release);
-                }
-                if (ev->kind == WP_TRANSCRIBE_SERVER_STOP_REQUESTED) st->saw_server_stop.store(true);
-                if (ev->kind == WP_TRANSCRIBE_SESSION_EXPIRED) st->saw_expired.store(true);
-                if (ev->kind == WP_TRANSCRIBE_DISCONNECTED) st->saw_disconnected.store(true);
-            };
-            auto tp = std::chrono::steady_clock::now();
-            wp_audio_config_t pcfg{};
-            wp_audio_config_init(&pcfg);
-            pcfg.timeout_ms = 15000;
-            wp_audio_stream_t *ps = nullptr;
-            wp_status_t prc = wp_audio_open_stream(client, &pcfg, on_probe, &pstate, nullptr, &ps, &werr);
-            std::string note;
-            if (prc == WP_OK && ps != nullptr) {
-                // Push 1s chunks up to 31s worth of silence? Better: push >4 MiB in 64 KiB chunks quickly to observe buffer cap.
-                std::vector<uint8_t> chunk(64 * 1024, 0);
-                size_t pushed = 0;
-                wp_status_t push_rc = WP_OK;
-                for (int i = 0; i < 66; ++i) {
-                    push_rc = wp_audio_stream_push(ps, chunk.data(), chunk.size(), &werr);
-                    if (push_rc != WP_OK) break;
-                    pushed += chunk.size();
-                    if (pstate.saw_server_stop.load() || pstate.saw_expired.load() || pstate.saw_disconnected.load()) break;
-                }
-                wp_owned_str_t fin{};
-                wp_status_t frc = wp_audio_stream_finish(ps, &fin, &werr);
-                wp_owned_str_free(&fin);
-                wp_audio_stream_destroy(ps);
-                note = "pushed=" + std::to_string(pushed) +
-                       " expires_at_ms=" + std::to_string(pstate.expires_at_ms.load()) +
-                       " server_stop=" + (pstate.saw_server_stop.load() ? "1" : "0") +
-                       " expired=" + (pstate.saw_expired.load() ? "1" : "0") +
-                       " disconnected=" + (pstate.saw_disconnected.load() ? "1" : "0") +
-                       " push_rc=" + std::to_string(push_rc) +
-                       " fin_rc=" + std::to_string(frc);
-                prc = WP_OK;
-            } else {
-                note = extract_err_note(prc, werr);
-            }
-            report.push({"live", "core", "sync", provider, "audio", "audio.probe_limits", classify_status(prc), elapsed_ms(tp), note});
         }
     }
 

@@ -41,7 +41,8 @@ wp_capability_mask_t capabilities_for_provider(wp_provider_type_t provider) noex
                    WP_CAP_BIT(WP_CAP_EFFORT) | WP_CAP_BIT(WP_CAP_CHAT_BRANCH) |
                    WP_CAP_BIT(WP_CAP_IMAGE_GENERATION) | WP_CAP_BIT(WP_CAP_DEEP_RESEARCH);
         case WP_PROVIDER_GROK:
-            return kCommonCore | WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) |
+            return kCommonCore | WP_CAP_BIT(WP_CAP_TEMPORARY_MULTI_TURN) |
+                   WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) |
                    WP_CAP_BIT(WP_CAP_IMAGE_GENERATION);
         case WP_PROVIDER_UNKNOWN:
         default:

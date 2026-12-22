@@ -1794,6 +1794,14 @@ std::string provider_audio_limits_json(wp_provider_type_t provider) {
 
     switch (provider) {
         case WP_PROVIDER_CHATGPT: {
+            // Live-probed on 2026-12-22 with real 16 kHz mono PCM16 speech (sample_en.wav):
+            // - 4.50 MiB burst (147.46s): push accepted all bytes (230 partials), finish failed
+            //   at 29.18s with WP_ERR_TRANSCRIPTION ("Streaming ASR failed before producing a final transcript.").
+            // - 35.00s real-time paced utterance (1.07 MiB): push & finish succeeded (75 partials,
+            //   1 final / 809 chars); 30s is requested client config, not a hard server cutoff.
+            // - Session TTL: server advertises expires_at_ms ~299.85s after open; no proactive
+            //   expiry event fires while idle, and finish after expiry fails with WP_ERR_TRANSCRIPTION
+            //   ("Dictation session ... was not found.").
             jb.obj_add_str(root, "provider", "chatgpt");
             jb.obj_add_val(root, "supported_formats", fmts);
             jb.obj_add_i64(root, "default_sample_rate", 16000);

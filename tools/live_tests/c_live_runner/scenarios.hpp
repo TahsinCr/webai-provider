@@ -26,7 +26,6 @@ struct LiveRunnerOptions {
     bool recover_only = false;
     bool record_tapes = true;
     bool deep_research = false;
-    bool probe_audio_limits = false;
     uint32_t min_interval_ms = 150;
     size_t max_actions = 96;
 };
