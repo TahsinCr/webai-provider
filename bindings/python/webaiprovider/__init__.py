@@ -152,7 +152,7 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | _ASYNC_EXPORTS.keys())
 
 
-__version__ = "3.2.7"
+__version__ = "3.3.0"
 
 __all__ = [
     "__version__",

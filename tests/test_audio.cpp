@@ -293,11 +293,18 @@ void test_loopback_ws_speech_engines() {
     gpt_auth.transport_cfg.allow_private_ips = 1;
 
     wp_audio_config_t acfg{};
+    wp_audio_config_init(&acfg);
+    assert(acfg.struct_size == sizeof(wp_audio_config_t));
     acfg.format = WP_AUDIO_PCM16;
     acfg.sample_rate_hz = 16000;
     acfg.channels = 1;
     std::vector<uint8_t> pcm_bytes(64, 0);
-    int event_count = 0;
+    struct Cap {
+        int count = 0;
+        int64_t last_rev = -1;
+        int64_t expires_at_ms = -1;
+        bool saw_struct_size = false;
+    } cap;
     std::string out_json;
     wp_error_t err{};
     wp_error_init(&err);
@@ -306,14 +313,22 @@ void test_loopback_ws_speech_engines() {
         pcm_bytes.data(),
         pcm_bytes.size(),
         &acfg,
-        [](const wp_transcription_event_t *, void *ud) { ++(*static_cast<int *>(ud)); },
-        &event_count,
+        [](const wp_transcription_event_t *ev, void *ud) {
+            auto *c = static_cast<Cap *>(ud);
+            ++c->count;
+            if (ev->struct_size == sizeof(wp_transcription_event_t)) c->saw_struct_size = true;
+            if (ev->revision >= 0) c->last_rev = ev->revision;
+            if (ev->session_expires_at_ms >= 0) c->expires_at_ms = ev->session_expires_at_ms;
+        },
+        &cap,
         nullptr,
         out_json,
         &err
     ) == WP_OK);
+    assert(cap.saw_struct_size);
+    assert(cap.last_rev == 2);
     assert(out_json.find("merhaba") != std::string::npos);
-    assert(event_count >= 2);
+    assert(cap.count >= 2);
     wp_error_reset(&err);
 
     // 2. Grok STT WS
@@ -347,12 +362,154 @@ void test_loopback_ws_speech_engines() {
     wp_error_reset(&err);
 }
 
+void test_audio_limits_validate_and_lifecycle_events() {
+    wp_owned_str_t lim{};
+    wp_error_t err{};
+    wp_error_init(&err);
+    assert(wp_audio_limits_for_provider(WP_PROVIDER_CHATGPT, &lim, &err) == WP_OK);
+    std::string raw(lim.data, lim.len);
+    wp_owned_str_free(&lim);
+    assert(raw.find("\"max_buffer_bytes\":4194304") != std::string::npos);
+    assert(raw.find("\"session_ttl_ms\":300000") != std::string::npos);
+    assert(raw.find("\"file\":{") != std::string::npos);
+    assert(raw.find("\"stream\":{") != std::string::npos);
+    assert(raw.find("\"limit_kinds\":{") != std::string::npos);
+    assert(raw.find("\"supported_languages\":null") != std::string::npos);
+    assert(raw.find("\"supports_auto_language\":true") != std::string::npos);
+    assert(std::string(wp_capability_name(WP_CAP_TEMPORARY_MULTI_TURN)) == "temporary_multi_turn");
+
+    // Validate rejects unsupported format (opus) on ChatGPT, accepts valid PCM16.
+    std::vector<uint8_t> pcm(64, 0);
+    wp_owned_str_t info{};
+    assert(wp_audio_validate_for_provider(
+        WP_PROVIDER_CHATGPT, pcm.data(), pcm.size(), wp_str_view_t{"a.pcm", 5}, WP_AUDIO_PCM16,
+        16000, 1, &info, &err
+    ) == WP_OK);
+    wp_owned_str_free(&info);
+    assert(wp_audio_validate_for_provider(
+        WP_PROVIDER_CHATGPT, pcm.data(), pcm.size(), wp_str_view_t{"a.opus", 6}, WP_AUDIO_OPUS,
+        16000, 1, &info, &err
+    ) == WP_ERR_AUDIO_VALIDATION);
+    wp_owned_str_free(&info);
+    wp_error_reset(&err);
+
+    // ChatGPT server.stop_requested + session.expires_at_ms
+    LoopbackWsServer stop_srv([](int fd, const std::string &req) {
+        upgrade_ws(fd, req);
+        uint8_t op = 0;
+        std::string msg;
+        while (read_client_ws_frame(fd, op, msg)) {
+            if (op == 8) break;
+            if (msg.find("session.start") != std::string::npos) {
+                send_ws_text(fd, R"({"type":"session.started","session":{"expires_at_ms":1900000000000}})");
+            } else if (msg.find("session.close") != std::string::npos) {
+                send_ws_text(fd, R"({"type":"server.stop_requested"})");
+                break;
+            }
+        }
+    });
+    SpeechAuthContext gpt_auth;
+    gpt_auth.provider = WP_PROVIDER_CHATGPT;
+    gpt_auth.origin = stop_srv.origin();
+    gpt_auth.access_token = "tok-stop";
+    wp_transport_config_init(&gpt_auth.transport_cfg);
+    gpt_auth.transport_cfg.allow_private_ips = 1;
+    wp_audio_config_t acfg{};
+    wp_audio_config_init(&acfg);
+    acfg.timeout_ms = 5000;
+    struct StopCap {
+        int64_t exp = -1;
+        bool saw_stop = false;
+    } scap;
+    std::string out_json;
+    assert(transcribe_audio_bytes(
+        gpt_auth, pcm.data(), pcm.size(), &acfg,
+        [](const wp_transcription_event_t *ev, void *ud) {
+            auto *c = static_cast<StopCap *>(ud);
+            if (ev->session_expires_at_ms >= 0) c->exp = ev->session_expires_at_ms;
+            if (ev->kind == WP_TRANSCRIBE_SERVER_STOP_REQUESTED) c->saw_stop = true;
+        },
+        &scap, nullptr, out_json, &err
+    ) == WP_OK);
+    assert(scap.exp == 1900000000000LL);
+    assert(scap.saw_stop);
+
+    // Grok timestamps + detected language
+    LoopbackWsServer grok_ts_srv([](int fd, const std::string &req) {
+        upgrade_ws(fd, req);
+        send_ws_text(fd, R"({"type":"transcript.created"})");
+        uint8_t op = 0;
+        std::string msg;
+        while (read_client_ws_frame(fd, op, msg)) {
+            if (op == 8) break;
+            if (op == 2) {
+                send_ws_text(fd, R"({"type":"transcript.partial","text":"merhaba","start":1.25,"duration":0.5,"language":"tr","is_final":true,"speech_final":true})");
+            } else if (msg.find("audio.done") != std::string::npos) {
+                send_ws_text(fd, R"({"type":"transcript.done","text":"merhaba","duration":1.75})");
+                break;
+            }
+        }
+    });
+    SpeechAuthContext grok_auth;
+    grok_auth.provider = WP_PROVIDER_GROK;
+    grok_auth.origin = grok_ts_srv.origin();
+    wp_transport_config_init(&grok_auth.transport_cfg);
+    grok_auth.transport_cfg.allow_private_ips = 1;
+    struct GrokCap {
+        int64_t start_ms = -1;
+        int64_t dur_ms = -1;
+        std::string lang;
+    } gcap;
+    out_json.clear();
+    assert(transcribe_audio_bytes(
+        grok_auth, pcm.data(), pcm.size(), &acfg,
+        [](const wp_transcription_event_t *ev, void *ud) {
+            auto *c = static_cast<GrokCap *>(ud);
+            if (ev->audio_start_ms >= 0) c->start_ms = ev->audio_start_ms;
+            if (ev->audio_duration_ms >= 0) c->dur_ms = ev->audio_duration_ms;
+            if (ev->language.data && ev->language.len > 0) c->lang.assign(ev->language.data, ev->language.len);
+        },
+        &gcap, nullptr, out_json, &err
+    ) == WP_OK);
+    assert(gcap.start_ms == 1250);
+    assert(gcap.dur_ms == 1750);
+    assert(gcap.lang == "tr");
+
+    // Unexpected close before finish emits WP_TRANSCRIBE_DISCONNECTED
+    LoopbackWsServer drop_srv([](int fd, const std::string &req) {
+        upgrade_ws(fd, req);
+        uint8_t op = 0;
+        std::string msg;
+        if (read_client_ws_frame(fd, op, msg)) {
+            send_ws_text(fd, R"({"type":"session.started"})");
+            uint8_t close_frame[2] = {0x88, 0x00};
+            ::send(fd, close_frame, 2, 0);
+        }
+    });
+    SpeechAuthContext drop_auth = gpt_auth;
+    drop_auth.origin = drop_srv.origin();
+    bool saw_disc = false;
+    auto sess = create_speech_session(
+        drop_auth, &acfg,
+        [](const wp_transcription_event_t *ev, void *ud) {
+            if (ev->kind == WP_TRANSCRIBE_DISCONNECTED) *static_cast<bool *>(ud) = true;
+        },
+        &saw_disc, nullptr, &err
+    );
+    assert(sess != nullptr);
+    std::string ignored;
+    assert(sess->finish(ignored, &err) != WP_OK);
+    assert(saw_disc);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
     test_audio_pcm_operations();
     test_s3_protobuf_and_webchannel();
     test_loopback_ws_speech_engines();
+    test_audio_limits_validate_and_lifecycle_events();
     std::cout << "All native audio & speech engine tests passed." << std::endl;
     return 0;
 }

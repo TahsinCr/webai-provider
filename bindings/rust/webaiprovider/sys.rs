@@ -146,6 +146,7 @@ pub const WP_CAP_WEB_SEARCH: wp_capability_t = 19;
 pub const WP_CAP_IMAGE_GENERATION: wp_capability_t = 20;
 pub const WP_CAP_DEEP_RESEARCH: wp_capability_t = 21;
 pub const WP_CAP_TRANSCRIBE: wp_capability_t = 22;
+pub const WP_CAP_TEMPORARY_MULTI_TURN: wp_capability_t = 23;
 
 pub type wp_capability_mask_t = u64;
 
@@ -224,6 +225,9 @@ pub const WP_TRANSCRIBE_FINAL: wp_transcription_event_kind_t = 5;
 pub const WP_TRANSCRIBE_DONE: wp_transcription_event_kind_t = 6;
 pub const WP_TRANSCRIBE_WARNING: wp_transcription_event_kind_t = 7;
 pub const WP_TRANSCRIBE_ERROR: wp_transcription_event_kind_t = 8;
+pub const WP_TRANSCRIBE_SERVER_STOP_REQUESTED: wp_transcription_event_kind_t = 9;
+pub const WP_TRANSCRIBE_SESSION_EXPIRED: wp_transcription_event_kind_t = 10;
+pub const WP_TRANSCRIBE_DISCONNECTED: wp_transcription_event_kind_t = 11;
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -238,22 +242,29 @@ pub struct wp_attachment_input_t {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct wp_audio_config_t {
+    pub struct_size: u32,
     pub format: wp_audio_format_t,
     pub sample_rate_hz: u32,
     pub channels: u16,
     pub bits_per_sample: u16,
     pub language_hint: wp_str_view_t,
+    pub timeout_ms: u32,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct wp_transcription_event_t {
+    pub struct_size: u32,
     pub kind: wp_transcription_event_kind_t,
     pub text: wp_str_view_t,
     pub utterance_id: wp_str_view_t,
     pub language: wp_str_view_t,
     pub error_message: wp_str_view_t,
     pub is_final: c_int,
+    pub revision: i64,
+    pub audio_start_ms: i64,
+    pub audio_duration_ms: i64,
+    pub session_expires_at_ms: i64,
 }
 
 pub type wp_audio_event_fn =
@@ -664,6 +675,34 @@ extern "C" {
         client: *mut wp_client_t,
         project_id: wp_str_view_t,
         attachment_id: wp_str_view_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_config_init(config: *mut wp_audio_config_t);
+    pub fn wp_audio_limits_for_provider(
+        provider: wp_provider_type_t,
+        out_limits_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_validate_for_provider(
+        provider: wp_provider_type_t,
+        audio_bytes: *const u8,
+        audio_len: usize,
+        filename: wp_str_view_t,
+        format_hint: wp_audio_format_t,
+        sample_rate_hz: u32,
+        channels: u16,
+        out_info_json: *mut wp_owned_str_t,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
+    pub fn wp_audio_validate(
+        client: *mut wp_client_t,
+        audio_bytes: *const u8,
+        audio_len: usize,
+        filename: wp_str_view_t,
+        format_hint: wp_audio_format_t,
+        sample_rate_hz: u32,
+        channels: u16,
+        out_info_json: *mut wp_owned_str_t,
         err: *mut wp_error_t,
     ) -> wp_status_t;
     pub fn wp_audio_limits(

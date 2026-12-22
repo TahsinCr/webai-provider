@@ -2314,13 +2314,21 @@ static void on_py_audio_event(const wp_transcription_event_t *ev, void *userdata
     PyObject *lang = py_from_str_view(ev->language);
     PyObject *errmsg = py_from_str_view(ev->error_message);
     PyObject *isfinal = PyBool_FromLong((long)ev->is_final);
-    if (!kind || !text || !uid || !lang || !errmsg || !isfinal) {
+    PyObject *rev = (ev->revision >= 0) ? PyLong_FromLongLong((long long)ev->revision) : (Py_INCREF(Py_None), Py_None);
+    PyObject *astart = (ev->audio_start_ms >= 0) ? PyLong_FromLongLong((long long)ev->audio_start_ms) : (Py_INCREF(Py_None), Py_None);
+    PyObject *adur = (ev->audio_duration_ms >= 0) ? PyLong_FromLongLong((long long)ev->audio_duration_ms) : (Py_INCREF(Py_None), Py_None);
+    PyObject *exp_ms = (ev->session_expires_at_ms >= 0) ? PyLong_FromLongLong((long long)ev->session_expires_at_ms) : (Py_INCREF(Py_None), Py_None);
+    if (!kind || !text || !uid || !lang || !errmsg || !isfinal || !rev || !astart || !adur || !exp_ms) {
         Py_XDECREF(kind);
         Py_XDECREF(text);
         Py_XDECREF(uid);
         Py_XDECREF(lang);
         Py_XDECREF(errmsg);
         Py_XDECREF(isfinal);
+        Py_XDECREF(rev);
+        Py_XDECREF(astart);
+        Py_XDECREF(adur);
+        Py_XDECREF(exp_ms);
         Py_DECREF(dict);
         ctx->has_py_err = 1;
         PyGILState_Release(gstate);
@@ -2333,12 +2341,20 @@ static void on_py_audio_event(const wp_transcription_event_t *ev, void *userdata
     PyDict_SetItemString(dict, "language", lang);
     PyDict_SetItemString(dict, "error_message", errmsg);
     PyDict_SetItemString(dict, "is_final", isfinal);
+    PyDict_SetItemString(dict, "revision", rev);
+    PyDict_SetItemString(dict, "audio_start_ms", astart);
+    PyDict_SetItemString(dict, "audio_duration_ms", adur);
+    PyDict_SetItemString(dict, "session_expires_at_ms", exp_ms);
     Py_DECREF(kind);
     Py_DECREF(text);
     Py_DECREF(uid);
     Py_DECREF(lang);
     Py_DECREF(errmsg);
     Py_DECREF(isfinal);
+    Py_DECREF(rev);
+    Py_DECREF(astart);
+    Py_DECREF(adur);
+    Py_DECREF(exp_ms);
 
     PyObject *res = PyObject_CallOneArg(ctx->cb, dict);
     Py_DECREF(dict);
@@ -2772,7 +2788,7 @@ static PyObject *PyClient_audio_open_stream(PyClientObject *self, PyObject *args
     stream_obj->client_ref = (PyObject *)self;
 
     wp_audio_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    wp_audio_config_init(&cfg);
     cfg.format = fmt;
     cfg.sample_rate_hz = (uint32_t)sample_rate;
     cfg.channels = (uint16_t)channels;
@@ -2832,7 +2848,7 @@ static PyObject *PyClient_audio_transcribe(PyClientObject *self, PyObject *args,
     }
 
     wp_audio_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    wp_audio_config_init(&cfg);
     cfg.format = fmt;
     cfg.sample_rate_hz = (uint32_t)sample_rate;
     cfg.channels = (uint16_t)channels;
@@ -2894,7 +2910,7 @@ static PyObject *PyClient_audio_transcribe_stream(PyClientObject *self, PyObject
     }
 
     wp_audio_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    wp_audio_config_init(&cfg);
     cfg.format = fmt;
     cfg.sample_rate_hz = (uint32_t)sample_rate;
     cfg.channels = (uint16_t)channels;
@@ -4619,7 +4635,7 @@ static PyObject *PyClient_audio_open_stream_async(PyClientObject *self, PyObject
     if (!ctx) return NULL;
 
     wp_audio_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    wp_audio_config_init(&cfg);
     cfg.format = fmt;
     cfg.sample_rate_hz = (uint32_t)sample_rate;
     cfg.channels = (uint16_t)channels;
@@ -4662,7 +4678,7 @@ static PyObject *PyClient_audio_transcribe_async(PyClientObject *self, PyObject 
     if (!ctx) { PyBuffer_Release(&data_view); return NULL; }
 
     wp_audio_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    wp_audio_config_init(&cfg);
     cfg.format = fmt;
     cfg.sample_rate_hz = (uint32_t)sample_rate;
     cfg.channels = (uint16_t)channels;
@@ -4723,7 +4739,7 @@ static PyObject *PyClient_audio_transcribe_stream_async(PyClientObject *self, Py
     }
 
     wp_audio_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    wp_audio_config_init(&cfg);
     cfg.format = fmt;
     cfg.sample_rate_hz = (uint32_t)sample_rate;
     cfg.channels = (uint16_t)channels;
@@ -4842,6 +4858,38 @@ static PyObject *py_audio_inspect(PyObject *self, PyObject *args, PyObject *kwds
     size_t len = (bv.len > 0) ? (size_t)bv.len : 0u;
     wp_status_t rc = wp_audio_inspect(
         ptr, len, str_view_from_c(fname, fname_len), (wp_audio_format_t)fmt_hint,
+        (uint32_t)sr, (uint16_t)ch, &out, &err
+    );
+    PyBuffer_Release(&bv);
+    if (rc != WP_OK) { wp_owned_str_free(&out); return raise_wp_error(rc, &err); }
+    wp_error_reset(&err);
+    return py_from_owned_str(&out);
+}
+
+static PyObject *py_audio_validate(PyObject *self, PyObject *args, PyObject *kwds) {
+    (void)self;
+    static char *kwlist[] = {"provider", "audio_bytes", "filename", "format_hint", "sample_rate_hz", "channels", NULL};
+    PyObject *prov_obj = NULL;
+    Py_buffer bv; memset(&bv, 0, sizeof(bv));
+    const char *fname = ""; Py_ssize_t fname_len = 0;
+    int fmt_hint = 0;
+    unsigned int sr = 0, ch = 0;
+    if (!PyArg_ParseTupleAndKeywords(
+            args, kwds, "Oy*|s#iII", kwlist, &prov_obj, &bv, &fname, &fname_len, &fmt_hint, &sr, &ch)) return NULL;
+    wp_provider_type_t prov = parse_provider_arg(prov_obj);
+    if (prov == WP_PROVIDER_UNKNOWN) {
+        PyBuffer_Release(&bv);
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_ValueError, "Unsupported provider");
+        }
+        return NULL;
+    }
+    wp_owned_str_t out; memset(&out, 0, sizeof(out));
+    wp_error_t err; wp_error_init(&err);
+    const uint8_t *ptr = (bv.len > 0) ? (const uint8_t *)bv.buf : NULL;
+    size_t len = (bv.len > 0) ? (size_t)bv.len : 0u;
+    wp_status_t rc = wp_audio_validate_for_provider(
+        prov, ptr, len, str_view_from_c(fname, fname_len), (wp_audio_format_t)fmt_hint,
         (uint32_t)sr, (uint16_t)ch, &out, &err
     );
     PyBuffer_Release(&bv);
@@ -5021,6 +5069,7 @@ static PyMethodDef core_methods[] = {
     {"lz4_decompress", py_lz4_decompress, METH_VARARGS, "Decompress bounded LZ4 payload"},
     {"sentinel_fnv1a_utf8", py_sentinel_fnv1a_utf8, METH_VARARGS, "Compute Sentinel FNV-1a avalanche hash"},
     {"audio_inspect", (PyCFunction)py_audio_inspect, METH_VARARGS | METH_KEYWORDS, "Inspect audio container/PCM header"},
+    {"audio_validate", (PyCFunction)py_audio_validate, METH_VARARGS | METH_KEYWORDS, "Validate audio bytes against provider formats and limits"},
     {"details_extract_sources", (PyCFunction)py_details_extract_sources, METH_VARARGS | METH_KEYWORDS, "Extract deduplicated sources JSON"},
     {"details_extract_artifacts", (PyCFunction)py_details_extract_artifacts, METH_VARARGS | METH_KEYWORDS, "Extract deduplicated artifacts JSON"},
     {"details_extract_file_references", py_details_extract_file_references, METH_VARARGS, "Extract validated file references JSON"},
@@ -5098,6 +5147,7 @@ static int add_constants(PyObject *mod) {
         {"WP_CAP_IMAGE_GENERATION", WP_CAP_IMAGE_GENERATION},
         {"WP_CAP_DEEP_RESEARCH", WP_CAP_DEEP_RESEARCH},
         {"WP_CAP_TRANSCRIBE", WP_CAP_TRANSCRIBE},
+        {"WP_CAP_TEMPORARY_MULTI_TURN", WP_CAP_TEMPORARY_MULTI_TURN},
         {"WP_LIFECYCLE_CREATED", WP_LIFECYCLE_CREATED},
         {"WP_LIFECYCLE_OPENING", WP_LIFECYCLE_OPENING},
         {"WP_LIFECYCLE_OPEN", WP_LIFECYCLE_OPEN},
@@ -5158,6 +5208,9 @@ static int add_constants(PyObject *mod) {
         {"WP_TRANSCRIBE_DONE", WP_TRANSCRIBE_DONE},
         {"WP_TRANSCRIBE_WARNING", WP_TRANSCRIBE_WARNING},
         {"WP_TRANSCRIBE_ERROR", WP_TRANSCRIBE_ERROR},
+        {"WP_TRANSCRIBE_SERVER_STOP_REQUESTED", WP_TRANSCRIBE_SERVER_STOP_REQUESTED},
+        {"WP_TRANSCRIBE_SESSION_EXPIRED", WP_TRANSCRIBE_SESSION_EXPIRED},
+        {"WP_TRANSCRIBE_DISCONNECTED", WP_TRANSCRIBE_DISCONNECTED},
         {"WP_ERR_TIMEOUT", WP_ERR_TIMEOUT},
         {"WP_POLL_NONE", WP_POLL_NONE},
         {"WP_POLL_READ", WP_POLL_READ},

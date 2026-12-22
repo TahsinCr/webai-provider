@@ -708,6 +708,45 @@ impl<'a> AsyncAudio<'a> {
         inspect_audio(bytes, filename, format_hint, sample_rate_hz, channels)
     }
 
+    pub fn validate(
+        &self,
+        bytes: &[u8],
+        filename: &str,
+        format_hint: Option<AudioFormat>,
+        sample_rate_hz: u32,
+        channels: u16,
+    ) -> Result<AudioInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let ptr = if bytes.is_empty() {
+            std::ptr::null()
+        } else {
+            bytes.as_ptr()
+        };
+        let fmt = format_hint.map_or(sys::WP_AUDIO_UNKNOWN, |f| f.to_raw());
+        let rc = unsafe {
+            sys::wp_audio_validate(
+                self.raw,
+                ptr,
+                bytes.len(),
+                str_view(filename),
+                fmt,
+                sample_rate_hz,
+                channels,
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        Ok(crate::models::parse_audio_info_json(
+            &crate::error::owned_str_to_string(out),
+            bytes.len(),
+        ))
+    }
+
     pub async fn transcribe(
         &self,
         audio_bytes: &[u8],

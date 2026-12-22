@@ -54,6 +54,7 @@ export const Capability: {
   readonly ImageGeneration: number;
   readonly DeepResearch: number;
   readonly Transcribe: number;
+  readonly TemporaryMultiTurn: number;
 };
 
 export const LifecycleState: {
@@ -128,6 +129,9 @@ export const TranscriptionEventKind: {
   readonly Done: number;
   readonly Warning: number;
   readonly Error: number;
+  readonly ServerStopRequested: number;
+  readonly SessionExpired: number;
+  readonly Disconnected: number;
 };
 
 export const ResearchStatus: {
@@ -270,6 +274,7 @@ export interface AudioConfig {
   channels?: number;
   bitsPerSample?: number;
   languageHint?: string;
+  timeoutMs?: number;
 }
 
 export interface AudioInspectOptions {
@@ -287,6 +292,10 @@ export interface TranscriptionEvent {
   language: string;
   errorMessage: string;
   isFinal: boolean;
+  revision: number | null;
+  audioStartMs: number | null;
+  audioDurationMs: number | null;
+  sessionExpiresAtMs: number | null;
 }
 
 export interface LiveAudioOptions extends AudioStreamOptions {
@@ -311,6 +320,7 @@ export class AudioStream {
 export class Audio {
   private constructor();
   inspect(audioBytes: Buffer | Uint8Array | string, options?: AudioInspectOptions): AudioInfo;
+  validate(audioBytes: Buffer | Uint8Array | string, options?: AudioInspectOptions): AudioInfo;
   limits(): Promise<AudioLimits>;
   openStream(
     config?: AudioConfig,

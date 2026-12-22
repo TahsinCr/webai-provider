@@ -191,6 +191,7 @@ const Capability = Object.freeze({
   ImageGeneration: 20,
   DeepResearch: 21,
   Transcribe: 22,
+  TemporaryMultiTurn: 23,
 });
 
 const LifecycleState = Object.freeze({
@@ -235,6 +236,9 @@ const TranscriptionEventKind = Object.freeze({
   Done: 6,
   Warning: 7,
   Error: 8,
+  ServerStopRequested: 9,
+  SessionExpired: 10,
+  Disconnected: 11,
 });
 
 const ResearchStatus = Object.freeze({
@@ -643,6 +647,29 @@ class Audio {
         : Number(rawFormat);
     const json = wrapSync(() =>
       native.audioInspect(
+        asBuffer(audioBytes),
+        String(options?.filename ?? ""),
+        format,
+        Number(options?.sampleRateHz ?? options?.sampleRate ?? 0),
+        Number(options?.channels ?? 0)
+      )
+    )();
+    return safeParseJson(json, {});
+  }
+
+  validate(audioBytes, options = {}) {
+    const rawFormat = options?.format ?? AudioFormat.Unknown;
+    const format =
+      typeof rawFormat === "string"
+        ? AUDIO_FORMAT_BY_NAME[rawFormat.trim().toLowerCase()] ?? AudioFormat.Unknown
+        : Number(rawFormat);
+    const provider =
+      typeof this._client?.provider === "function"
+        ? this._client.provider()
+        : (this._client?.provider ?? "");
+    const json = wrapSync(() =>
+      native.audioValidate(
+        provider,
         asBuffer(audioBytes),
         String(options?.filename ?? ""),
         format,

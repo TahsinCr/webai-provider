@@ -73,6 +73,10 @@ _TRANSCRIBE_KIND_MAP: dict[int, TranscriptionEventType] = {
     5: "final",
     6: "done",
     7: "warning",
+    8: "error",
+    9: "server_stop_requested",
+    10: "session_expired",
+    11: "disconnected",
 }
 
 
@@ -750,23 +754,45 @@ def parse_audio_limits(provider_name: str, raw: str) -> AudioLimits:
     for s in data.get("supported_formats") or ():
         with contextlib.suppress(ValueError):
             fmts.add(AudioFormat.parse(str(s)))
+    def _opt_float(val: Any) -> float | None:
+        return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+    def _opt_int(val: Any) -> int | None:
+        return int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+    sr_raw = data.get("supported_sample_rates")
+    ch_raw = data.get("supported_channels")
+    lang_raw = data.get("supported_languages")
+    lk_raw = data.get("limit_kinds")
+
     return AudioLimits(
         provider=str(data.get("provider") or base.provider),
         supported_formats=frozenset(fmts) if fmts else base.supported_formats,
         default_sample_rate=int(data.get("default_sample_rate") or base.default_sample_rate),
         default_channels=int(data.get("default_channels") or base.default_channels),
-        max_duration_seconds=base.max_duration_seconds,
-        max_bytes=base.max_bytes,
-        max_utterance_seconds=base.max_utterance_seconds,
-        silence_timeout_seconds=base.silence_timeout_seconds,
+        max_duration_seconds=_opt_float(data["max_duration_seconds"]) if "max_duration_seconds" in data else base.max_duration_seconds,
+        max_bytes=_opt_int(data["max_bytes"]) if "max_bytes" in data else base.max_bytes,
+        max_utterance_seconds=_opt_float(data["max_utterance_seconds"]) if "max_utterance_seconds" in data else base.max_utterance_seconds,
+        silence_timeout_seconds=_opt_float(data["silence_timeout_seconds"]) if "silence_timeout_seconds" in data else base.silence_timeout_seconds,
         supports_language_hint=bool(
             data.get("supports_language_hint", base.supports_language_hint)
         ),
+        supports_auto_language=bool(data.get("supports_auto_language", False)),
         supports_live_stream=bool(data.get("supports_live_stream", base.supports_live_stream)),
+        supports_partial_transcript=bool(data.get("supports_partial_transcript", True)),
+        supports_final_transcript=bool(data.get("supports_final_transcript", True)),
         supports_conversation_context=bool(
             data.get("supports_conversation_context", base.supports_conversation_context)
         ),
+        supports_audio_context_prompt=bool(data.get("supports_audio_context_prompt", False)),
         requires_resampling=bool(data.get("requires_resampling", base.requires_resampling)),
+        max_buffer_bytes=_opt_int(data.get("max_buffer_bytes")),
+        session_ttl_ms=_opt_int(data.get("session_ttl_ms")),
+        max_concurrent_sessions=_opt_int(data.get("max_concurrent_sessions")),
+        supported_sample_rates=tuple(int(x) for x in sr_raw) if isinstance(sr_raw, list) else None,
+        supported_channels=tuple(int(x) for x in ch_raw) if isinstance(ch_raw, list) else None,
+        supported_languages=tuple(str(x) for x in lang_raw) if isinstance(lang_raw, list) else None,
+        limit_kinds={str(k): str(v) for k, v in lk_raw.items()} if isinstance(lk_raw, dict) else {},
     )
 
 
@@ -775,12 +801,20 @@ def parse_transcription_event(raw_ev: Mapping[str, Any]) -> TranscriptionEvent:
         int(raw_ev.get("kind") or 4), "partial"
     )
     text = str(raw_ev.get("text") or "")
+    def _opt_int_ev(key: str) -> int | None:
+        v = raw_ev.get(key)
+        return int(v) if isinstance(v, int) and not isinstance(v, bool) else None
+
     return TranscriptionEvent(
         type=ev_type,
         text=text,
         delta=text if ev_type in ("partial", "final") else "",
         is_final=bool(raw_ev.get("is_final", False)),
         utterance_id=str(raw_ev.get("utterance_id")) if raw_ev.get("utterance_id") else None,
+        revision=_opt_int_ev("revision"),
+        audio_start_ms=_opt_int_ev("audio_start_ms"),
+        audio_duration_ms=_opt_int_ev("audio_duration_ms"),
+        session_expires_at_ms=_opt_int_ev("session_expires_at_ms"),
         raw=dict(raw_ev),
     )
 

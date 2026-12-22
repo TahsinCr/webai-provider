@@ -380,11 +380,13 @@ pub(crate) fn owned_out_to_string(
 
 pub(crate) fn build_native_audio_config(cfg: &AudioConfig) -> sys::wp_audio_config_t {
     sys::wp_audio_config_t {
+        struct_size: std::mem::size_of::<sys::wp_audio_config_t>() as u32,
         format: cfg.format.to_raw(),
         sample_rate_hz: cfg.sample_rate_hz,
         channels: cfg.channels,
         bits_per_sample: cfg.bits_per_sample,
         language_hint: str_view(cfg.language_hint.as_deref().unwrap_or("")),
+        timeout_ms: cfg.timeout_ms.unwrap_or(0),
     }
 }
 
@@ -392,6 +394,7 @@ pub(crate) fn parse_native_audio_event(
     ev: *const sys::wp_transcription_event_t,
 ) -> TranscriptionEvent {
     let e = unsafe { &*ev };
+    let opt_i64 = |v: i64| if v >= 0 { Some(v) } else { None };
     TranscriptionEvent {
         kind: TranscriptionEventKind::from_raw(e.kind),
         text: view_to_string(e.text),
@@ -399,6 +402,10 @@ pub(crate) fn parse_native_audio_event(
         language: view_to_string(e.language),
         error_message: view_to_string(e.error_message),
         is_final: e.is_final != 0,
+        revision: opt_i64(e.revision),
+        audio_start_ms: opt_i64(e.audio_start_ms),
+        audio_duration_ms: opt_i64(e.audio_duration_ms),
+        session_expires_at_ms: opt_i64(e.session_expires_at_ms),
     }
 }
 
@@ -1142,6 +1149,39 @@ impl<'a> Audio<'a> {
         channels: u16,
     ) -> Result<AudioInfo> {
         inspect_audio(bytes, filename, format_hint, sample_rate_hz, channels)
+    }
+
+    pub fn validate(
+        &self,
+        bytes: &[u8],
+        filename: &str,
+        format_hint: Option<AudioFormat>,
+        sample_rate_hz: u32,
+        channels: u16,
+    ) -> Result<AudioInfo> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut err = ErrorGuard::new();
+        let ptr = if bytes.is_empty() {
+            null()
+        } else {
+            bytes.as_ptr()
+        };
+        let fmt = format_hint.map_or(sys::WP_AUDIO_UNKNOWN, |f| f.to_raw());
+        let rc = unsafe {
+            sys::wp_audio_validate(
+                self.raw,
+                ptr,
+                bytes.len(),
+                str_view(filename),
+                fmt,
+                sample_rate_hz,
+                channels,
+                &mut out,
+                err.as_mut_ptr(),
+            )
+        };
+        let raw = owned_out_to_string(rc, out, &err)?;
+        Ok(crate::models::parse_audio_info_json(&raw, bytes.len()))
     }
 
     pub fn transcribe(

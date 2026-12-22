@@ -62,9 +62,20 @@ class AudioLimits:
     max_utterance_seconds: float | None = None
     silence_timeout_seconds: float | None = None
     supports_language_hint: bool = True
+    supports_auto_language: bool = False
     supports_live_stream: bool = True
+    supports_partial_transcript: bool = True
+    supports_final_transcript: bool = True
     supports_conversation_context: bool = False
+    supports_audio_context_prompt: bool = False
     requires_resampling: bool = False
+    max_buffer_bytes: int | None = None
+    session_ttl_ms: int | None = None
+    max_concurrent_sessions: int | None = None
+    supported_sample_rates: tuple[int, ...] | None = None
+    supported_channels: tuple[int, ...] | None = None
+    supported_languages: tuple[str, ...] | None = None
+    limit_kinds: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +98,10 @@ TranscriptionEventType: TypeAlias = Literal[
     "final",
     "done",
     "warning",
+    "error",
+    "server_stop_requested",
+    "session_expired",
+    "disconnected",
 ]
 
 
@@ -100,6 +115,9 @@ class TranscriptionEvent:
     is_final: bool = False
     utterance_id: str | None = None
     revision: int | None = None
+    audio_start_ms: int | None = None
+    audio_duration_ms: int | None = None
+    session_expires_at_ms: int | None = None
     raw: dict[str, Any] | None = field(default=None, repr=False)
 
 

@@ -26,13 +26,14 @@ pub use async_provider::{
 pub use error::{ErrorKind, Result, WebAIError};
 pub use events::{ErrorPolicy, EventBus, EventEnvelope, EventFilter, Subscription};
 pub use models::{
-    extract_artifacts, extract_file_references, extract_sources, inspect_audio, query_items_json,
-    resolve_model_selection_json, scan_markdown_links, search_models_json, AccountInfo, Artifact,
-    AttachmentInfo, AttachmentInput, AudioConfig, AudioFormat, AudioInfo, AudioLimits, ChatPage,
-    ChatSummary, DownloadedResource, FileReference, MarkdownLink, MatchMode, MessageAction,
-    ModelCatalog, ModelInfo, ProjectInfo, ProjectOptions, ProjectPage, ResearchSession, Response,
-    ResponsePart, SendOptions, Source, TranscriptionEvent, TranscriptionEventKind,
-    TranscriptionResult,
+    audio_limits_for_provider, extract_artifacts, extract_file_references, extract_sources,
+    inspect_audio, query_items_json, resolve_model_selection_json, scan_markdown_links,
+    search_models_json, validate_audio_for_provider, AccountInfo, Artifact, AttachmentInfo,
+    AttachmentInput, AudioConfig, AudioFileLimits, AudioFormat, AudioInfo, AudioLimits,
+    AudioStreamLimits, ChatPage, ChatSummary, DownloadedResource, FileReference, LimitKind,
+    MarkdownLink, MatchMode, MessageAction, ModelCatalog, ModelInfo, ProjectInfo, ProjectOptions,
+    ProjectPage, ResearchSession, Response, ResponsePart, SendOptions, Source, TranscriptionEvent,
+    TranscriptionEventKind, TranscriptionResult,
 };
 pub use operation::{AsyncMessageOperation, MessageOperation};
 pub use provider::{
@@ -143,6 +144,7 @@ pub enum Capability {
     ImageGeneration = sys::WP_CAP_IMAGE_GENERATION,
     DeepResearch = sys::WP_CAP_DEEP_RESEARCH,
     Transcribe = sys::WP_CAP_TRANSCRIBE,
+    TemporaryMultiTurn = sys::WP_CAP_TEMPORARY_MULTI_TURN,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

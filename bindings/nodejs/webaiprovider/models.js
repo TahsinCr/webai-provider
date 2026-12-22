@@ -730,14 +730,41 @@ function parseAttachmentList(rawJson) {
 
 function parseAudioLimits(rawJson) {
   const parsed = safeParseJson(rawJson, {});
+  const numOrNull = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     provider: String(parsed?.provider || ""),
     defaultSampleRate: Number(parsed?.default_sample_rate || 16000),
     defaultChannels: Number(parsed?.default_channels || 1),
+    supportedSampleRates: Array.isArray(parsed?.supported_sample_rates)
+      ? parsed.supported_sample_rates.map(Number)
+      : null,
+    supportedChannels: Array.isArray(parsed?.supported_channels)
+      ? parsed.supported_channels.map(Number)
+      : null,
+    supportedLanguages: Array.isArray(parsed?.supported_languages)
+      ? parsed.supported_languages.map(String)
+      : null,
+    maxDurationSeconds: numOrNull(parsed?.max_duration_seconds),
+    maxBytes: numOrNull(parsed?.max_bytes),
+    maxBufferBytes: numOrNull(parsed?.max_buffer_bytes),
+    maxUtteranceSeconds: numOrNull(parsed?.max_utterance_seconds),
+    sessionTtlMs: numOrNull(parsed?.session_ttl_ms),
+    silenceTimeoutSeconds: numOrNull(parsed?.silence_timeout_seconds),
+    maxConcurrentSessions: numOrNull(parsed?.max_concurrent_sessions),
+    supportsLanguageHint: Boolean(parsed?.supports_language_hint),
+    supportsAutoLanguage: Boolean(parsed?.supports_auto_language),
     supportsLiveStream: Boolean(parsed?.supports_live_stream),
+    supportsPartialTranscript: Boolean(parsed?.supports_partial_transcript),
+    supportsFinalTranscript: Boolean(parsed?.supports_final_transcript),
+    supportsConversationContext: Boolean(parsed?.supports_conversation_context),
+    supportsAudioContextPrompt: Boolean(parsed?.supports_audio_context_prompt),
+    requiresResampling: Boolean(parsed?.requires_resampling),
     supportedFormats: Array.isArray(parsed?.supported_formats)
       ? parsed.supported_formats.map(String)
       : [],
+    file: parsed?.file || null,
+    stream: parsed?.stream || null,
+    limitKinds: parsed?.limit_kinds || {},
     raw: parsed,
   };
 }

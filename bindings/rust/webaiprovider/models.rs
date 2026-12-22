@@ -188,14 +188,18 @@ pub fn inspect_audio(
         return Err(err.into_error(rc));
     }
     let raw = owned_str_to_string(out);
-    let val = json::parse(&raw).unwrap_or(json::Value::Null);
+    Ok(parse_audio_info_json(&raw, bytes.len()))
+}
+
+pub(crate) fn parse_audio_info_json(raw: &str, fallback_len: usize) -> AudioInfo {
+    let val = json::parse(raw).unwrap_or(json::Value::Null);
     let fmt_str = val.get_str("format").unwrap_or("pcm16");
     let format = AudioFormat::from_name(fmt_str);
-    Ok(AudioInfo {
+    AudioInfo {
         format,
         size_bytes: val
             .get_number("size_bytes")
-            .map_or(bytes.len() as u64, |n| n as u64),
+            .map_or(fallback_len as u64, |n| n as u64),
         sample_rate_hz: val
             .get_number("sample_rate_hz")
             .filter(|&n| n > 0.0)
@@ -209,7 +213,60 @@ pub fn inspect_audio(
             .filter(|&n| n > 0.0)
             .map(|n| n as u8),
         duration_seconds: val.get_number("duration_seconds"),
-    })
+    }
+}
+
+/// Validate audio bytes against a provider's formats and limits via C99 `wp_audio_validate_for_provider`.
+pub fn validate_audio_for_provider(
+    provider: crate::ProviderType,
+    bytes: &[u8],
+    filename: &str,
+    format_hint: Option<AudioFormat>,
+    sample_rate_hz: u32,
+    channels: u16,
+) -> Result<AudioInfo> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let ptr = if bytes.is_empty() {
+        null()
+    } else {
+        bytes.as_ptr()
+    };
+    let fmt = format_hint.map_or(sys::WP_AUDIO_UNKNOWN, |f| f.to_raw());
+    let rc = unsafe {
+        sys::wp_audio_validate_for_provider(
+            provider.to_raw(),
+            ptr,
+            bytes.len(),
+            str_view(filename),
+            fmt,
+            sample_rate_hz,
+            channels,
+            &mut out,
+            err.as_mut_ptr(),
+        )
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    Ok(parse_audio_info_json(&raw, bytes.len()))
+}
+
+/// Query static provider audio limits without opening a client session.
+pub fn audio_limits_for_provider(provider: crate::ProviderType) -> Result<AudioLimits> {
+    let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+    let mut err = ErrorGuard::new();
+    let rc = unsafe {
+        sys::wp_audio_limits_for_provider(provider.to_raw(), &mut out, err.as_mut_ptr())
+    };
+    if rc != sys::WP_OK {
+        unsafe { sys::wp_owned_str_free(&mut out) };
+        return Err(err.into_error(rc));
+    }
+    let raw = owned_str_to_string(out);
+    Ok(AudioLimits::from_json(raw))
 }
 
 /// Scan Markdown links and images using C99 `wp_markdown_scan_links`.
@@ -1022,23 +1079,113 @@ impl AttachmentInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub enum LimitKind {
+    Known,
+    Unknown,
+    Unlimited,
+}
+
+impl LimitKind {
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "known" => Self::Known,
+            "unlimited" => Self::Unlimited,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AudioFileLimits {
+    pub supported_formats: Vec<String>,
+    pub max_bytes: Option<u64>,
+    pub max_duration_seconds: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AudioStreamLimits {
+    pub supported_formats: Vec<String>,
+    pub max_buffer_bytes: Option<u64>,
+    pub max_utterance_seconds: Option<f64>,
+    pub session_ttl_ms: Option<u64>,
+    pub silence_timeout_seconds: Option<f64>,
+    pub max_concurrent_sessions: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioLimits {
     pub provider: String,
     pub default_sample_rate: u32,
     pub default_channels: u32,
+    pub supported_sample_rates: Option<Vec<u32>>,
+    pub supported_channels: Option<Vec<u16>>,
+    pub supported_languages: Option<Vec<String>>,
+    pub max_duration_seconds: Option<f64>,
+    pub max_bytes: Option<u64>,
+    pub max_buffer_bytes: Option<u64>,
+    pub max_utterance_seconds: Option<f64>,
+    pub session_ttl_ms: Option<u64>,
+    pub silence_timeout_seconds: Option<f64>,
+    pub max_concurrent_sessions: Option<u32>,
+    pub supports_language_hint: bool,
+    pub supports_auto_language: bool,
     pub supports_live_stream: bool,
+    pub supports_partial_transcript: bool,
+    pub supports_final_transcript: bool,
+    pub supports_conversation_context: bool,
+    pub supports_audio_context_prompt: bool,
+    pub requires_resampling: bool,
     pub supported_formats: Vec<String>,
+    pub file: AudioFileLimits,
+    pub stream: AudioStreamLimits,
+    pub limit_kinds: BTreeMap<String, LimitKind>,
     pub raw_json: String,
 }
 
 impl AudioLimits {
+    pub fn limit_kind(&self, key: &str) -> LimitKind {
+        self.limit_kinds.get(key).copied().unwrap_or(LimitKind::Unknown)
+    }
+
     pub fn from_json(raw: String) -> Self {
         let mut provider = String::new();
         let mut default_sample_rate = 16000;
         let mut default_channels = 1;
+        let mut supported_sample_rates = None;
+        let mut supported_channels = None;
+        let mut supported_languages = None;
+        let mut max_duration_seconds = None;
+        let mut max_bytes = None;
+        let mut max_buffer_bytes = None;
+        let mut max_utterance_seconds = None;
+        let mut session_ttl_ms = None;
+        let mut silence_timeout_seconds = None;
+        let mut max_concurrent_sessions = None;
+        let mut supports_language_hint = false;
+        let mut supports_auto_language = false;
         let mut supports_live_stream = false;
+        let mut supports_partial_transcript = false;
+        let mut supports_final_transcript = false;
+        let mut supports_conversation_context = false;
+        let mut supports_audio_context_prompt = false;
+        let mut requires_resampling = false;
         let mut supported_formats = Vec::new();
+        let mut file = AudioFileLimits::default();
+        let mut stream = AudioStreamLimits::default();
+        let mut limit_kinds = BTreeMap::new();
+
+        let str_vec = |v: &json::Value| -> Vec<String> {
+            v.as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
         if let Some(val) = json::parse(&raw) {
             if let Some(p) = val.get_str("provider") {
                 provider = p.to_owned();
@@ -1049,13 +1196,74 @@ impl AudioLimits {
             if let Some(ch) = val.get_u64("default_channels") {
                 default_channels = ch as u32;
             }
-            if let Some(live) = val.get_bool("supports_live_stream") {
-                supports_live_stream = live;
+            if let Some(arr) = val.get("supported_sample_rates").and_then(json::Value::as_array) {
+                supported_sample_rates = Some(
+                    arr.iter()
+                        .filter_map(|v| match v {
+                            json::Value::Number(n) => Some(*n as u32),
+                            _ => None,
+                        })
+                        .collect(),
+                );
             }
-            if let Some(arr) = val.get("supported_formats").and_then(json::Value::as_array) {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        supported_formats.push(s.to_owned());
+            if let Some(arr) = val.get("supported_channels").and_then(json::Value::as_array) {
+                supported_channels = Some(
+                    arr.iter()
+                        .filter_map(|v| match v {
+                            json::Value::Number(n) => Some(*n as u16),
+                            _ => None,
+                        })
+                        .collect(),
+                );
+            }
+            if let Some(v) = val.get("supported_languages") {
+                if v.as_array().is_some() {
+                    supported_languages = Some(str_vec(v));
+                }
+            }
+            max_duration_seconds = val.get_number("max_duration_seconds");
+            max_bytes = val.get_u64("max_bytes");
+            max_buffer_bytes = val.get_u64("max_buffer_bytes");
+            max_utterance_seconds = val.get_number("max_utterance_seconds");
+            session_ttl_ms = val.get_u64("session_ttl_ms");
+            silence_timeout_seconds = val.get_number("silence_timeout_seconds");
+            max_concurrent_sessions = val.get_u64("max_concurrent_sessions").map(|n| n as u32);
+            supports_language_hint = val.get_bool("supports_language_hint").unwrap_or(false);
+            supports_auto_language = val.get_bool("supports_auto_language").unwrap_or(false);
+            supports_live_stream = val.get_bool("supports_live_stream").unwrap_or(false);
+            supports_partial_transcript =
+                val.get_bool("supports_partial_transcript").unwrap_or(false);
+            supports_final_transcript = val.get_bool("supports_final_transcript").unwrap_or(false);
+            supports_conversation_context =
+                val.get_bool("supports_conversation_context").unwrap_or(false);
+            supports_audio_context_prompt =
+                val.get_bool("supports_audio_context_prompt").unwrap_or(false);
+            requires_resampling = val.get_bool("requires_resampling").unwrap_or(false);
+            if let Some(arr) = val.get("supported_formats") {
+                supported_formats = str_vec(arr);
+            }
+            if let Some(f) = val.get("file") {
+                if let Some(fmts) = f.get("supported_formats") {
+                    file.supported_formats = str_vec(fmts);
+                }
+                file.max_bytes = f.get_u64("max_bytes");
+                file.max_duration_seconds = f.get_number("max_duration_seconds");
+            }
+            if let Some(s) = val.get("stream") {
+                if let Some(fmts) = s.get("supported_formats") {
+                    stream.supported_formats = str_vec(fmts);
+                }
+                stream.max_buffer_bytes = s.get_u64("max_buffer_bytes");
+                stream.max_utterance_seconds = s.get_number("max_utterance_seconds");
+                stream.session_ttl_ms = s.get_u64("session_ttl_ms");
+                stream.silence_timeout_seconds = s.get_number("silence_timeout_seconds");
+                stream.max_concurrent_sessions =
+                    s.get_u64("max_concurrent_sessions").map(|n| n as u32);
+            }
+            if let Some(lk) = val.get("limit_kinds").and_then(json::Value::as_object) {
+                for (k, v) in lk {
+                    if let Some(name) = v.as_str() {
+                        limit_kinds.insert(k.clone(), LimitKind::from_name(name));
                     }
                 }
             }
@@ -1064,8 +1272,28 @@ impl AudioLimits {
             provider,
             default_sample_rate,
             default_channels,
+            supported_sample_rates,
+            supported_channels,
+            supported_languages,
+            max_duration_seconds,
+            max_bytes,
+            max_buffer_bytes,
+            max_utterance_seconds,
+            session_ttl_ms,
+            silence_timeout_seconds,
+            max_concurrent_sessions,
+            supports_language_hint,
+            supports_auto_language,
             supports_live_stream,
+            supports_partial_transcript,
+            supports_final_transcript,
+            supports_conversation_context,
+            supports_audio_context_prompt,
+            requires_resampling,
             supported_formats,
+            file,
+            stream,
+            limit_kinds,
             raw_json: raw,
         }
     }
@@ -1147,6 +1375,7 @@ pub struct AudioConfig {
     pub channels: u16,
     pub bits_per_sample: u16,
     pub language_hint: Option<String>,
+    pub timeout_ms: Option<u32>,
 }
 
 impl Default for AudioConfig {
@@ -1157,6 +1386,7 @@ impl Default for AudioConfig {
             channels: 1,
             bits_per_sample: 16,
             language_hint: None,
+            timeout_ms: None,
         }
     }
 }
@@ -1171,6 +1401,9 @@ pub enum TranscriptionEventKind {
     Done,
     Warning,
     Error,
+    ServerStopRequested,
+    SessionExpired,
+    Disconnected,
 }
 
 impl TranscriptionEventKind {
@@ -1183,6 +1416,9 @@ impl TranscriptionEventKind {
             sys::WP_TRANSCRIBE_FINAL => Self::Final,
             sys::WP_TRANSCRIBE_DONE => Self::Done,
             sys::WP_TRANSCRIBE_WARNING => Self::Warning,
+            sys::WP_TRANSCRIBE_SERVER_STOP_REQUESTED => Self::ServerStopRequested,
+            sys::WP_TRANSCRIBE_SESSION_EXPIRED => Self::SessionExpired,
+            sys::WP_TRANSCRIBE_DISCONNECTED => Self::Disconnected,
             _ => Self::Error,
         }
     }
@@ -1196,6 +1432,10 @@ pub struct TranscriptionEvent {
     pub language: String,
     pub error_message: String,
     pub is_final: bool,
+    pub revision: Option<i64>,
+    pub audio_start_ms: Option<i64>,
+    pub audio_duration_ms: Option<i64>,
+    pub session_expires_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

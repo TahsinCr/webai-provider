@@ -19,8 +19,40 @@ fn assert_send_sync<T: Send + Sync>() {}
 
 #[test]
 fn abi_version_decoders_lz4_and_static_send_sync() {
-    assert_eq!(abi_version(), 0x20000);
-    assert_eq!(version_string(), "3.2.7");
+    assert_eq!(abi_version(), 0x30000);
+    assert_eq!(version_string(), "3.3.0");
+    let lim = webaiprovider::audio_limits_for_provider(ProviderType::ChatGPT).unwrap();
+    assert_eq!(lim.max_bytes, Some(4 * 1024 * 1024));
+    assert_eq!(lim.max_buffer_bytes, Some(4 * 1024 * 1024));
+    assert_eq!(lim.max_duration_seconds, Some(300.0));
+    assert_eq!(lim.max_utterance_seconds, Some(30.0));
+    assert_eq!(lim.session_ttl_ms, Some(300_000));
+    assert_eq!(lim.supports_language_hint, true);
+    assert_eq!(lim.supports_auto_language, true);
+    assert_eq!(lim.supports_conversation_context, true);
+    assert_eq!(lim.requires_resampling, false);
+    assert_eq!(lim.supported_languages, None);
+    assert_eq!(lim.limit_kind("max_buffer_bytes"), webaiprovider::LimitKind::Known);
+    assert_eq!(lim.limit_kind("max_concurrent_sessions"), webaiprovider::LimitKind::Unknown);
+    assert!(webaiprovider::validate_audio_for_provider(
+        ProviderType::ChatGPT,
+        &[0u8; 64],
+        "a.pcm",
+        Some(AudioFormat::Pcm16),
+        16000,
+        1
+    )
+    .is_ok());
+    assert!(webaiprovider::validate_audio_for_provider(
+        ProviderType::ChatGPT,
+        &[0u8; 64],
+        "a.opus",
+        Some(AudioFormat::Opus),
+        16000,
+        1
+    )
+    .is_err());
+    let _cap = webaiprovider::Capability::TemporaryMultiTurn;
     assert_eq!(sentinel_fnv1a_utf8("seed-🚀").unwrap(), "91c6ee9b");
     assert_eq!(parse_retry_after_ms("4.25", None), Some(4250));
     assert_eq!(parse_retry_after_ms("bad", None), None);
