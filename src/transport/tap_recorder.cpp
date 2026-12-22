@@ -21,7 +21,7 @@ namespace wp::core::transport {
 
 namespace {
 
-std::atomic<TapRecorder *> g_active_recorder{nullptr};
+thread_local TapRecorder *g_active_recorder = nullptr;
 thread_local std::string g_scenario;
 
 char ascii_lower_ch(char c) noexcept {
@@ -108,11 +108,11 @@ void append_headers_json(
 }  // namespace
 
 TapRecorder *active_tap_recorder() noexcept {
-    return g_active_recorder.load(std::memory_order_relaxed);
+    return g_active_recorder;
 }
 
 void set_active_tap_recorder(TapRecorder *recorder) noexcept {
-    g_active_recorder.store(recorder, std::memory_order_release);
+    g_active_recorder = recorder;
 }
 
 void set_tap_scenario(std::string_view name) {

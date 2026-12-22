@@ -60,6 +60,17 @@ bool wants_scenario(const LiveRunnerOptions &opts, const std::string &name) {
     return false;
 }
 
+std::string extract_chat_id(const std::string &raw) {
+    auto doc = wp::core::json::JsonDoc::parse(raw, nullptr);
+    if (!doc.has_value() || !yyjson_is_obj(doc->root())) return {};
+    for (const char *key : {"id", "chat_id", "conversation_id"}) {
+        if (auto s = wp::core::json::JsonDoc::as_str(yyjson_obj_get(doc->root(), key))) {
+            if (!s->empty()) return std::string(*s);
+        }
+    }
+    return {};
+}
+
 std::string extract_project_id(const std::string &raw) {
     auto doc = wp::core::json::JsonDoc::parse(raw, nullptr);
     if (!doc.has_value()) return {};
@@ -189,6 +200,8 @@ wp_client_t *create_and_open_client(
 
     wp_client_options_t copts{};
     wp_client_options_init(&copts);
+    copts.transport.connect_timeout_ms = 10000;
+    copts.transport.read_timeout_ms = 30000;
     wp_client_t *client = nullptr;
     if (wp_client_create(rt, *out_acc, &copts, &client, err) != WP_OK) {
         wp_account_destroy(*out_acc);
@@ -486,6 +499,94 @@ ProviderRunOutcome run_provider_live(
             wp_status_t rc = wp_chats_rename(client, sv(live_chat_id), sv(new_title), &werr);
             report.push({"live", "core", "sync", provider, "chats", "chats.rename", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? "" : extract_err_note(rc, werr)});
         }
+
+        if (!live_chat_id.empty() && gate.tick("messages.follow_up", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string follow_prompt = "Reply with exactly FOLLOW_OK";
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.chat_id = sv(live_chat_id);
+            sopts.prompt = sv(follow_prompt);
+            if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            StreamCapture cap;
+            wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
+            if (!cap.last_message_id.empty()) last_msg_id = cap.last_message_id;
+            if (rc == WP_OK && cap.got_terminal) {
+                report.push({"live", "core", "sync", provider, "messages", "send.follow_up", ResultStatus::Passed, elapsed_ms(t0), "deltas=" + std::to_string(cap.deltas)});
+            } else {
+                if (rc == WP_ERR_RATE_LIMITED) gate.backoff_on_rate_limit();
+                report.push({"live", "core", "sync", provider, "messages", "send.follow_up", classify_status(rc != WP_OK ? rc : WP_ERR_PROVIDER), elapsed_ms(t0), rc != WP_OK ? extract_err_note(rc, werr) : "missing terminal event"});
+            }
+        }
+
+        if (!live_chat_id.empty() && !last_msg_id.empty() && has_cap(WP_CAP_MESSAGE_RETRY) && gate.tick("messages.retry", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.chat_id = sv(live_chat_id);
+            sopts.action = WP_ACTION_RETRY;
+            sopts.target_message_id = sv(last_msg_id);
+            if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            StreamCapture cap;
+            wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
+            if (!cap.last_message_id.empty()) last_msg_id = cap.last_message_id;
+            report.push({"live", "core", "sync", provider, "messages", "message.retry", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
+        }
+
+        if (!live_chat_id.empty() && !last_msg_id.empty() && has_cap(WP_CAP_MESSAGE_EDIT) && gate.tick("messages.edit", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string edited_prompt = "Reply with exactly EDIT_OK";
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.chat_id = sv(live_chat_id);
+            sopts.action = WP_ACTION_EDIT;
+            sopts.target_message_id = sv(last_msg_id);
+            sopts.prompt = sv(edited_prompt);
+            if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            StreamCapture cap;
+            wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
+            if (!cap.last_message_id.empty()) last_msg_id = cap.last_message_id;
+            report.push({"live", "core", "sync", provider, "messages", "message.edit", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
+        }
+
+        if (!live_chat_id.empty() && !last_msg_id.empty() && has_cap(WP_CAP_CHAT_BRANCH) && gate.tick("chats.branch", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            wp_owned_str_t bout{};
+            wp_status_t rc = wp_chats_branch(client, sv(live_chat_id), sv(last_msg_id), &bout, &werr);
+            std::string branch_id;
+            if (rc == WP_OK) {
+                std::string raw_id = extract_chat_id(owned_to_str(bout));
+                // ChatGPT returns a local `pending-branch-*` placeholder until the first branched turn is sent.
+                if (!raw_id.empty() && !raw_id.starts_with("pending-")) {
+                    branch_id = std::move(raw_id);
+                    (void)journal.record("chat", branch_id, run_id, jerr);
+                }
+            }
+            report.push({"live", "core", "sync", provider, "chats", "chats.branch", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? (branch_id.empty() ? "branched" : "branched+cleanup") : extract_err_note(rc, werr)});
+            if (!branch_id.empty()) {
+                wp_status_t drc = wp_chats_delete(client, sv(branch_id), &werr);
+                if (drc == WP_OK || drc == WP_ERR_REMOTE_NOT_FOUND) (void)journal.remove("chat", branch_id, jerr);
+            }
+        }
+    }
+
+    // 3b. Tools (web search on temporary chat; deep research opt-in via --deep-research)
+    if (wants_scenario(opts, "tools") && has_cap(WP_CAP_WEB_SEARCH) && has_cap(WP_CAP_TEMPORARY)) {
+        wp::core::transport::TapScenarioScope sc("tools");
+        std::string gerr;
+        if (gate.tick("tools.web_search", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string prompt = "What is the capital of France? One word.";
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.prompt = sv(prompt);
+            sopts.temporary = 1;
+            sopts.tool = WP_TOOL_WEB_SEARCH;
+            if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            StreamCapture cap;
+            wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
+            report.push({"live", "core", "sync", provider, "tools", "tool.web_search", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
+        }
     }
 
     // 4. Projects lifecycle (exercises list_attachments 404->metadata fallback live!)
@@ -493,6 +594,14 @@ ProviderRunOutcome run_provider_live(
         wp::core::transport::TapScenarioScope sc("projects");
         std::string gerr;
         std::string proj_id;
+        if (gate.tick("projects.list_page", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            wp_owned_str_t out{};
+            wp_status_t rc = wp_projects_list_page(client, sv(""), 10, &out, &werr);
+            size_t bytes = out.len;
+            if (rc == WP_OK) wp_owned_str_free(&out);
+            report.push({"live", "core", "sync", provider, "projects", "projects.list_page", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("bytes=" + std::to_string(bytes)) : extract_err_note(rc, werr)});
+        }
         if (gate.tick("projects.create", gerr)) {
             auto t0 = std::chrono::steady_clock::now();
             wp_owned_str_t out{};
@@ -509,6 +618,20 @@ ProviderRunOutcome run_provider_live(
             }
         }
         if (!proj_id.empty()) {
+            if (gate.tick("projects.get", gerr)) {
+                auto t0 = std::chrono::steady_clock::now();
+                wp_owned_str_t out{};
+                wp_status_t rc = wp_projects_get(client, sv(proj_id), &out, &werr);
+                if (rc == WP_OK) wp_owned_str_free(&out);
+                report.push({"live", "core", "sync", provider, "projects", "projects.get", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? "" : extract_err_note(rc, werr)});
+            }
+            if (gate.tick("projects.list_chats", gerr)) {
+                auto t0 = std::chrono::steady_clock::now();
+                wp_owned_str_t out{};
+                wp_status_t rc = wp_projects_list_chats(client, sv(proj_id), 10, sv(""), &out, &werr);
+                if (rc == WP_OK) wp_owned_str_free(&out);
+                report.push({"live", "core", "sync", provider, "projects", "projects.list_chats", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? "" : extract_err_note(rc, werr)});
+            }
             if (gate.tick("projects.update", gerr)) {
                 auto t0 = std::chrono::steady_clock::now();
                 wp_owned_str_t out{};
@@ -579,6 +702,14 @@ ProviderRunOutcome run_provider_live(
 
         auto wav_path = opts.repo_root / "fixtures/audio/sample_en.wav";
         auto wav = read_binary_file(wav_path);
+        if (!wav.empty()) {
+            auto ti = std::chrono::steady_clock::now();
+            wp_owned_str_t info{};
+            wp_status_t irc = wp_audio_inspect(wav.data(), wav.size(), sv("sample_en.wav"), WP_AUDIO_WAV, 16000, 1, &info, &werr);
+            size_t ibytes = info.len;
+            if (irc == WP_OK) wp_owned_str_free(&info);
+            report.push({"live", "core", "sync", provider, "audio", "audio.inspect", classify_status(irc), elapsed_ms(ti), irc == WP_OK ? ("bytes=" + std::to_string(ibytes)) : extract_err_note(irc, werr)});
+        }
         if (!wav.empty() && gate.tick("audio.transcribe", gerr)) {
             auto t1 = std::chrono::steady_clock::now();
             wp_audio_config_t acfg{};
@@ -592,6 +723,19 @@ ProviderRunOutcome run_provider_live(
             if (rc == WP_OK) note = "bytes=" + std::to_string(tr_out.len);
             wp_owned_str_free(&tr_out);
             report.push({"live", "core", "sync", provider, "audio", "audio.transcribe", classify_status(rc), elapsed_ms(t1), rc == WP_OK ? note : extract_err_note(rc, werr)});
+        }
+        if (!wav.empty() && gate.tick("audio.transcribe_stream", gerr)) {
+            auto t1s = std::chrono::steady_clock::now();
+            wp_audio_config_t acfg{};
+            acfg.format = WP_AUDIO_WAV;
+            acfg.sample_rate_hz = 16000;
+            acfg.channels = 1;
+            acfg.bits_per_sample = 16;
+            size_t ev_count = 0;
+            wp_owned_str_t tr_out{};
+            wp_status_t rc = wp_audio_transcribe_stream(client, wav.data(), wav.size(), &acfg, on_audio_event, &ev_count, nullptr, &tr_out, &werr);
+            wp_owned_str_free(&tr_out);
+            report.push({"live", "core", "sync", provider, "audio", "audio.transcribe_stream", classify_status(rc), elapsed_ms(t1s), rc == WP_OK ? ("events=" + std::to_string(ev_count)) : extract_err_note(rc, werr)});
         }
 
         if (gate.tick("audio.stream", gerr)) {
@@ -615,6 +759,25 @@ ProviderRunOutcome run_provider_live(
                 wp_audio_stream_destroy(stream);
             }
             report.push({"live", "core", "sync", provider, "audio", "audio.session", classify_status(rc), elapsed_ms(t2), rc == WP_OK ? ("events=" + std::to_string(ev_count)) : extract_err_note(rc, werr)});
+        }
+
+        if (gate.tick("audio.cancel", gerr)) {
+            auto t3 = std::chrono::steady_clock::now();
+            wp_audio_config_t acfg{};
+            acfg.format = WP_AUDIO_PCM16;
+            acfg.sample_rate_hz = 16000;
+            acfg.channels = 1;
+            acfg.bits_per_sample = 16;
+            size_t ev_count = 0;
+            wp_audio_stream_t *stream = nullptr;
+            wp_status_t rc = wp_audio_open_stream(client, &acfg, on_audio_event, &ev_count, nullptr, &stream, &werr);
+            if (rc == WP_OK && stream != nullptr) {
+                std::vector<uint8_t> pcm(960, 0);
+                (void)wp_audio_stream_push(stream, pcm.data(), pcm.size(), nullptr);
+                rc = wp_audio_stream_cancel(stream, &werr);
+                wp_audio_stream_destroy(stream);
+            }
+            report.push({"live", "core", "sync", provider, "audio", "audio.session_cancel", classify_status(rc), elapsed_ms(t3), rc == WP_OK ? "cancelled" : extract_err_note(rc, werr)});
         }
     }
 

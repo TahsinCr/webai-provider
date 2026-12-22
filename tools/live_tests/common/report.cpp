@@ -34,6 +34,7 @@ ProviderSummary &ensure_summary(std::vector<ProviderSummary> &list, const std::s
 
 void LiveReport::push(ScenarioResult rec) {
     rec.note = sanitize_note(rec.note);
+    std::lock_guard<std::mutex> lock(mu_);
     auto &sum = ensure_summary(summaries_, rec.provider);
     switch (rec.status) {
         case ResultStatus::Passed: ++sum.passed; break;
@@ -72,6 +73,7 @@ void LiveReport::push(ScenarioResult rec) {
 void LiveReport::set_provider_tape(
     const std::string &provider, uint64_t records, uint64_t bytes, size_t cleanup_left
 ) {
+    std::lock_guard<std::mutex> lock(mu_);
     auto &sum = ensure_summary(summaries_, provider);
     sum.tape_records = records;
     sum.tape_bytes = bytes;
@@ -79,18 +81,21 @@ void LiveReport::set_provider_tape(
 }
 
 size_t LiveReport::total_failed() const noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
     size_t n = 0;
     for (const auto &s : summaries_) n += s.failed;
     return n;
 }
 
 size_t LiveReport::total_cleanup_remaining() const noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
     size_t n = 0;
     for (const auto &s : summaries_) n += s.cleanup_remaining;
     return n;
 }
 
 void LiveReport::print_summary() const {
+    std::lock_guard<std::mutex> lock(mu_);
     std::printf("\n=== Stage 1: Native C++ Live Provider Truth ===\n");
     for (const auto &s : summaries_) {
         std::printf(
@@ -112,6 +117,7 @@ void LiveReport::print_summary() const {
 bool LiveReport::write_json(
     const std::filesystem::path &path, const std::string &run_id, std::string &err
 ) const {
+    std::lock_guard<std::mutex> lock(mu_);
     wp::core::json::JsonBuilder jb;
     auto *root = jb.make_root_obj();
     jb.obj_add_i64(root, "version", 1);

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../common/credentials.hpp"
@@ -96,17 +97,31 @@ int main(int argc, char **argv) {
     wp::live::LiveReport report;
     std::string run_id = wp::live::make_run_id();
 
-    bool any_blocked = false;
-    bool any_failed = false;
     for (const auto &prov : opts.providers) {
-        if (g_interrupted.load(std::memory_order_acquire)) break;
         if (wp::live::parse_provider_name(prov) == WP_PROVIDER_UNKNOWN) {
             std::fprintf(stderr, "Unknown provider: %s\n", prov.c_str());
             return 2;
         }
-        auto out = wp::live::run_provider_live(prov, opts, creds, report, g_interrupted);
-        if (out.blocked_by_journal) any_blocked = true;
-        if (out.had_failure) any_failed = true;
+    }
+
+    std::atomic<bool> any_blocked{false};
+    std::atomic<bool> any_failed{false};
+    if (opts.providers.size() == 1) {
+        auto out = wp::live::run_provider_live(opts.providers[0], opts, creds, report, g_interrupted);
+        if (out.blocked_by_journal) any_blocked.store(true);
+        if (out.had_failure) any_failed.store(true);
+    } else {
+        std::vector<std::thread> workers;
+        workers.reserve(opts.providers.size());
+        for (const auto &prov : opts.providers) {
+            workers.emplace_back([&, prov]() {
+                if (g_interrupted.load(std::memory_order_acquire)) return;
+                auto out = wp::live::run_provider_live(prov, opts, creds, report, g_interrupted);
+                if (out.blocked_by_journal) any_blocked.store(true);
+                if (out.had_failure) any_failed.store(true);
+            });
+        }
+        for (auto &t : workers) t.join();
     }
 
     report.print_summary();

@@ -347,11 +347,11 @@ void ReplayServer::handle_client(int fd) {
         if (k == "content-length") content_len = static_cast<size_t>(std::strtoull(v.c_str(), nullptr, 10));
         headers[std::move(k)] = std::move(v);
     }
-    size_t body_have = raw.size() - (header_end + 4);
-    while (body_have < content_len && body_have < 4 * 1024 * 1024) {
-        ssize_t n = ::recv(fd, buf, std::min(sizeof(buf), content_len - body_have), 0);
+    std::string req_body = raw.substr(header_end + 4);
+    while (req_body.size() < content_len && req_body.size() < 4 * 1024 * 1024) {
+        ssize_t n = ::recv(fd, buf, std::min(sizeof(buf), content_len - req_body.size()), 0);
         if (n <= 0) break;
-        body_have += static_cast<size_t>(n);
+        req_body.append(buf, static_cast<size_t>(n));
     }
 
     if (auto it = headers.find("upgrade"); it != headers.end() && lower_ascii(it->second) == "websocket") {
@@ -360,10 +360,20 @@ void ReplayServer::handle_client(int fd) {
         return;
     }
 
+    const bool body_fault =
+        req_body.find("fault_404") != std::string::npos ||
+        req_body.find("fault_429") != std::string::npos ||
+        req_body.find("fault_403") != std::string::npos;
     if (path == "/__ready__" || path == "/__reset__" ||
-        (fault_mode_ && (path.find("fault_") != std::string::npos ||
+        (fault_mode_ && (path.find("fault_") != std::string::npos || body_fault ||
                          path.rfind("/backend-api/gizmos/proj_fb", 0) == 0))) {
-        handle_fault_route(fd, method, path);
+        std::string match_key = path;
+        if (body_fault && match_key.find("fault_") == std::string::npos) {
+            if (req_body.find("fault_429") != std::string::npos) match_key += "&fault_429";
+            else if (req_body.find("fault_403") != std::string::npos) match_key += "&fault_403";
+            else match_key += "&fault_404";
+        }
+        handle_fault_route(fd, method, match_key);
         ::close(fd);
         return;
     }

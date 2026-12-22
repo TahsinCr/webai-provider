@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,7 @@ public:
     [[nodiscard]] size_t total_cleanup_remaining() const noexcept;
 
 private:
+    mutable std::mutex mu_;
     std::vector<ScenarioResult> results_;
     std::vector<ProviderSummary> summaries_;
 };
