@@ -41,8 +41,6 @@ All four language targets share the same `libwebaiprovider` C99 ABI and C++20 co
 
 ---
 
-> **C ABI `3.0.0` breaking change (`v3.3.0`):** The native shared library SONAME bumped from `libwebaiprovider.so.2` to `libwebaiprovider.so.3` (`0x30000`). `wp_audio_config_t` and `wp_transcription_event_t` now include `struct_size` and extended lifecycle/timing fields instead of duplicate `v2` structs — native C consumers linked against `so.2` must recompile and initialize `wp_audio_config_t` via `wp_audio_config_init()` (Python, Rust, and Node.js SDKs handle this automatically). `libwebaiprovider_browser_auth.so.2` is unchanged.
->
 > **Observed ChatGPT live audio limits (2026-12-22, 16 kHz mono PCM16 real speech):** A `4.50 MiB` burst (`147.46s`) accepted pushes (`230` partials) but failed on `finish` at `29.18s` with `WP_ERR_TRANSCRIPTION` (`302`); a `35.00s` real-time paced utterance succeeded with a final transcript (`30s` is client config guidance, not a hard cutoff); session TTL is hard server-side at `~300s` (`session.expires_at_ms` `+299.85s`) with no proactive idle expiry event — calling `finish` after expiry fails with `WP_ERR_TRANSCRIPTION` (`"Dictation session ... was not found."`).
 
 ## Install & Build

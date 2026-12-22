@@ -41,8 +41,6 @@ Dört dil hedefi de aynı `libwebaiprovider` C99 ABI ve C++20 çekirdeğini payl
 
 ---
 
-> **C ABI `3.0.0` kırıcı değişiklik (`v3.3.0`):** Yerel paylaşımlı kütüphane SONAME sürümü `libwebaiprovider.so.2`'den `libwebaiprovider.so.3`'e (`0x30000`) yükseltildi. Yinelenen `v2` yapıları yerine `wp_audio_config_t` ve `wp_transcription_event_t` yapılarına `struct_size` ve genişletilmiş yaşam döngüsü/zaman damgası alanları eklendi — `so.2` ile derlenmiş native C istemcilerinin yeniden derlenmesi ve `wp_audio_config_t` için `wp_audio_config_init()` kullanması gerekir (Python, Rust ve Node.js SDK'ları bunu otomatik yönetir). `libwebaiprovider_browser_auth.so.2` değişmedi.
->
 > **Gözlemlenen ChatGPT canlı ses sınırları (2026-12-22, 16 kHz mono PCM16 gerçek konuşma):** `4.50 MiB` toplu akış (`147.46 sn`) `push` sırasında kabul edildi (`230` partial) ancak `finish` `29.18 sn`'de `WP_ERR_TRANSCRIPTION` (`302`) döndürdü; `35.00 sn` gerçek zamanlı konuşma final metinle başarıyla tamamlandı (`30 sn` kesin sunucu kesmesi değil, istemci yapılandırma değeridir); oturum TTL'i sunucu tarafında `~300 sn`'dir (`session.expires_at_ms` `+299.85 sn`) ve boşta proaktif süre dolma olayı gelmez — süre dolduktan sonra `finish` çağrısı `WP_ERR_TRANSCRIPTION` (`"Dictation session ... was not found."`) döndürür.
 
 ## Kurulum ve Derleme
