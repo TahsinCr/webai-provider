@@ -569,6 +569,43 @@ ProviderRunOutcome run_provider_live(
             note_gen_rc(rc);
             if (rc == WP_OK && cap.got_terminal) {
                 report.push({"live", "core", "sync", provider, "messages", "send.temporary", ResultStatus::Passed, elapsed_ms(t0), "deltas=" + std::to_string(cap.deltas)});
+                if (has_cap(WP_CAP_TEMPORARY_MULTI_TURN) && !cap.chat_id.empty() &&
+                    gate.tick("messages.temp_multi_turn", gerr)) {
+                    auto tmt = std::chrono::steady_clock::now();
+                    std::string code = "TMPCTX_" + std::to_string(
+                        std::chrono::steady_clock::now().time_since_epoch().count() % 1000000
+                    );
+                    wp_chat_send_options_t t1{};
+                    wp_chat_send_options_init(&t1);
+                    std::string p1 = "Remember this exact token and reply only OK: " + code;
+                    t1.prompt = sv(p1);
+                    t1.temporary = 1;
+                    if (!first_model_id.empty()) t1.model = sv(first_model_id);
+                    if (!first_model_effort.empty()) t1.effort = sv(first_model_effort);
+                    StreamCapture c1;
+                    wp_status_t r1 = wp_chats_send_stream(client, &t1, on_stream_event, &c1, nullptr, &werr);
+                    note_gen_rc(r1);
+                    if (r1 == WP_OK && c1.got_terminal && !c1.chat_id.empty()) {
+                        wp_chat_send_options_t t2{};
+                        wp_chat_send_options_init(&t2);
+                        t2.chat_id = sv(c1.chat_id);
+                        t2.prompt = sv("What exact token did I just ask you to remember? Reply with only that token.");
+                        t2.temporary = 1;
+                        if (!first_model_id.empty()) t2.model = sv(first_model_id);
+                        if (!first_model_effort.empty()) t2.effort = sv(first_model_effort);
+                        StreamCapture c2;
+                        wp_status_t r2 = wp_chats_send_stream(client, &t2, on_stream_event, &c2, nullptr, &werr);
+                        note_gen_rc(r2);
+                        bool ok = (r2 == WP_OK && c2.got_terminal && c2.text.find(code) != std::string::npos);
+                        std::string note = ok
+                            ? "context_preserved"
+                            : (r2 != WP_OK ? extract_err_note(r2, werr) : "token not recalled in temp follow-up");
+                        report.push({"live", "core", "sync", provider, "messages", "send.temporary_multi_turn", ok ? ResultStatus::Passed : classify_status(r2 != WP_OK ? r2 : WP_ERR_PROVIDER), elapsed_ms(tmt), note});
+                    } else {
+                        std::string note = r1 != WP_OK ? extract_err_note(r1, werr) : "turn 1 missing chat_id";
+                        report.push({"live", "core", "sync", provider, "messages", "send.temporary_multi_turn", classify_status(r1 != WP_OK ? r1 : WP_ERR_PROVIDER), elapsed_ms(tmt), note});
+                    }
+                }
             } else {
                 std::string note = rc != WP_OK ? extract_err_note(rc, werr) : (cap.error_msg.empty() ? "missing terminal event" : cap.error_msg);
                 report.push({"live", "core", "sync", provider, "messages", "send.temporary", classify_status(rc != WP_OK ? rc : WP_ERR_PROVIDER), elapsed_ms(t0), note});
@@ -977,6 +1014,61 @@ ProviderRunOutcome run_provider_live(
                 wp_audio_stream_destroy(stream);
             }
             report.push({"live", "core", "sync", provider, "audio", "audio.session_cancel", classify_status(rc), elapsed_ms(t3), rc == WP_OK ? "cancelled" : extract_err_note(rc, werr)});
+        }
+
+        if (opts.probe_audio_limits && provider == "chatgpt" && gate.tick("audio.probe_limits", gerr)) {
+            struct ProbeState {
+                std::atomic<int64_t> expires_at_ms{-1};
+                std::atomic<bool> saw_server_stop{false};
+                std::atomic<bool> saw_expired{false};
+                std::atomic<bool> saw_disconnected{false};
+                std::atomic<size_t> events{0};
+            } pstate;
+            auto on_probe = [](const wp_transcription_event_t *ev, void *ud) {
+                if (ev == nullptr) return;
+                auto *st = static_cast<ProbeState *>(ud);
+                st->events.fetch_add(1, std::memory_order_relaxed);
+                if (ev->session_expires_at_ms >= 0) {
+                    st->expires_at_ms.store(ev->session_expires_at_ms, std::memory_order_release);
+                }
+                if (ev->kind == WP_TRANSCRIBE_SERVER_STOP_REQUESTED) st->saw_server_stop.store(true);
+                if (ev->kind == WP_TRANSCRIBE_SESSION_EXPIRED) st->saw_expired.store(true);
+                if (ev->kind == WP_TRANSCRIBE_DISCONNECTED) st->saw_disconnected.store(true);
+            };
+            auto tp = std::chrono::steady_clock::now();
+            wp_audio_config_t pcfg{};
+            wp_audio_config_init(&pcfg);
+            pcfg.timeout_ms = 15000;
+            wp_audio_stream_t *ps = nullptr;
+            wp_status_t prc = wp_audio_open_stream(client, &pcfg, on_probe, &pstate, nullptr, &ps, &werr);
+            std::string note;
+            if (prc == WP_OK && ps != nullptr) {
+                // Push 1s chunks up to 31s worth of silence? Better: push >4 MiB in 64 KiB chunks quickly to observe buffer cap.
+                std::vector<uint8_t> chunk(64 * 1024, 0);
+                size_t pushed = 0;
+                wp_status_t push_rc = WP_OK;
+                for (int i = 0; i < 66; ++i) {
+                    push_rc = wp_audio_stream_push(ps, chunk.data(), chunk.size(), &werr);
+                    if (push_rc != WP_OK) break;
+                    pushed += chunk.size();
+                    if (pstate.saw_server_stop.load() || pstate.saw_expired.load() || pstate.saw_disconnected.load()) break;
+                }
+                wp_owned_str_t fin{};
+                wp_status_t frc = wp_audio_stream_finish(ps, &fin, &werr);
+                wp_owned_str_free(&fin);
+                wp_audio_stream_destroy(ps);
+                note = "pushed=" + std::to_string(pushed) +
+                       " expires_at_ms=" + std::to_string(pstate.expires_at_ms.load()) +
+                       " server_stop=" + (pstate.saw_server_stop.load() ? "1" : "0") +
+                       " expired=" + (pstate.saw_expired.load() ? "1" : "0") +
+                       " disconnected=" + (pstate.saw_disconnected.load() ? "1" : "0") +
+                       " push_rc=" + std::to_string(push_rc) +
+                       " fin_rc=" + std::to_string(frc);
+                prc = WP_OK;
+            } else {
+                note = extract_err_note(prc, werr);
+            }
+            report.push({"live", "core", "sync", provider, "audio", "audio.probe_limits", classify_status(prc), elapsed_ms(tp), note});
         }
     }
 

@@ -39,6 +39,7 @@ Options:
   --browser <name>           Explicit browser for default-browser auto-import
   --all-models               Include full model catalog flag in Stage 1
   --deep-research            Enable opt-in deep research scenario in Stage 1
+  --probe-audio-limits       Enable opt-in ChatGPT 4 MiB / 30s / TTL audio limit probe
   --no-record                Disable VCR tape recording during Stage 1
   --no-faults                Disable synthetic fault-injection routes in Stage 2
   --recover                  Run Stage 1 cleanup recovery only (./data/live/cleanup-*.json)
@@ -88,6 +89,11 @@ while [ $# -gt 0 ]; do
             ;;
         --deep-research)
             LIVE_EXTRA_ARGS+=("--deep-research")
+            ONLY_CLEAN=0
+            shift
+            ;;
+        --probe-audio-limits)
+            LIVE_EXTRA_ARGS+=("--probe-audio-limits")
             ONLY_CLEAN=0
             shift
             ;;

@@ -4,6 +4,43 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-22
+
+### Added
+
+- Expanded C99 ABI (`3.0.0` / `0x30000`, `libwebaiprovider.so.3`) with `uint32_t struct_size` on `wp_audio_config_t` and `wp_transcription_event_t` (single clean struct layout without duplicate `v2` types), `wp_audio_config_init`, `wp_audio_limits_for_provider`, `wp_audio_validate_for_provider`, and `wp_audio_validate` (`include/webaiprovider/{abi,types,webaiprovider}.h`, `src/client.cpp`).
+- Added `WP_CAP_TEMPORARY_MULTI_TURN` (`23` / `temporary_multi_turn`, `Capability::TemporaryMultiTurn` / `Capability.TemporaryMultiTurn`), enabled for ChatGPT, Claude, and Gemini after live context-preservation verification (kept off for Grok while HTTP 429 rate limits apply).
+- Added distinct streaming lifecycle event kinds: `WP_TRANSCRIBE_SERVER_STOP_REQUESTED` (`9`), `WP_TRANSCRIBE_SESSION_EXPIRED` (`10`), and `WP_TRANSCRIBE_DISCONNECTED` (`11`), plus `timeout_ms` on `wp_audio_config_t` and `revision`, `audio_start_ms`, `audio_duration_ms`, and `session_expires_at_ms` on `wp_transcription_event_t` (`src/audio/speech_engines.cpp`).
+- Structured `provider_audio_limits_json` with separate `file` and `stream` limit objects, `max_buffer_bytes`, `session_ttl_ms`, `supported_sample_rates`, `supported_channels`, `supported_languages` (`null` when unpublished), `supports_auto_language`, `supports_partial_transcript`, `supports_final_transcript`, `supports_audio_context_prompt`, `max_concurrent_sessions`, and `limit_kinds` (`"known" | "unknown" | "unlimited"`).
+- Exposed typed `AudioLimits` (including `AudioFileLimits`, `AudioStreamLimits`, `LimitKind`), `Audio::validate` / `AsyncAudio::validate`, `audio_limits_for_provider`, `validate_audio_for_provider`, `timeout_ms`, and new `TranscriptionEvent` fields across C++20 (`webaiprovider.hpp`), Rust, Python, and Node.js/TypeScript.
+- Added a zero-overhead, sanitized VCR tap recorder (`src/transport/tap_recorder.{hpp,cpp}`) wired into `curl_transport` and `curl_websocket` with thread-local scoping (`TapRecorderScope`) and scenario tagging (`TapScenarioScope`) to capture HTTP, streaming SSE, and WebSocket sessions without persisting secrets.
+- Replaced the legacy Python live test suite with a two-stage native C++20 live & 4-language replay parity suite under `tools/live_tests/` and `run_live_tests.sh`:
+  - Stage 1 (`wp_live_tests`): Runs all 4 providers (`chatgpt`, `claude`, `gemini`, `grok`) in parallel with pacing gates, cleanup journal recovery (`./data/live/cleanup-*.json`), atomic tape staging (`.tmp` → `rename`), low/standard thinking effort selection, `send.temporary_multi_turn`, `tool.image_gen`, `tool.deep_research` plan + cancel (full run opt-in via `--deep-research`), `--probe-audio-limits` (opt-in ChatGPT 4 MiB / 30s / TTL probe), `--all-models`, transient GET timeout retry, Auto router skipping, and 429 fast-bail.
+  - Stage 2 (`wp_replay_server` + C, Python, Rust, and Node.js parity runners): Replays recorded sanitized tapes plus synthetic fault-injection routes (`404`, `501`, ChatGPT attachment 404 fallback, and Gemini `batchexecute` POST-body faults) across all 4 bindings with zero remote requests, covering `audio.inspect`, `audio.validate`, and `messages.send_stream` (`11–12` checks per provider).
+- Added offline regression tests covering Claude `content[].text` retry resolution, `HTTP 501` mapping, sized audio configs, `wp_audio_validate`, `revision`, `session_expires_at_ms`, `server.stop_requested`, Grok timestamps/detected language, and unexpected `DISCONNECTED` events (`tests/test_providers.cpp`, `tests/test_transport.cpp`, `tests/test_audio.cpp`, `bindings/rust/tests/offline.rs`, `bindings/nodejs/tests/webaiprovider.test.mjs`).
+
+### Changed
+
+- Bumped package versions to `3.3.0` and C ABI major version to `3.0.0` (`libwebaiprovider.so.3`; `libwebaiprovider_browser_auth.so.2` unchanged).
+- Updated `tools/live_tests/README.md`, `tools/live_tests/parity/scenarios_spec.md`, `CMakeLists.txt`, and `.gitignore` for the native C++20 `wp_live_tests` / `wp_replay_server` / `wp_api_parity_c` targets and ignored local `./data/recordings/` tapes.
+- Updated `run_live_tests.sh` to support `--stage live|replay|all`, `--provider`, `--binding`, `--scenario`, `--account`, `--browser`, `--all-models`, `--deep-research`, `--probe-audio-limits`, `--no-record`, `--no-faults`, `--recover`, `--clean-recordings`, and `--with-offline`.
+
+### Removed
+
+- Removed the legacy Python live test suite (`tools/run_live_tests.py` and `tools/live_tests/{test_*.py,support/*.py}`) in favor of the unified native C++20 Stage 1 runner and 4-language Stage 2 VCR replay matrix.
+
+### Fixed
+
+- Fell back to ChatGPT project metadata when `GET /backend-api/gizmos/<id>/files` returns `HTTP 404` in `src/providers/chatgpt_provider.cpp`.
+- Resolved Claude `WP_ACTION_RETRY` prompts from `chat_messages[].content[].text` when top-level `text` is empty (`src/providers/claude_provider.cpp`), fixing `HTTP 400` retry errors under `rendering_mode=messages`.
+- Mapped `HTTP 501 Not Implemented` responses to `WP_ERR_UNSUPPORTED_OPERATION` in `src/transport/network_policy.cpp` (e.g., Grok `chats.rename` and `projects.list_chats`).
+- Exposed `default_thinking_effort: "standard"` on Gemini models when `implicit_code` is absent, added `low`/`dusuk` → `standard` and `high`/`yuksek` → `extended` effort aliases, set `b[96] = 1` for new persistent/deep-research turns, and raised deep-research `tool_timeout_ms` to `120000` (`src/providers/gemini_provider.cpp`).
+- Switched streaming transfers in `src/transport/curl_transport.cpp` to `CURLOPT_LOW_SPEED_LIMIT=1` + `CURLOPT_LOW_SPEED_TIME` with a `max(base_timeout * 3, 180000)` hard cap (preventing premature 60s aborts on slow Gemini persistent/deep-research streams) and added `CURLOPT_DNS_CACHE_TIMEOUT=300L`.
+- Referenced the Node.js libuv `wakeup_async` handle via `uv_reactor_op_begin` / `uv_reactor_op_end` during both active async client calls and `js_client_send_stream` (`bindings/nodejs/webaiprovider/wp_napi.c`), preventing standalone Node.js scripts from exiting before `open()` or `chats.stream()` settles.
+- Fixed VCR replay matching (`tools/live_tests/replay_server/matcher.cpp`, `http_ws_server.cpp`): added UUID path-segment normalization (`{uuid}`) for Claude completions, reversed Step 3/4 fallback iteration to reuse the latest matching tape entry, preferred Gemini `GET /app` entries containing `SNlM0e` over transient bootstrap responses, and stubbed `/backend-api/sentinel/chat-requirements/{prepare,finalize}` during fault-mode replay.
+- Made `CredentialStore` (`tools/live_tests/common/credentials.{hpp,cpp}`) thread-safe with mutex-guarded atomic JSON updates, auto-refreshed `default-browser` cookies across all 4 providers outside the lock so parallel runs never block or stall on rotated sessions (honoring `--browser` and skipping disk writes when unchanged), and added a one-shot refresh retry in `tools/live_tests/c_live_runner/scenarios.cpp` if `client.open` or `models.list` hits `WP_ERR_AUTH` / `WP_ERR_ACCOUNT_PAUSED`.
+- Fixed Stage 2 parity runners (`python_parity.py`, `node_parity.mjs`, `rust_parity/src/main.rs`) for `audio.inspect` and `messages.send_stream` (`WP_AUDIO_WAV=2`, `return True` stream callback, `provider.audio.inspect`, `provider._client.chats.stream`, and Rust `create_operation` + `poll_events`).
+
 ## [3.2.7] - 2026-12-20
 
 ### Fixed

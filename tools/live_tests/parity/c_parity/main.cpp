@@ -139,6 +139,17 @@ int main(int argc, char **argv) {
             record("audio.inspect", ai_ok, ms_since(t2ai), ai_ok ? "" : (err.message ? err.message : "inspect failed"));
             wp_error_reset(&err);
 
+            auto t2av = std::chrono::steady_clock::now();
+            wp_owned_str_t avinfo{};
+            wp_status_t avrc = wav.empty()
+                ? WP_ERR_INVALID_ARG
+                : wp_audio_validate(client, wav.data(), wav.size(), sv("sample_en.wav"), WP_AUDIO_WAV, 16000, 1, &avinfo, &err);
+            std::string avraw(avinfo.data ? avinfo.data : "", avinfo.len);
+            wp_owned_str_free(&avinfo);
+            bool av_ok = (avrc == WP_OK && avraw.find("wav") != std::string::npos);
+            record("audio.validate", av_ok, ms_since(t2av), av_ok ? "" : (err.message ? err.message : "validate failed"));
+            wp_error_reset(&err);
+
             auto t2s = std::chrono::steady_clock::now();
             struct StreamCap {
                 std::string text;

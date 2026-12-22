@@ -130,6 +130,18 @@ fn main() {
         Err(e) => rec("audio.inspect", false, t2ai.elapsed().as_millis(), &e.to_string()),
     }
 
+    let t2av = Instant::now();
+    match std::fs::read(&wav_path) {
+        Ok(wav) => match cli.audio().validate(&wav, "sample_en.wav", Some(AudioFormat::Wav), 16000, 1) {
+            Ok(info) => {
+                let ok = format!("{info:?}").to_lowercase().contains("wav");
+                rec("audio.validate", ok, t2av.elapsed().as_millis(), if ok { "" } else { "not wav" });
+            }
+            Err(e) => rec("audio.validate", false, t2av.elapsed().as_millis(), &e.message),
+        },
+        Err(e) => rec("audio.validate", false, t2av.elapsed().as_millis(), &e.to_string()),
+    }
+
     let t2s = Instant::now();
     let sopts = SendOptions {
         temporary: true,

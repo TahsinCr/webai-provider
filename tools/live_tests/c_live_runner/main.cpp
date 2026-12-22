@@ -36,6 +36,7 @@ void print_help() {
         "  --no-record            Disable ./data/recordings/<provider>.tape.jsonl recording\n"
         "  --recover              Clean pending ./data/live/cleanup-*.json entries only\n"
         "  --deep-research        Enable opt-in deep research scenario\n"
+        "  --probe-audio-limits   Enable opt-in ChatGPT 4 MiB / 30s / TTL audio limit probe\n"
         "  -h, --help             Show this help\n"
     );
 }
@@ -76,6 +77,8 @@ int main(int argc, char **argv) {
             opts.recover_only = true;
         } else if (arg == "--deep-research") {
             opts.deep_research = true;
+        } else if (arg == "--probe-audio-limits") {
+            opts.probe_audio_limits = true;
         } else {
             std::fprintf(stderr, "Unknown argument: %s (try --help)\n", arg.c_str());
             return 2;

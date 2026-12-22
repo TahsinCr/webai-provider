@@ -11,4 +11,4 @@ dependencies = [
 
 [[package]]
 name = "webai-provider"
-version = "3.2.7"
+version = "3.3.0"

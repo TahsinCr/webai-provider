@@ -105,6 +105,17 @@ async function main() {
     rec("audio.inspect", false, t2ai, String(err?.message ?? err));
   }
 
+  const t2av = Date.now();
+  try {
+    const wav = fs.readFileSync(path.join(root, "fixtures/audio/sample_en.wav"));
+    const vinfo = provider.audio.validate(wav, { filename: "sample_en.wav", format: AudioFormat.Wav, sampleRateHz: 16000, channels: 1 });
+    const raw = JSON.stringify(vinfo).toLowerCase();
+    const ok = raw.includes("wav");
+    rec("audio.validate", ok, t2av, ok ? "" : raw);
+  } catch (err) {
+    rec("audio.validate", false, t2av, String(err?.message ?? err));
+  }
+
   const t2s = Date.now();
   try {
     let text = "";

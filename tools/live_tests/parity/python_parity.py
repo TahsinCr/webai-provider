@@ -98,6 +98,15 @@ def main() -> int:
     except Exception as exc:
         rec("audio.inspect", False, t2ai, str(exc))
 
+    t2av = time.monotonic()
+    try:
+        wav = (ROOT / "fixtures" / "audio" / "sample_en.wav").read_bytes()
+        vinfo = str(_core.audio_validate(args.provider, wav, "sample_en.wav", 2, 16000, 1))
+        ok = "wav" in vinfo.lower()
+        rec("audio.validate", ok, t2av, "" if ok else vinfo)
+    except Exception as exc:
+        rec("audio.validate", False, t2av, str(exc))
+
     t2s = time.monotonic()
     try:
         chunks: list[str] = []
