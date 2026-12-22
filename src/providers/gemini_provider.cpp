@@ -1082,8 +1082,11 @@ async::Task<wp_status_t> GeminiProviderEngine::send_stream_async(
         cap_val = selected_model->capacity;
         cap_slot = selected_model->capacity_slot;
         if (!req_eff.empty()) {
+            std::string norm_eff = ascii_lower(req_eff);
+            if (norm_eff == "low" || norm_eff == "dusuk") norm_eff = "standard";
+            else if (norm_eff == "high" || norm_eff == "yuksek") norm_eff = "extended";
             for (const auto &[eid, code] : selected_model->efforts) {
-                if (eid == req_eff) {
+                if (eid == norm_eff) {
                     model_thinking = code;
                     break;
                 }
@@ -1367,6 +1370,9 @@ async::Task<wp_status_t> GeminiProviderEngine::send_stream_async(
         else if (idx == 80 && model_thinking.has_value()) bjb.arr_append_i64(b, *model_thinking);
         else if (idx == 91 && has_action) bjb.arr_append_i64(b, 1);
         else if (idx == 96 && has_action) bjb.arr_append_i64(b, 0);
+        else if (idx == 96 && !has_action && temporary_flag == 0 && chat_id.empty()) {
+            bjb.arr_append_i64(b, 1);
+        }
         else if (idx == 98 && has_action) bjb.arr_append_i64(b, 1);
         else {
             bjb.arr_append_null(b);
@@ -2128,6 +2134,7 @@ async::Task<wp_status_t> GeminiProviderEngine::research_start_async(
     opts.chat_id = c_from_sv(chat_id);
     opts.model = c_from_sv(model_id);
     opts.tool = WP_TOOL_DEEP_RESEARCH;
+    opts.tool_timeout_ms = 120000;
 
     struct Cap {
         std::string conv_id;

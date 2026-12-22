@@ -425,9 +425,22 @@ void configure_easy_handle(
     curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(transport->config.connect_timeout_ms));
 
-    uint32_t total_timeout =
+    const bool is_stream = st.is_stream;
+    const uint32_t base_timeout =
         prepared.timeout_ms > 0 ? prepared.timeout_ms : transport->config.read_timeout_ms;
-    curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, static_cast<long>(total_timeout));
+    if (is_stream && base_timeout >= 2000u) {
+        const long low_speed_sec =
+            static_cast<long>(std::max<uint32_t>(1u, (base_timeout + 999u) / 1000u));
+        curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, low_speed_sec);
+        const uint32_t hard_cap =
+            prepared.timeout_ms > 0 ? prepared.timeout_ms
+                                    : std::max<uint32_t>(base_timeout * 3u, 180000u);
+        curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, static_cast<long>(hard_cap));
+    } else {
+        curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, static_cast<long>(base_timeout));
+    }
+    curl_easy_setopt(easy, CURLOPT_DNS_CACHE_TIMEOUT, 300L);
 
     if (!transport->config.verify_tls) {
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
