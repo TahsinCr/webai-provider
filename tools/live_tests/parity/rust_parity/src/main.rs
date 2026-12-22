@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use webaiprovider::{Account, AccountOptions, ErrorKind, ProviderOptions, ProviderType, Runtime, WebAIProvider};
+use webaiprovider::{Account, AccountOptions, AudioFormat, ErrorKind, ProviderOptions, ProviderType, Runtime, SendOptions, StreamEventKind, WebAIProvider};
 
 fn parse_provider(s: &str) -> ProviderType {
     match s {
@@ -114,6 +114,52 @@ fn main() {
     match cli.audio().limits() {
         Ok(_) => rec("audio.limits", true, t2a.elapsed().as_millis(), ""),
         Err(e) => rec("audio.limits", false, t2a.elapsed().as_millis(), &e.message),
+    }
+
+    let t2ai = Instant::now();
+    let wav_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../fixtures/audio/sample_en.wav");
+    match std::fs::read(&wav_path) {
+        Ok(wav) => match cli.audio().inspect(&wav, "sample_en.wav", Some(AudioFormat::Wav), 16000, 1) {
+            Ok(info) => {
+                let ok = format!("{info:?}").to_lowercase().contains("wav");
+                rec("audio.inspect", ok, t2ai.elapsed().as_millis(), if ok { "" } else { "not wav" });
+            }
+            Err(e) => rec("audio.inspect", false, t2ai.elapsed().as_millis(), &e.message),
+        },
+        Err(e) => rec("audio.inspect", false, t2ai.elapsed().as_millis(), &e.to_string()),
+    }
+
+    let t2s = Instant::now();
+    let sopts = SendOptions {
+        temporary: true,
+        ..SendOptions::default()
+    };
+    match cli.chats().create_operation("parity stream", &sopts) {
+        Ok(op) => {
+            let obs = op.register_observer().ok();
+            let res = op.start();
+            let polled = op.poll_events(0, 512).map(|(evs, _, _)| evs).unwrap_or_default();
+            if let Some(id) = obs {
+                op.unregister_observer(id);
+            }
+            match res {
+                Ok(resp) => {
+                    let done = polled.iter().any(|ev| {
+                        matches!(ev.kind, StreamEventKind::GenerationEnd | StreamEventKind::StatusTerminal)
+                    });
+                    let ok = done && !resp.text.is_empty();
+                    rec(
+                        "messages.send_stream",
+                        ok,
+                        t2s.elapsed().as_millis(),
+                        if ok { "" } else { "empty/incomplete stream" },
+                    );
+                }
+                Err(e) => rec("messages.send_stream", false, t2s.elapsed().as_millis(), &e.message),
+            }
+        }
+        Err(e) => rec("messages.send_stream", false, t2s.elapsed().as_millis(), &e.message),
     }
 
     if ptype == ProviderType::ChatGPT {

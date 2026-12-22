@@ -108,14 +108,61 @@ void TapeMatcher::reset() {
     for (auto &e : entries_) e.consumed = false;
 }
 
+namespace {
+
+bool is_hex_ch(char c) noexcept {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+bool is_uuid_segment(std::string_view seg) noexcept {
+    if (seg.size() != 36) return false;
+    for (size_t i = 0; i < 36; ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (seg[i] != '-') return false;
+        } else if (!is_hex_ch(seg[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string normalize_dynamic_path(std::string_view base) {
+    std::string out;
+    out.reserve(base.size());
+    size_t i = 0;
+    while (i < base.size()) {
+        size_t slash = base.find('/', i);
+        size_t end = (slash == std::string_view::npos) ? base.size() : slash;
+        std::string_view seg = base.substr(i, end - i);
+        if (is_uuid_segment(seg)) out += "{uuid}";
+        else out.append(seg);
+        if (slash == std::string_view::npos) break;
+        out.push_back('/');
+        i = slash + 1;
+    }
+    return out;
+}
+
+}  // namespace
+
 std::optional<TapeEntry> TapeMatcher::match_http(
     const std::string &method, const std::string &path_and_query
 ) {
     std::string base = strip_query(path_and_query);
+    std::string norm = normalize_dynamic_path(base);
     std::lock_guard<std::mutex> lock(mu_);
+    // For Gemini GET /app, ignore earlier transient bootstrap responses lacking SNlM0e if a valid one exists.
+    const bool prefer_snlm0e = (method == "GET" && base == "/app") &&
+        std::any_of(entries_.begin(), entries_.end(), [](const TapeEntry &e) {
+            return e.kind != "ws_session" && e.method == "GET" && e.base_path == "/app" &&
+                   e.body.find("SNlM0e") != std::string::npos;
+        });
+    auto usable = [prefer_snlm0e](const TapeEntry &e) {
+        return !prefer_snlm0e || e.body.find("SNlM0e") != std::string::npos;
+    };
     // 1. Exact unconsumed method + path+query match.
     for (auto &e : entries_) {
-        if (e.consumed || e.kind == "ws_session") continue;
+        if (e.consumed || e.kind == "ws_session" || !usable(e)) continue;
         if (e.method == method && e.path == path_and_query) {
             e.consumed = true;
             return e;
@@ -123,17 +170,26 @@ std::optional<TapeEntry> TapeMatcher::match_http(
     }
     // 2. Unconsumed method + base_path match (handles dynamic query/cursors).
     for (auto &e : entries_) {
-        if (e.consumed || e.kind == "ws_session") continue;
+        if (e.consumed || e.kind == "ws_session" || !usable(e)) continue;
         if (e.method == method && e.base_path == base) {
             e.consumed = true;
             return e;
         }
     }
     // 3. Re-use last matching base_path entry (allows multiple languages to replay without reset).
-    for (auto &e : entries_) {
-        if (e.kind == "ws_session") continue;
-        if (e.method == method && e.base_path == base) {
-            return e;
+    for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+        if (it->kind == "ws_session" || !usable(*it)) continue;
+        if (it->method == method && it->base_path == base) {
+            return *it;
+        }
+    }
+    // 4. Normalized UUID segment fallback (e.g. Claude /chat_conversations/<uuid>/completion across 4 bindings).
+    if (norm.find("{uuid}") != std::string::npos) {
+        for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+            if (it->kind == "ws_session" || it->method != method || !usable(*it)) continue;
+            if (normalize_dynamic_path(it->base_path) == norm) {
+                return *it;
+            }
         }
     }
     return std::nullopt;

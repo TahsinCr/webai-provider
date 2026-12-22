@@ -292,10 +292,13 @@ void ReplayServer::handle_fault_route(int fd, const std::string &method, const s
         );
         return;
     }
-    if (method == "POST" && path == "/backend-api/sentinel/chat-requirements") {
+    if (method == "POST" &&
+        (path == "/backend-api/sentinel/chat-requirements" ||
+         path == "/backend-api/sentinel/chat-requirements/prepare" ||
+         path == "/backend-api/sentinel/chat-requirements/finalize")) {
         send_http(
             fd, 200, "OK", {},
-            R"({"token":"sentinel_parity_tok","proofofwork":{"required":false},"turnstile":{"required":false}})"
+            R"({"token":"sentinel_parity_tok","prepare_token":"sentinel_prep_tok","persona":"chatgpt-paid","proofofwork":{"required":false},"turnstile":{"required":false},"so":{"required":false}})"
         );
         return;
     }
@@ -371,7 +374,8 @@ void ReplayServer::handle_client(int fd) {
         req_body.find("fault_501") != std::string::npos;
     if (path == "/__ready__" || path == "/__reset__" ||
         (fault_mode_ && (path.find("fault_") != std::string::npos || body_fault ||
-                         path.rfind("/backend-api/gizmos/proj_fb", 0) == 0))) {
+                         path.rfind("/backend-api/gizmos/proj_fb", 0) == 0 ||
+                         path.rfind("/backend-api/sentinel/chat-requirements", 0) == 0))) {
         std::string match_key = path;
         if (body_fault && match_key.find("fault_") == std::string::npos) {
             if (req_body.find("fault_429") != std::string::npos) match_key += "&fault_429";

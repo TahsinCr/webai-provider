@@ -1,10 +1,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "../common/credentials.hpp"
+#include "../common/fs_util.hpp"
 #include "json/json.hpp"
 #include "webaiprovider/webaiprovider.h"
 
@@ -119,6 +121,46 @@ int main(int argc, char **argv) {
             bool a_ok = (alrc == WP_OK && lim.len > 2);
             wp_owned_str_free(&lim);
             record("audio.limits", a_ok, ms_since(t2a), a_ok ? "" : (err.message ? err.message : "err"));
+            wp_error_reset(&err);
+
+            auto t2ai = std::chrono::steady_clock::now();
+            auto wav_path = wp::live::find_repo_root() / "fixtures/audio/sample_en.wav";
+            std::vector<uint8_t> wav;
+            if (std::ifstream ifs(wav_path, std::ios::binary); ifs.is_open()) {
+                wav.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+            }
+            wp_owned_str_t ainfo{};
+            wp_status_t airc = wav.empty()
+                ? WP_ERR_INVALID_ARG
+                : wp_audio_inspect(wav.data(), wav.size(), sv("sample_en.wav"), WP_AUDIO_WAV, 16000, 1, &ainfo, &err);
+            std::string airaw(ainfo.data ? ainfo.data : "", ainfo.len);
+            wp_owned_str_free(&ainfo);
+            bool ai_ok = (airc == WP_OK && airaw.find("wav") != std::string::npos);
+            record("audio.inspect", ai_ok, ms_since(t2ai), ai_ok ? "" : (err.message ? err.message : "inspect failed"));
+            wp_error_reset(&err);
+
+            auto t2s = std::chrono::steady_clock::now();
+            struct StreamCap {
+                std::string text;
+                bool done = false;
+            } scap;
+            auto scb = [](const wp_stream_event_t *ev, void *ud) -> int {
+                auto *c = static_cast<StreamCap *>(ud);
+                if (ev->kind == WP_EVENT_OUTPUT_DELTA && ev->text.data && ev->text.len > 0) {
+                    c->text.append(ev->text.data, ev->text.len);
+                } else if (ev->kind == WP_EVENT_GENERATION_END || ev->kind == WP_EVENT_STATUS_TERMINAL) {
+                    c->done = true;
+                }
+                return 0;
+            };
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.prompt = sv("parity stream");
+            sopts.temporary = 1;
+            wp_status_t src = wp_chats_send_stream(client, &sopts, scb, &scap, nullptr, &err);
+            bool s_ok = (src == WP_OK && scap.done && !scap.text.empty());
+            record("messages.send_stream", s_ok, ms_since(t2s),
+                   s_ok ? "" : (err.message ? err.message : "empty/incomplete stream"));
             wp_error_reset(&err);
 
             if (ptype == WP_PROVIDER_CHATGPT) {

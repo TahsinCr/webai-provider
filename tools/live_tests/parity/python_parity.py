@@ -89,6 +89,42 @@ def main() -> int:
     except Exception as exc:
         rec("audio.limits", False, t2a, str(exc))
 
+    t2ai = time.monotonic()
+    try:
+        wav = (ROOT / "fixtures" / "audio" / "sample_en.wav").read_bytes()
+        info = str(_core.audio_inspect(wav, "sample_en.wav", 2, 16000, 1))
+        ok = "wav" in info.lower()
+        rec("audio.inspect", ok, t2ai, "" if ok else info)
+    except Exception as exc:
+        rec("audio.inspect", False, t2ai, str(exc))
+
+    t2s = time.monotonic()
+    try:
+        chunks: list[str] = []
+        done = False
+
+        def _on_ev(ev: dict[str, object]) -> int:
+            nonlocal done
+            kind = ev.get("kind")
+            if kind == 6:  # WP_EVENT_OUTPUT_DELTA
+                txt = ev.get("text")
+                if isinstance(txt, str) and txt:
+                    chunks.append(txt)
+            elif kind in (9, 17):  # GENERATION_END / STATUS_TERMINAL
+                done = True
+            return True
+
+        cli.chats_send_stream(
+            chat_id="",
+            prompt="parity stream",
+            temporary=True,
+            on_event=_on_ev,
+        )
+        ok = done and bool("".join(chunks))
+        rec("messages.send_stream", ok, t2s, "" if ok else "empty/incomplete stream")
+    except Exception as exc:
+        rec("messages.send_stream", False, t2s, str(exc))
+
     if args.provider == "chatgpt":
         t3 = time.monotonic()
         try:

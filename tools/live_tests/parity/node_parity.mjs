@@ -2,6 +2,7 @@
 /**
  * Stage 2 Node.js full-path parity runner against wp_replay_server (0 remote requests).
  */
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,7 +34,7 @@ async function main() {
     process.stderr.write("Usage: node node_parity.mjs --origin http://127.0.0.1:<port> [--provider chatgpt]\n");
     process.exit(2);
   }
-  const { WebAIProvider, Capability } = await import(path.join(root, "bindings/nodejs/webaiprovider/index.js"));
+  const { WebAIProvider, Capability, AudioFormat, StreamEventKind } = await import(path.join(root, "bindings/nodejs/webaiprovider/index.js"));
   const checks = [];
   let passed = 0;
   let failed = 0;
@@ -91,6 +92,30 @@ async function main() {
     rec("audio.limits", Boolean(lim), t2a);
   } catch (err) {
     rec("audio.limits", false, t2a, String(err?.message ?? err));
+  }
+
+  const t2ai = Date.now();
+  try {
+    const wav = fs.readFileSync(path.join(root, "fixtures/audio/sample_en.wav"));
+    const info = provider.audio.inspect(wav, { filename: "sample_en.wav", format: AudioFormat.Wav, sampleRateHz: 16000, channels: 1 });
+    const raw = JSON.stringify(info).toLowerCase();
+    const ok = raw.includes("wav");
+    rec("audio.inspect", ok, t2ai, ok ? "" : raw);
+  } catch (err) {
+    rec("audio.inspect", false, t2ai, String(err?.message ?? err));
+  }
+
+  const t2s = Date.now();
+  try {
+    let text = "";
+    let done = false;
+    for await (const ev of provider._client.chats.stream("parity stream", { temporary: true })) {
+      if (ev?.kind === StreamEventKind.OutputDelta && ev.text) text += ev.text;
+      else if (ev?.kind === StreamEventKind.GenerationEnd || ev?.kind === StreamEventKind.StatusTerminal) done = true;
+    }
+    rec("messages.send_stream", done && text.length > 0, t2s, done && text.length > 0 ? "" : "empty/incomplete stream");
+  } catch (err) {
+    rec("messages.send_stream", false, t2s, String(err?.message ?? err));
   }
 
   if (args.provider === "chatgpt") {
