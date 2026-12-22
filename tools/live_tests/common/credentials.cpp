@@ -39,6 +39,11 @@ CredentialStore::CredentialStore(std::filesystem::path repo_root)
       file_(config_dir_ / "credentials.json") {}
 
 bool CredentialStore::load_all(std::vector<LiveAccount> &out, std::string &err) {
+    std::lock_guard<std::mutex> lock(mu_);
+    return load_all_locked(out, err);
+}
+
+bool CredentialStore::load_all_locked(std::vector<LiveAccount> &out, std::string &err) {
     out.clear();
     if (!std::filesystem::exists(file_)) {
         return true;
@@ -95,7 +100,7 @@ bool CredentialStore::load_all(std::vector<LiveAccount> &out, std::string &err) 
     return true;
 }
 
-bool CredentialStore::save_all(const std::vector<LiveAccount> &accounts, std::string &err) {
+bool CredentialStore::save_all_locked(const std::vector<LiveAccount> &accounts, std::string &err) {
     if (!ensure_private_dir(config_dir_, err)) return false;
     if (!require_git_ignored(repo_root_, file_, err)) return false;
     wp::core::json::JsonBuilder jb;
@@ -170,19 +175,30 @@ bool CredentialStore::refresh_default_browser(
         err = "No browser cookies found for " + provider;
         return false;
     }
+    std::lock_guard<std::mutex> lock(mu_);
     std::vector<LiveAccount> all;
     std::string lerr;
-    (void)load_all(all, lerr);
+    (void)load_all_locked(all, lerr);
     bool updated = false;
+    bool changed = false;
     for (auto &a : all) {
         if (a.provider == provider && a.alias == "default-browser") {
-            a.cookies = out.cookies;
+            if (a.cookies != out.cookies) {
+                a.cookies = out.cookies;
+                changed = true;
+            }
             updated = true;
             break;
         }
     }
-    if (!updated) all.push_back(out);
-    return save_all(all, err);
+    if (!updated) {
+        all.push_back(out);
+        changed = true;
+    }
+    if (!changed) {
+        return true;
+    }
+    return save_all_locked(all, err);
 #endif
 }
 
@@ -194,32 +210,60 @@ bool CredentialStore::select_for_provider(
     LiveAccount &out,
     std::string &err
 ) {
-    std::vector<LiveAccount> all;
-    if (!load_all(all, err)) return false;
-
     std::vector<LiveAccount> matching;
-    for (const auto &acc : all) {
-        if (acc.provider != provider) continue;
-        if (!alias_filter.empty() && acc.alias != alias_filter) continue;
-        if (!acc.cookies.empty()) matching.push_back(acc);
-    }
-    if (matching.size() == 1) {
-        out = std::move(matching[0]);
-        return true;
+    {
+        std::vector<LiveAccount> all;
+        if (!load_all(all, err)) return false;
+        for (auto &acc : all) {
+            if (acc.provider != provider) continue;
+            if (!alias_filter.empty() && acc.alias != alias_filter) continue;
+            if (!acc.cookies.empty()) matching.push_back(std::move(acc));
+        }
     }
     if (matching.size() > 1) {
         err = "Multiple saved accounts for " + provider + "; specify --account <alias>";
         return false;
     }
+
+    const bool has_cached = (matching.size() == 1);
+    if (!has_cached && !alias_filter.empty() && alias_filter != "default-browser") {
+        err = "Account alias '" + alias_filter + "' not configured for " + provider;
+        return false;
+    }
+    const bool is_default_browser = !has_cached || matching[0].alias == "default-browser";
+    if (!is_default_browser) {
+        out = std::move(matching[0]);
+        return true;
+    }
+
+    // Always prefer fresh live browser cookies for default-browser so rotated sessions
+    // (across all providers) never stall on stale cache; extraction runs outside mu_
+    // so parallel providers do not block each other.
+    if (allow_browser_import) {
+        LiveAccount fresh;
+        std::string rerr;
+        if (refresh_default_browser(provider, browser_name, fresh, rerr)) {
+            out = std::move(fresh);
+            return true;
+        }
+        if (has_cached) {
+            out = std::move(matching[0]);
+            return true;
+        }
+        err = std::move(rerr);
+        return false;
+    }
+
+    if (has_cached) {
+        out = std::move(matching[0]);
+        return true;
+    }
     if (!alias_filter.empty() && alias_filter != "default-browser") {
         err = "Account alias '" + alias_filter + "' not configured for " + provider;
         return false;
     }
-    if (!allow_browser_import) {
-        err = "No configured account found for " + provider;
-        return false;
-    }
-    return refresh_default_browser(provider, browser_name, out, err);
+    err = "No configured account found for " + provider;
+    return false;
 }
 
 }  // namespace wp::live

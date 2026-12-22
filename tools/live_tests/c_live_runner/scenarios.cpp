@@ -340,9 +340,12 @@ ProviderRunOutcome run_provider_live(
     wp_client_t *client = create_and_open_client(rt, acc, &wp_acc, &werr);
     if (client == nullptr && acc.alias == "default-browser" &&
         (werr.status == WP_ERR_AUTH || werr.status == WP_ERR_ACCOUNT_PAUSED)) {
-        wp_error_reset(&werr);
+        LiveAccount fresh;
         std::string rerr;
-        if (creds.refresh_default_browser(provider, opts.browser_name, acc, rerr)) {
+        if (creds.refresh_default_browser(provider, opts.browser_name, fresh, rerr) &&
+            fresh.cookies != acc.cookies) {
+            wp_error_reset(&werr);
+            acc = std::move(fresh);
             client = create_and_open_client(rt, acc, &wp_acc, &werr);
         }
     }
@@ -385,6 +388,33 @@ ProviderRunOutcome run_provider_live(
             auto t0 = std::chrono::steady_clock::now();
             wp_owned_str_t out{};
             wp_status_t rc = wp_models_list(client, 1, &out, &werr);
+            if ((rc == WP_ERR_AUTH || rc == WP_ERR_ACCOUNT_PAUSED) &&
+                acc.alias == "default-browser") {
+                LiveAccount fresh;
+                std::string rerr;
+                if (creds.refresh_default_browser(provider, opts.browser_name, fresh, rerr) &&
+                    fresh.cookies != acc.cookies) {
+                    wp_error_reset(&werr);
+                    wp_client_close(client, nullptr);
+                    wp_client_destroy(client);
+                    wp_account_destroy(wp_acc);
+                    wp_acc = nullptr;
+                    acc = std::move(fresh);
+                    client = create_and_open_client(rt, acc, &wp_acc, &werr);
+                    if (client != nullptr) {
+                        caps = wp_client_capabilities(client);
+                        out = wp_owned_str_t{};
+                        rc = wp_models_list(client, 1, &out, &werr);
+                    } else {
+                        wp_status_t st = werr.status != WP_OK ? werr.status : WP_ERR_AUTH;
+                        report.push({"live", "core", "sync", provider, "models", "models.list", classify_status(st), elapsed_ms(t0), extract_err_note(st, werr)});
+                        outcome.had_failure = (classify_status(st) == ResultStatus::Failed);
+                        wp_error_reset(&werr);
+                        wp_runtime_destroy(rt);
+                        return outcome;
+                    }
+                }
+            }
             if (rc == WP_OK) {
                 std::string raw = owned_to_str(out);
                 auto doc = wp::core::json::JsonDoc::parse(raw, nullptr);
