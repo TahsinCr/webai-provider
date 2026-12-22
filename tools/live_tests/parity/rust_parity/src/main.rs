@@ -104,6 +104,18 @@ fn main() {
         Err(e) => rec("chats.list", false, t2.elapsed().as_millis(), &e.message),
     }
 
+    let t2p = Instant::now();
+    match cli.projects().list_page("", 10) {
+        Ok(_) => rec("projects.list", true, t2p.elapsed().as_millis(), ""),
+        Err(e) => rec("projects.list", false, t2p.elapsed().as_millis(), &e.message),
+    }
+
+    let t2a = Instant::now();
+    match cli.audio().limits() {
+        Ok(_) => rec("audio.limits", true, t2a.elapsed().as_millis(), ""),
+        Err(e) => rec("audio.limits", false, t2a.elapsed().as_millis(), &e.message),
+    }
+
     if ptype == ProviderType::ChatGPT {
         let t3 = Instant::now();
         match cli.projects().project("proj_fb").list_attachments() {
@@ -133,6 +145,17 @@ fn main() {
             e.kind == ErrorKind::RemoteNotFound,
             t4.elapsed().as_millis(),
             if e.kind == ErrorKind::RemoteNotFound { "" } else { &e.message },
+        ),
+    }
+
+    let t5 = Instant::now();
+    match cli.projects().get("fault_501") {
+        Ok(_) => rec("errors.unsupported_501", false, t5.elapsed().as_millis(), "expected UnsupportedOperation"),
+        Err(e) => rec(
+            "errors.unsupported_501",
+            e.kind == ErrorKind::UnsupportedOperation,
+            t5.elapsed().as_millis(),
+            if e.kind == ErrorKind::UnsupportedOperation { "" } else { &e.message },
         ),
     }
 

@@ -75,6 +75,20 @@ def main() -> int:
     except Exception as exc:
         rec("chats.list", False, t2, str(exc))
 
+    t2p = time.monotonic()
+    try:
+        cli.projects_list_page("", 10)
+        rec("projects.list", True, t2p)
+    except Exception as exc:
+        rec("projects.list", False, t2p, str(exc))
+
+    t2a = time.monotonic()
+    try:
+        lim = cli.audio_limits()
+        rec("audio.limits", len(str(lim)) > 2, t2a)
+    except Exception as exc:
+        rec("audio.limits", False, t2a, str(exc))
+
     if args.provider == "chatgpt":
         t3 = time.monotonic()
         try:
@@ -92,6 +106,15 @@ def main() -> int:
         msg = f"{type(exc).__name__}: {exc}".lower()
         ok = "not found" in msg or "notfound" in msg or "404" in msg
         rec("errors.not_found", ok, t4, "" if ok else msg)
+
+    t5 = time.monotonic()
+    try:
+        cli.projects_get("fault_501")
+        rec("errors.unsupported_501", False, t5, "expected unsupported error")
+    except Exception as exc:
+        msg = f"{type(exc).__name__}: {exc}".lower()
+        ok = "unsupported" in msg or "501" in msg
+        rec("errors.unsupported_501", ok, t5, "" if ok else msg)
 
     cli.close()
     rec("client.close", True, time.monotonic())

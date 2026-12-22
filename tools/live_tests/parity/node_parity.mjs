@@ -77,6 +77,22 @@ async function main() {
     rec("chats.list", false, t2, String(err?.message ?? err));
   }
 
+  const t2p = Date.now();
+  try {
+    await provider.projects.list({ limit: 10 });
+    rec("projects.list", true, t2p);
+  } catch (err) {
+    rec("projects.list", false, t2p, String(err?.message ?? err));
+  }
+
+  const t2a = Date.now();
+  try {
+    const lim = await provider.audio.limits();
+    rec("audio.limits", Boolean(lim), t2a);
+  } catch (err) {
+    rec("audio.limits", false, t2a, String(err?.message ?? err));
+  }
+
   if (args.provider === "chatgpt") {
     const t3 = Date.now();
     try {
@@ -97,6 +113,16 @@ async function main() {
     const msg = `${err?.name ?? ""} ${err?.message ?? ""}`.toLowerCase();
     const ok = msg.includes("not found") || msg.includes("notfound") || msg.includes("404");
     rec("errors.not_found", ok, t4, ok ? "" : msg);
+  }
+
+  const t5 = Date.now();
+  try {
+    await provider.projects.get("fault_501");
+    rec("errors.unsupported_501", false, t5, "expected UnsupportedOperation");
+  } catch (err) {
+    const msg = `${err?.name ?? ""} ${err?.message ?? ""}`.toLowerCase();
+    const ok = msg.includes("unsupported") || msg.includes("501");
+    rec("errors.unsupported_501", ok, t5, ok ? "" : msg);
   }
 
   await provider.close();

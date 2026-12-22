@@ -106,6 +106,21 @@ int main(int argc, char **argv) {
             record("chats.list", crc == WP_OK, ms_since(t2), crc == WP_OK ? "" : (err.message ? err.message : "err"));
             wp_error_reset(&err);
 
+            auto t2p = std::chrono::steady_clock::now();
+            wp_owned_str_t projs{};
+            wp_status_t prc = wp_projects_list_page(client, sv(""), 10, &projs, &err);
+            wp_owned_str_free(&projs);
+            record("projects.list", prc == WP_OK, ms_since(t2p), prc == WP_OK ? "" : (err.message ? err.message : "err"));
+            wp_error_reset(&err);
+
+            auto t2a = std::chrono::steady_clock::now();
+            wp_owned_str_t lim{};
+            wp_status_t alrc = wp_audio_limits(client, &lim, &err);
+            bool a_ok = (alrc == WP_OK && lim.len > 2);
+            wp_owned_str_free(&lim);
+            record("audio.limits", a_ok, ms_since(t2a), a_ok ? "" : (err.message ? err.message : "err"));
+            wp_error_reset(&err);
+
             if (ptype == WP_PROVIDER_CHATGPT) {
                 auto t3 = std::chrono::steady_clock::now();
                 wp_owned_str_t atts{};
@@ -124,6 +139,14 @@ int main(int argc, char **argv) {
             wp_owned_str_free(&nf);
             record("errors.not_found", nrc == WP_ERR_REMOTE_NOT_FOUND, ms_since(t4),
                    nrc == WP_ERR_REMOTE_NOT_FOUND ? "" : ("status=" + std::to_string(static_cast<int>(nrc))));
+            wp_error_reset(&err);
+
+            auto t5 = std::chrono::steady_clock::now();
+            wp_owned_str_t un{};
+            wp_status_t urc = wp_projects_get(client, sv("fault_501"), &un, &err);
+            wp_owned_str_free(&un);
+            record("errors.unsupported_501", urc == WP_ERR_UNSUPPORTED_OPERATION, ms_since(t5),
+                   urc == WP_ERR_UNSUPPORTED_OPERATION ? "" : ("status=" + std::to_string(static_cast<int>(urc))));
             wp_error_reset(&err);
 
             wp_client_close(client, nullptr);

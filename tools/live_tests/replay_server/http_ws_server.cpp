@@ -269,6 +269,10 @@ void ReplayServer::handle_fault_route(int fd, const std::string &method, const s
         send_http(fd, 403, "Forbidden", {}, R"({"error":"forbidden"})");
         return;
     }
+    if (path.find("fault_501") != std::string::npos) {
+        send_http(fd, 501, "Not Implemented", {}, R"({"error":"not_implemented"})");
+        return;
+    }
     if (path.find("fault_404") != std::string::npos) {
         send_http(fd, 404, "Not Found", {}, R"({"error":"not_found"})");
         return;
@@ -363,7 +367,8 @@ void ReplayServer::handle_client(int fd) {
     const bool body_fault =
         req_body.find("fault_404") != std::string::npos ||
         req_body.find("fault_429") != std::string::npos ||
-        req_body.find("fault_403") != std::string::npos;
+        req_body.find("fault_403") != std::string::npos ||
+        req_body.find("fault_501") != std::string::npos;
     if (path == "/__ready__" || path == "/__reset__" ||
         (fault_mode_ && (path.find("fault_") != std::string::npos || body_fault ||
                          path.rfind("/backend-api/gizmos/proj_fb", 0) == 0))) {
@@ -371,6 +376,7 @@ void ReplayServer::handle_client(int fd) {
         if (body_fault && match_key.find("fault_") == std::string::npos) {
             if (req_body.find("fault_429") != std::string::npos) match_key += "&fault_429";
             else if (req_body.find("fault_403") != std::string::npos) match_key += "&fault_403";
+            else if (req_body.find("fault_501") != std::string::npos) match_key += "&fault_501";
             else match_key += "&fault_404";
         }
         handle_fault_route(fd, method, match_key);

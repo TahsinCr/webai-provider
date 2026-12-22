@@ -201,7 +201,7 @@ wp_client_t *create_and_open_client(
     wp_client_options_t copts{};
     wp_client_options_init(&copts);
     copts.transport.connect_timeout_ms = 10000;
-    copts.transport.read_timeout_ms = 30000;
+    copts.transport.read_timeout_ms = 60000;
     wp_client_t *client = nullptr;
     if (wp_client_create(rt, *out_acc, &copts, &client, err) != WP_OK) {
         wp_account_destroy(*out_acc);
@@ -373,6 +373,7 @@ ProviderRunOutcome run_provider_live(
 
     // 1. Models
     std::string first_model_id;
+    std::string alt_model_id;
     if (wants_scenario(opts, "models") && has_cap(WP_CAP_MODELS)) {
         wp::core::transport::TapScenarioScope sc("models");
         std::string gerr;
@@ -395,10 +396,14 @@ ProviderRunOutcome run_provider_live(
                             if (!yyjson_is_obj(m)) continue;
                             auto id = wp::core::json::JsonDoc::as_str(yyjson_obj_get(m, "id"));
                             if (!id || id->empty()) continue;
-                            if (first_model_id.empty()) first_model_id.assign(*id);
-                            // Prefer a standard (non work-mode) model so temp & persistent chats both pass.
-                            if (id->find("-wm") == std::string_view::npos) {
+                            if (id->find("-wm") != std::string_view::npos) {
+                                if (first_model_id.empty()) first_model_id.assign(*id);
+                                continue;
+                            }
+                            if (first_model_id.empty() || first_model_id.find("-wm") != std::string_view::npos) {
                                 first_model_id.assign(*id);
+                            } else if (alt_model_id.empty() && *id != first_model_id) {
+                                alt_model_id.assign(*id);
                                 break;
                             }
                         }
@@ -409,6 +414,18 @@ ProviderRunOutcome run_provider_live(
                 if (rc == WP_ERR_RATE_LIMITED) gate.backoff_on_rate_limit();
                 report.push({"live", "core", "sync", provider, "models", "models.list", classify_status(rc), elapsed_ms(t0), extract_err_note(rc, werr)});
             }
+        }
+        if (opts.all_models && !alt_model_id.empty() && has_cap(WP_CAP_TEMPORARY) && gate.tick("models.execute_alt", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string prompt = "Reply with exactly ALT_OK";
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.prompt = sv(prompt);
+            sopts.model = sv(alt_model_id);
+            sopts.temporary = 1;
+            StreamCapture cap;
+            wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
+            report.push({"live", "core", "sync", provider, "models", "models.execute_alt", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("model=" + alt_model_id) : extract_err_note(rc, werr)});
         }
     }
 
@@ -570,11 +587,11 @@ ProviderRunOutcome run_provider_live(
         }
     }
 
-    // 3b. Tools (web search on temporary chat; deep research opt-in via --deep-research)
-    if (wants_scenario(opts, "tools") && has_cap(WP_CAP_WEB_SEARCH) && has_cap(WP_CAP_TEMPORARY)) {
+    // 3b. Tools (web search, image generation, and deep research plan-then-cancel by default; full execute with --deep-research)
+    if (wants_scenario(opts, "tools")) {
         wp::core::transport::TapScenarioScope sc("tools");
         std::string gerr;
-        if (gate.tick("tools.web_search", gerr)) {
+        if (has_cap(WP_CAP_WEB_SEARCH) && has_cap(WP_CAP_TEMPORARY) && gate.tick("tools.web_search", gerr)) {
             auto t0 = std::chrono::steady_clock::now();
             std::string prompt = "What is the capital of France? One word.";
             wp_chat_send_options_t sopts{};
@@ -586,6 +603,68 @@ ProviderRunOutcome run_provider_live(
             StreamCapture cap;
             wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
             report.push({"live", "core", "sync", provider, "tools", "tool.web_search", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
+        }
+
+        if (has_cap(WP_CAP_IMAGE_GENERATION) && has_cap(WP_CAP_TEMPORARY) && gate.tick("tools.image_gen", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string prompt = "Generate a minimal solid blue square icon.";
+            wp_chat_send_options_t sopts{};
+            wp_chat_send_options_init(&sopts);
+            sopts.prompt = sv(prompt);
+            sopts.temporary = 1;
+            sopts.tool = WP_TOOL_IMAGE_GENERATION;
+            if (!first_model_id.empty()) sopts.model = sv(first_model_id);
+            StreamCapture cap;
+            wp_status_t rc = wp_chats_send_stream(client, &sopts, on_stream_event, &cap, nullptr, &werr);
+            report.push({"live", "core", "sync", provider, "tools", "tool.image_gen", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("deltas=" + std::to_string(cap.deltas)) : extract_err_note(rc, werr)});
+        }
+
+        if (has_cap(WP_CAP_DEEP_RESEARCH) && gate.tick("tools.deep_research.plan", gerr)) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string prompt = run_id + " Outline PEP 8 rules in 3 bullets.";
+            wp_owned_str_t out{};
+            // Plan without executing unless --deep-research is explicitly set.
+            wp_status_t rc = wp_research_start(client, sv(prompt), sv(""), sv(""), nullptr, &out, &werr);
+            std::string session_id;
+            std::string dr_chat_id;
+            if (rc == WP_OK) {
+                std::string raw = owned_to_str(out);
+                if (auto doc = wp::core::json::JsonDoc::parse(raw, nullptr); doc.has_value()) {
+                    if (auto sid = wp::core::json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "session_id"))) {
+                        session_id.assign(*sid);
+                    }
+                    if (auto cid = wp::core::json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "conversation_id"))) {
+                        dr_chat_id.assign(*cid);
+                    }
+                }
+                if (!dr_chat_id.empty()) (void)journal.record("chat", dr_chat_id, run_id, jerr);
+            }
+            report.push({
+                "live", "core", "sync", provider, "tools", "tool.deep_research.plan",
+                classify_status(rc), elapsed_ms(t0),
+                rc == WP_OK ? (opts.deep_research ? "planned" : "planned+cancel") : extract_err_note(rc, werr)
+            });
+
+            if (rc == WP_OK && !session_id.empty()) {
+                if (opts.deep_research) {
+                    auto t1 = std::chrono::steady_clock::now();
+                    wp_owned_str_t aout{};
+                    wp_status_t arc = wp_research_approve(client, sv(session_id), sv(dr_chat_id), nullptr, &aout, &werr);
+                    wp_owned_str_free(&aout);
+                    report.push({"live", "core", "sync", provider, "tools", "tool.deep_research.exec", classify_status(arc), elapsed_ms(t1), arc == WP_OK ? "approved" : extract_err_note(arc, werr)});
+                } else {
+                    auto t1 = std::chrono::steady_clock::now();
+                    wp_status_t crc = wp_research_cancel(client, sv(session_id), &werr);
+                    report.push({"live", "core", "sync", provider, "tools", "tool.deep_research.cancel", classify_status(crc), elapsed_ms(t1), crc == WP_OK ? "cancelled" : extract_err_note(crc, werr)});
+                }
+            } else if (!opts.deep_research && rc == WP_OK) {
+                report.push({"live", "core", "sync", provider, "tools", "tool.deep_research.cancel", ResultStatus::Skipped, 0, "no session_id returned"});
+            }
+
+            if (!dr_chat_id.empty()) {
+                wp_status_t drc = wp_chats_delete(client, sv(dr_chat_id), &werr);
+                if (drc == WP_OK || drc == WP_ERR_REMOTE_NOT_FOUND) (void)journal.remove("chat", dr_chat_id, jerr);
+            }
         }
     }
 
