@@ -3280,6 +3280,8 @@ struct wp_js_send_stream {
 
 static void send_stream_unlink(send_stream_req_t *sr) {
     if (!sr || !sr->uvr) return;
+    const bool was_linked = (sr->prev != NULL) || (sr->uvr->active_streams == sr);
+    if (!was_linked) return;
     if (sr->prev) {
         sr->prev->next = sr->next;
     } else if (sr->uvr->active_streams == sr) {
@@ -3288,6 +3290,7 @@ static void send_stream_unlink(send_stream_req_t *sr) {
     if (sr->next) sr->next->prev = sr->prev;
     sr->prev = NULL;
     sr->next = NULL;
+    uv_reactor_op_end(sr->uvr);
 }
 
 static void send_stream_free_resources(send_stream_req_t *sr) {
@@ -3698,10 +3701,11 @@ static napi_value js_client_send_stream(napi_env env, napi_callback_info info) {
         return promise;
     }
 
-    /* Link into reactor active stream list for safe teardown. */
+    /* Link into reactor active stream list for safe teardown and keep loop alive. */
     sr->next = uvr->active_streams;
     if (uvr->active_streams) uvr->active_streams->prev = sr;
     uvr->active_streams = sr;
+    uv_reactor_op_begin(uvr);
 
     rc = wp_operation_register_observer(sr->op, &sr->observer_id, &err);
     if (rc == WP_OK) {
