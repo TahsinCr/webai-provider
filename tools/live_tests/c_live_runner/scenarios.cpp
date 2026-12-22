@@ -200,7 +200,7 @@ wp_client_t *create_and_open_client(
 
     wp_client_options_t copts{};
     wp_client_options_init(&copts);
-    copts.transport.connect_timeout_ms = 10000;
+    copts.transport.connect_timeout_ms = 20000;
     copts.transport.read_timeout_ms = 60000;
     wp_client_t *client = nullptr;
     if (wp_client_create(rt, *out_acc, &copts, &client, err) != WP_OK) {
@@ -321,11 +321,14 @@ ProviderRunOutcome run_provider_live(
         return outcome;
     }
 
-    // Install VCR tap recorder (writes ONLY sanitized records, mode 0600).
+    // Install VCR tap recorder to a staging path so a failed run never overwrites a good tape.
+    std::filesystem::path tape_path;
+    std::filesystem::path tape_tmp_path;
     std::unique_ptr<wp::core::transport::TapRecorder> recorder;
     if (opts.record_tapes && !opts.recover_only) {
-        auto tape_path = opts.recordings_dir / (provider + ".tape.jsonl");
-        recorder = std::make_unique<wp::core::transport::TapRecorder>(tape_path.string());
+        tape_path = opts.recordings_dir / (provider + ".tape.jsonl");
+        tape_tmp_path = opts.recordings_dir / (provider + ".tape.jsonl.tmp");
+        recorder = std::make_unique<wp::core::transport::TapRecorder>(tape_tmp_path.string());
     }
     wp::core::transport::TapRecorderScope rec_scope(recorder.get());
 
@@ -392,21 +395,43 @@ ProviderRunOutcome run_provider_live(
                         count = yyjson_arr_size(arr);
                         size_t idx = 0, max = count;
                         yyjson_val *m = nullptr;
+                        auto is_auto_model = [](std::string_view id, std::string_view name) {
+                            auto has_auto = [](std::string_view s) {
+                                std::string low;
+                                low.reserve(s.size());
+                                for (char ch : s) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                                return low == "auto" || low.find("-auto") != std::string::npos ||
+                                       low.find("auto ") != std::string::npos;
+                            };
+                            return has_auto(id) || has_auto(name);
+                        };
+                        std::string fallback_id;
+                        bool first_is_auto = false;
                         yyjson_arr_foreach(arr, idx, max, m) {
                             if (!yyjson_is_obj(m)) continue;
                             auto id = wp::core::json::JsonDoc::as_str(yyjson_obj_get(m, "id"));
                             if (!id || id->empty()) continue;
-                            if (id->find("-wm") != std::string_view::npos) {
-                                if (first_model_id.empty()) first_model_id.assign(*id);
+                            auto name = wp::core::json::JsonDoc::as_str(yyjson_obj_get(m, "name")).value_or("");
+                            auto title = wp::core::json::JsonDoc::as_str(yyjson_obj_get(m, "title")).value_or(name);
+                            if (fallback_id.empty()) fallback_id.assign(*id);
+                            if (id->find("-wm") != std::string_view::npos) continue;
+                            // Skip dynamic "Auto" routers (e.g. Gemini Auto) to avoid unpredictable 40-60s thinking routes.
+                            if (is_auto_model(*id, title)) {
+                                if (first_model_id.empty()) {
+                                    first_model_id.assign(*id);
+                                    first_is_auto = true;
+                                }
                                 continue;
                             }
-                            if (first_model_id.empty() || first_model_id.find("-wm") != std::string_view::npos) {
+                            if (first_model_id.empty() || first_is_auto) {
                                 first_model_id.assign(*id);
+                                first_is_auto = false;
                             } else if (alt_model_id.empty() && *id != first_model_id) {
                                 alt_model_id.assign(*id);
                                 break;
                             }
                         }
+                        if (first_model_id.empty()) first_model_id = fallback_id;
                     }
                 }
                 report.push({"live", "core", "sync", provider, "models", "models.list", ResultStatus::Passed, elapsed_ms(t0), "count=" + std::to_string(count)});
@@ -624,7 +649,7 @@ ProviderRunOutcome run_provider_live(
             std::string prompt = run_id + " Outline PEP 8 rules in 3 bullets.";
             wp_owned_str_t out{};
             // Plan without executing unless --deep-research is explicitly set.
-            wp_status_t rc = wp_research_start(client, sv(prompt), sv(""), sv(""), nullptr, &out, &werr);
+            wp_status_t rc = wp_research_start(client, sv(prompt), sv(""), sv(first_model_id), nullptr, &out, &werr);
             std::string session_id;
             std::string dr_chat_id;
             if (rc == WP_OK) {
@@ -677,8 +702,13 @@ ProviderRunOutcome run_provider_live(
             auto t0 = std::chrono::steady_clock::now();
             wp_owned_str_t out{};
             wp_status_t rc = wp_projects_list_page(client, sv(""), 10, &out, &werr);
+            if (rc == WP_ERR_TIMEOUT) {
+                wp_error_reset(&werr);
+                rc = wp_projects_list_page(client, sv(""), 10, &out, &werr);
+            }
             size_t bytes = out.len;
             if (rc == WP_OK) wp_owned_str_free(&out);
+            if (classify_status(rc) == ResultStatus::Failed) outcome.had_failure = true;
             report.push({"live", "core", "sync", provider, "projects", "projects.list_page", classify_status(rc), elapsed_ms(t0), rc == WP_OK ? ("bytes=" + std::to_string(bytes)) : extract_err_note(rc, werr)});
         }
         if (gate.tick("projects.create", gerr)) {
@@ -879,6 +909,13 @@ ProviderRunOutcome run_provider_live(
         recorder->flush_all_ws();
         outcome.tape_records = recorder->recorded_count();
         outcome.tape_bytes = recorder->bytes_written();
+        recorder.reset();
+        std::error_code ec;
+        if (!outcome.had_failure || !std::filesystem::exists(tape_path, ec)) {
+            std::filesystem::rename(tape_tmp_path, tape_path, ec);
+        } else {
+            std::filesystem::remove(tape_tmp_path, ec);
+        }
     }
     outcome.cleanup_remaining = journal.entries().size();
     report.set_provider_tape(provider, outcome.tape_records, outcome.tape_bytes, outcome.cleanup_remaining);
