@@ -96,6 +96,16 @@ struct ClaudeFable5Efforts {
     static constexpr std::array<EffortRef, 5> ALL{{LOW, MEDIUM, HIGH, XHIGH, MAX}};
 };
 
+struct ClaudeSonnet56Efforts {
+    static constexpr std::string_view DEFAULT_EFFORT_ID = "medium";
+    static constexpr EffortRef LOW{WP_PROVIDER_CLAUDE, "claude-sonnet-5-6", "low", "Low", 0};
+    static constexpr EffortRef MEDIUM{WP_PROVIDER_CLAUDE, "claude-sonnet-5-6", "medium", "Medium", 1};
+    static constexpr EffortRef HIGH{WP_PROVIDER_CLAUDE, "claude-sonnet-5-6", "high", "High", 2};
+    static constexpr EffortRef XHIGH{WP_PROVIDER_CLAUDE, "claude-sonnet-5-6", "xhigh", "Xhigh", 3};
+    static constexpr EffortRef MAX{WP_PROVIDER_CLAUDE, "claude-sonnet-5-6", "max", "Max", 4};
+    static constexpr std::array<EffortRef, 5> ALL{{LOW, MEDIUM, HIGH, XHIGH, MAX}};
+};
+
 struct ClaudeSonnet55Efforts {
     static constexpr std::string_view DEFAULT_EFFORT_ID = "medium";
     static constexpr EffortRef LOW{WP_PROVIDER_CLAUDE, "claude-sonnet-5-5", "low", "Low", 0};
@@ -149,6 +159,25 @@ struct ClaudeSonnet46Efforts {
     }};
 };
 
+struct ClaudeOpus45Efforts {
+    static constexpr std::string_view DEFAULT_EFFORT_ID = "high:extended";
+    static constexpr EffortRef LOW_EXTENDED{WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "low:extended", "Low Extended", 0};
+    static constexpr EffortRef LOW_OFF{WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "low:off", "Low Off", 1};
+    static constexpr EffortRef MEDIUM_EXTENDED{WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "medium:extended", "Medium Extended", 2};
+    static constexpr EffortRef MEDIUM_OFF{WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "medium:off", "Medium Off", 3};
+    static constexpr EffortRef HIGH_EXTENDED{WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "high:extended", "High Extended", 4};
+    static constexpr EffortRef HIGH_OFF{WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "high:off", "High Off", 5};
+    static constexpr std::array<EffortRef, 6> ALL{{
+        LOW_EXTENDED, LOW_OFF, MEDIUM_EXTENDED, MEDIUM_OFF, HIGH_EXTENDED, HIGH_OFF
+    }};
+};
+
+struct ClaudeOpus41Efforts {
+    static constexpr EffortRef EXTENDED{WP_PROVIDER_CLAUDE, "claude-opus-4-1-20250805-claude-ai", "extended", "Extended", 0};
+    static constexpr EffortRef OFF{WP_PROVIDER_CLAUDE, "claude-opus-4-1-20250805-claude-ai", "off", "Off", 1};
+    static constexpr std::array<EffortRef, 2> ALL{{EXTENDED, OFF}};
+};
+
 struct ClaudeModels {
     static constexpr wp_provider_type_t provider = WP_PROVIDER_CLAUDE;
 
@@ -158,6 +187,10 @@ struct ClaudeModels {
     };
     static constexpr ModelRef<ClaudeOpus55Efforts> OPUS_5_5{
         WP_PROVIDER_CLAUDE, "claude-opus-5-5", "Claude Opus 5.5", {}, ClaudeOpus55Efforts::ALL
+    };
+    static constexpr ModelRef<ClaudeSonnet56Efforts> SONNET_5_6{
+        WP_PROVIDER_CLAUDE, "claude-sonnet-5-6", "Claude Sonnet 5.6",
+        ClaudeSonnet56Efforts::DEFAULT_EFFORT_ID, ClaudeSonnet56Efforts::ALL
     };
     static constexpr ModelRef<ClaudeSonnet55Efforts> SONNET_5_5{
         WP_PROVIDER_CLAUDE, "claude-sonnet-5-5", "Claude Sonnet 5.5",
@@ -187,6 +220,14 @@ struct ClaudeModels {
     static constexpr ModelRef<ClaudeOpus46Efforts> OPUS_4_6{
         WP_PROVIDER_CLAUDE, "claude-opus-4-6", "Claude Opus 4.6", {}, ClaudeOpus46Efforts::ALL
     };
+    static constexpr ModelRef<ClaudeOpus45Efforts> OPUS_4_5{
+        WP_PROVIDER_CLAUDE, "claude-opus-4-5-20251101", "Claude Opus 4.5",
+        ClaudeOpus45Efforts::DEFAULT_EFFORT_ID, ClaudeOpus45Efforts::ALL
+    };
+    static constexpr ModelRef<ClaudeOpus41Efforts> OPUS_4_1{
+        WP_PROVIDER_CLAUDE, "claude-opus-4-1-20250805-claude-ai", "Claude Opus 4.1",
+        {}, ClaudeOpus41Efforts::ALL
+    };
     static constexpr ModelRef<> OPUS_3{
         WP_PROVIDER_CLAUDE, "claude-3-opus-20240229", "Claude Opus 3", {}, {}
     };
@@ -199,9 +240,10 @@ struct ClaudeModels {
         ClaudeSonnet46Efforts::DEFAULT_EFFORT_ID, ClaudeSonnet46Efforts::ALL
     };
 
-    static constexpr std::array<StaticModelInfo, 13> ALL{{
+    static constexpr std::array<StaticModelInfo, 16> ALL{{
         FABLE_5_2.erase(),
         OPUS_5_5.erase(),
+        SONNET_5_6.erase(),
         SONNET_5_5.erase(),
         HAIKU_5_5.erase(),
         FABLE_5_1.erase(),
@@ -210,6 +252,8 @@ struct ClaudeModels {
         OPUS_4_8.erase(),
         OPUS_4_7.erase(),
         OPUS_4_6.erase(),
+        OPUS_4_5.erase(),
+        OPUS_4_1.erase(),
         OPUS_3.erase(),
         SONNET_5.erase(),
         SONNET_4_6.erase(),

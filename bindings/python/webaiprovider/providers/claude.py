@@ -110,6 +110,15 @@ class ClaudeFable5Efforts(EffortSet):
     MAX: ClassVar[EffortRef] = _effort("claude-fable-5", "max")
 
 
+class ClaudeSonnet56Efforts(EffortSet):
+    DEFAULT_EFFORT_ID: ClassVar[str | None] = "medium"
+    LOW: ClassVar[EffortRef] = _effort("claude-sonnet-5-6", "low")
+    MEDIUM: ClassVar[EffortRef] = _effort("claude-sonnet-5-6", "medium")
+    HIGH: ClassVar[EffortRef] = _effort("claude-sonnet-5-6", "high")
+    XHIGH: ClassVar[EffortRef] = _effort("claude-sonnet-5-6", "xhigh")
+    MAX: ClassVar[EffortRef] = _effort("claude-sonnet-5-6", "max")
+
+
 class ClaudeSonnet55Efforts(EffortSet):
     DEFAULT_EFFORT_ID: ClassVar[str | None] = "medium"
     LOW: ClassVar[EffortRef] = _effort("claude-sonnet-5-5", "low")
@@ -154,6 +163,21 @@ class ClaudeSonnet46Efforts(EffortSet):
     MAX_OFF: ClassVar[EffortRef] = _effort("claude-sonnet-4-6", "max:off")
 
 
+class ClaudeOpus45Efforts(EffortSet):
+    DEFAULT_EFFORT_ID: ClassVar[str | None] = "high:extended"
+    LOW_EXTENDED: ClassVar[EffortRef] = _effort("claude-opus-4-5-20251101", "low:extended")
+    LOW_OFF: ClassVar[EffortRef] = _effort("claude-opus-4-5-20251101", "low:off")
+    MEDIUM_EXTENDED: ClassVar[EffortRef] = _effort("claude-opus-4-5-20251101", "medium:extended")
+    MEDIUM_OFF: ClassVar[EffortRef] = _effort("claude-opus-4-5-20251101", "medium:off")
+    HIGH_EXTENDED: ClassVar[EffortRef] = _effort("claude-opus-4-5-20251101", "high:extended")
+    HIGH_OFF: ClassVar[EffortRef] = _effort("claude-opus-4-5-20251101", "high:off")
+
+
+class ClaudeOpus41Efforts(EffortSet):
+    EXTENDED: ClassVar[EffortRef] = _effort("claude-opus-4-1-20250805-claude-ai", "extended")
+    OFF: ClassVar[EffortRef] = _effort("claude-opus-4-1-20250805-claude-ai", "off")
+
+
 class ClaudeModels(StaticModelCatalog):
     provider = "claude"
 
@@ -162,6 +186,9 @@ class ClaudeModels(StaticModelCatalog):
     )
     OPUS_5_5: ClassVar[ModelRef[ClaudeOpus55Efforts]] = ModelRef(
         "claude", "claude-opus-5-5", "Claude Opus 5.5", efforts=ClaudeOpus55Efforts
+    )
+    SONNET_5_6: ClassVar[ModelRef[ClaudeSonnet56Efforts]] = ModelRef(
+        "claude", "claude-sonnet-5-6", "Claude Sonnet 5.6", efforts=ClaudeSonnet56Efforts
     )
     SONNET_5_5: ClassVar[ModelRef[ClaudeSonnet55Efforts]] = ModelRef(
         "claude", "claude-sonnet-5-5", "Claude Sonnet 5.5", efforts=ClaudeSonnet55Efforts
@@ -186,6 +213,15 @@ class ClaudeModels(StaticModelCatalog):
     )
     OPUS_4_6: ClassVar[ModelRef[ClaudeOpus46Efforts]] = ModelRef(
         "claude", "claude-opus-4-6", "Claude Opus 4.6", efforts=ClaudeOpus46Efforts
+    )
+    OPUS_4_5: ClassVar[ModelRef[ClaudeOpus45Efforts]] = ModelRef(
+        "claude", "claude-opus-4-5-20251101", "Claude Opus 4.5", efforts=ClaudeOpus45Efforts
+    )
+    OPUS_4_1: ClassVar[ModelRef[ClaudeOpus41Efforts]] = ModelRef(
+        "claude",
+        "claude-opus-4-1-20250805-claude-ai",
+        "Claude Opus 4.1",
+        efforts=ClaudeOpus41Efforts,
     )
     OPUS_3: ClassVar[ModelRef[EffortSet]] = ModelRef(
         "claude", "claude-3-opus-20240229", "Claude Opus 3", efforts=EffortSet
@@ -340,6 +376,8 @@ __all__ = [
     "ClaudeHaiku55Efforts",
     "ClaudeMessage",
     "ClaudeModels",
+    "ClaudeOpus41Efforts",
+    "ClaudeOpus45Efforts",
     "ClaudeOpus46Efforts",
     "ClaudeOpus47Efforts",
     "ClaudeOpus48Efforts",
@@ -350,6 +388,7 @@ __all__ = [
     "ClaudeResponse",
     "ClaudeSonnet46Efforts",
     "ClaudeSonnet55Efforts",
+    "ClaudeSonnet56Efforts",
     "ClaudeSonnet5Efforts",
     "ClaudeSource",
     "ClaudeStreamError",

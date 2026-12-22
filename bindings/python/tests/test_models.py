@@ -139,6 +139,7 @@ class CatalogTests(unittest.TestCase):
             {
                 "claude-fable-5-2",
                 "claude-opus-5-5",
+                "claude-sonnet-5-6",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-fable-5-1",
@@ -147,6 +148,8 @@ class CatalogTests(unittest.TestCase):
                 "claude-opus-4-8",
                 "claude-opus-4-7",
                 "claude-opus-4-6",
+                "claude-opus-4-5-20251101",
+                "claude-opus-4-1-20250805-claude-ai",
                 "claude-3-opus-20240229",
                 "claude-sonnet-5",
                 "claude-sonnet-4-6",

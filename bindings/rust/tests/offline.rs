@@ -135,7 +135,7 @@ fn event_bus_and_static_provider_models() {
 
     // Static typed models match C++20 catalogs
     assert_eq!(ChatGPTModels::all().len(), 21);
-    assert_eq!(ClaudeModels::all().len(), 13);
+    assert_eq!(ClaudeModels::all().len(), 16);
     assert_eq!(GeminiModels::all().len(), 3);
     assert_eq!(GrokModels::all().len(), 4);
 

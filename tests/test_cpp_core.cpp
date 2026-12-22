@@ -235,13 +235,16 @@ void test_static_models_and_sdk_helpers() {
     static_assert(wp::GrokModels::GROK_3.id == "fast");
 
     assert(wp::ChatGPTModels::all().size() == 21);
-    assert(wp::ClaudeModels::all().size() == 13);
+    assert(wp::ClaudeModels::all().size() == 16);
+    assert(wp::ClaudeModels::find("claude-sonnet-5-6").has_value());
+    assert(wp::ClaudeModels::find("claude-opus-4-5-20251101").has_value());
+    assert(wp::ClaudeModels::find("claude-opus-4-1-20250805-claude-ai").has_value());
     assert(wp::GeminiModels::all().size() == 3);
     assert(wp::GrokModels::all().size() == 4);
 
     assert(wp::ChatGPTModels::find("gpt-6-2-thinking", WP_MATCH_EXACT, true).value().has_value());
     assert(!wp::ChatGPTModels::find("gpt-6", WP_MATCH_CONTAINS, true).has_value());
-    assert(wp::ClaudeModels::search("opus").size() == 6);
+    assert(wp::ClaudeModels::search("opus").size() == 8);
 
     auto rt = wp::Runtime::create().value();
     auto mem_store = wp::CredentialStore::memory(rt).value();
