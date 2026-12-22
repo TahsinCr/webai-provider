@@ -418,6 +418,8 @@ const char *wp_capability_name(wp_capability_t cap) {
             return "deep_research";
         case WP_CAP_TRANSCRIBE:
             return "transcribe";
+        case WP_CAP_TEMPORARY_MULTI_TURN:
+            return "temporary_multi_turn";
     }
     return "unknown";
 }

@@ -41,7 +41,8 @@ typedef enum wp_capability {
     WP_CAP_WEB_SEARCH = 19,
     WP_CAP_IMAGE_GENERATION = 20,
     WP_CAP_DEEP_RESEARCH = 21,
-    WP_CAP_TRANSCRIBE = 22
+    WP_CAP_TRANSCRIBE = 22,
+    WP_CAP_TEMPORARY_MULTI_TURN = 23
 } wp_capability_t;
 
 typedef uint64_t wp_capability_mask_t;
@@ -107,7 +108,10 @@ typedef enum wp_transcription_event_kind {
     WP_TRANSCRIBE_FINAL = 5,
     WP_TRANSCRIBE_DONE = 6,
     WP_TRANSCRIBE_WARNING = 7,
-    WP_TRANSCRIBE_ERROR = 8
+    WP_TRANSCRIBE_ERROR = 8,
+    WP_TRANSCRIBE_SERVER_STOP_REQUESTED = 9,
+    WP_TRANSCRIBE_SESSION_EXPIRED = 10,
+    WP_TRANSCRIBE_DISCONNECTED = 11
 } wp_transcription_event_kind_t;
 
 typedef enum wp_research_status {
@@ -149,20 +153,27 @@ typedef struct wp_attachment_input {
 } wp_attachment_input_t;
 
 typedef struct wp_audio_config {
+    uint32_t struct_size;
     wp_audio_format_t format;
     uint32_t sample_rate_hz;
     uint16_t channels;
     uint16_t bits_per_sample;
     wp_str_view_t language_hint;
+    uint32_t timeout_ms; /* 0 = provider default */
 } wp_audio_config_t;
 
 typedef struct wp_transcription_event {
+    uint32_t struct_size;
     wp_transcription_event_kind_t kind;
     wp_str_view_t text;
     wp_str_view_t utterance_id;
     wp_str_view_t language;
     wp_str_view_t error_message;
     int is_final;
+    int64_t revision;              /* -1 if not provided */
+    int64_t audio_start_ms;        /* -1 if not provided */
+    int64_t audio_duration_ms;     /* -1 if not provided */
+    int64_t session_expires_at_ms; /* -1 if not provided */
 } wp_transcription_event_t;
 
 typedef struct wp_timing_snapshot {

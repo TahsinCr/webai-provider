@@ -29,13 +29,16 @@ wp_capability_mask_t capabilities_for_provider(wp_provider_type_t provider) noex
 
     switch (provider) {
         case WP_PROVIDER_CHATGPT:
-            return kCommonCore | WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) | WP_CAP_BIT(WP_CAP_EFFORT) |
+            return kCommonCore | WP_CAP_BIT(WP_CAP_TEMPORARY_MULTI_TURN) |
+                   WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) | WP_CAP_BIT(WP_CAP_EFFORT) |
                    WP_CAP_BIT(WP_CAP_CHAT_BRANCH) | WP_CAP_BIT(WP_CAP_IMAGE_GENERATION) |
                    WP_CAP_BIT(WP_CAP_DEEP_RESEARCH);
         case WP_PROVIDER_CLAUDE:
-            return kCommonCore | WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) | WP_CAP_BIT(WP_CAP_EFFORT);
+            return kCommonCore | WP_CAP_BIT(WP_CAP_TEMPORARY_MULTI_TURN) |
+                   WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) | WP_CAP_BIT(WP_CAP_EFFORT);
         case WP_PROVIDER_GEMINI:
-            return kCommonCore | WP_CAP_BIT(WP_CAP_EFFORT) | WP_CAP_BIT(WP_CAP_CHAT_BRANCH) |
+            return kCommonCore | WP_CAP_BIT(WP_CAP_TEMPORARY_MULTI_TURN) |
+                   WP_CAP_BIT(WP_CAP_EFFORT) | WP_CAP_BIT(WP_CAP_CHAT_BRANCH) |
                    WP_CAP_BIT(WP_CAP_IMAGE_GENERATION) | WP_CAP_BIT(WP_CAP_DEEP_RESEARCH);
         case WP_PROVIDER_GROK:
             return kCommonCore | WP_CAP_BIT(WP_CAP_PROJECT_MEMBERSHIP) |
@@ -1069,6 +1072,67 @@ wp_status_t wp_projects_attachments_delete(
     );
 }
 
+namespace {
+
+std::optional<std::string> serialize_audio_info_json(
+    const wp::core::audio::AudioInfo &info
+) {
+    wp::core::json::JsonBuilder jb;
+    auto *root = jb.make_root_obj();
+    jb.obj_add_str(root, "format", wp::core::audio::audio_format_name(info.format));
+    jb.obj_add_i64(root, "size_bytes", static_cast<std::int64_t>(info.size_bytes));
+    if (info.sample_rate_hz > 0) {
+        jb.obj_add_i64(root, "sample_rate_hz", static_cast<std::int64_t>(info.sample_rate_hz));
+    } else {
+        jb.obj_add_null(root, "sample_rate_hz");
+    }
+    if (info.channels > 0) {
+        jb.obj_add_i64(root, "channels", static_cast<std::int64_t>(info.channels));
+    } else {
+        jb.obj_add_null(root, "channels");
+    }
+    if (info.sample_width > 0) {
+        jb.obj_add_i64(root, "sample_width", static_cast<std::int64_t>(info.sample_width));
+    } else {
+        jb.obj_add_null(root, "sample_width");
+    }
+    if (info.duration_seconds.has_value()) {
+        jb.obj_add_val(root, "duration_seconds", yyjson_mut_real(jb.doc(), *info.duration_seconds));
+    } else {
+        jb.obj_add_null(root, "duration_seconds");
+    }
+    return jb.dump();
+}
+
+wp_audio_config_t normalize_audio_config_arg(const wp_audio_config_t *config) noexcept {
+    wp_audio_config_t out{};
+    wp_audio_config_init(&out);
+    if (config == nullptr) return out;
+    if (config->struct_size == 0 || config->struct_size >= sizeof(wp_audio_config_t)) {
+        out = *config;
+        out.struct_size = static_cast<uint32_t>(sizeof(wp_audio_config_t));
+    } else {
+        std::memcpy(&out, config, config->struct_size);
+        out.struct_size = static_cast<uint32_t>(sizeof(wp_audio_config_t));
+    }
+    if (out.sample_rate_hz == 0) out.sample_rate_hz = 16000;
+    if (out.channels == 0) out.channels = 1;
+    if (out.bits_per_sample == 0) out.bits_per_sample = 16;
+    return out;
+}
+
+}  // namespace
+
+void wp_audio_config_init(wp_audio_config_t *config) {
+    if (config == nullptr) return;
+    std::memset(config, 0, sizeof(*config));
+    config->struct_size = static_cast<uint32_t>(sizeof(wp_audio_config_t));
+    config->format = WP_AUDIO_PCM16;
+    config->sample_rate_hz = 16000;
+    config->channels = 1;
+    config->bits_per_sample = 16;
+}
+
 wp_status_t wp_audio_inspect(
     const uint8_t *audio_bytes,
     size_t audio_len,
@@ -1106,35 +1170,28 @@ wp_status_t wp_audio_inspect(
         return (err && err->status != WP_OK) ? err->status : WP_ERR_AUDIO_VALIDATION;
     }
 
-    wp::core::json::JsonBuilder jb;
-    auto *root = jb.make_root_obj();
-    jb.obj_add_str(root, "format", wp::core::audio::audio_format_name(info->format));
-    jb.obj_add_i64(root, "size_bytes", static_cast<std::int64_t>(info->size_bytes));
-    if (info->sample_rate_hz > 0) {
-        jb.obj_add_i64(root, "sample_rate_hz", static_cast<std::int64_t>(info->sample_rate_hz));
-    } else {
-        jb.obj_add_null(root, "sample_rate_hz");
-    }
-    if (info->channels > 0) {
-        jb.obj_add_i64(root, "channels", static_cast<std::int64_t>(info->channels));
-    } else {
-        jb.obj_add_null(root, "channels");
-    }
-    if (info->sample_width > 0) {
-        jb.obj_add_i64(root, "sample_width", static_cast<std::int64_t>(info->sample_width));
-    } else {
-        jb.obj_add_null(root, "sample_width");
-    }
-    if (info->duration_seconds.has_value()) {
-        jb.obj_add_val(root, "duration_seconds", yyjson_mut_real(jb.doc(), *info->duration_seconds));
-    } else {
-        jb.obj_add_null(root, "duration_seconds");
-    }
-    auto dumped = jb.dump();
+    auto dumped = serialize_audio_info_json(*info);
     if (!dumped) {
         return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to serialize audio info");
     }
     return wp::core::Allocator::system().make_owned_str(*dumped, out_info_json, err);
+}
+
+wp_status_t wp_audio_limits_for_provider(
+    wp_provider_type_t provider,
+    wp_owned_str_t *out_limits_json,
+    wp_error_t *err
+) {
+    if (out_limits_json == nullptr) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "out_limits_json must not be null");
+    }
+    out_limits_json->data = nullptr;
+    out_limits_json->len = 0;
+    if (provider == WP_PROVIDER_UNKNOWN) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Unsupported provider");
+    }
+    std::string json = wp::core::audio::provider_audio_limits_json(provider);
+    return wp::core::Allocator::system().make_owned_str(json, out_limits_json, err);
 }
 
 wp_status_t wp_audio_limits(
@@ -1152,6 +1209,131 @@ wp_status_t wp_audio_limits(
     rc = eng->audio_limits(json, err);
     if (rc != WP_OK) return rc;
     return client->allocator.make_owned_str(json, out_limits_json, err);
+}
+
+wp_status_t wp_audio_validate_for_provider(
+    wp_provider_type_t provider,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_str_view_t filename,
+    wp_audio_format_t format_hint,
+    uint32_t sample_rate_hz,
+    uint16_t channels,
+    wp_owned_str_t *out_info_json,
+    wp_error_t *err
+) {
+    if (out_info_json != nullptr) {
+        out_info_json->data = nullptr;
+        out_info_json->len = 0;
+    }
+    if (provider == WP_PROVIDER_UNKNOWN) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Unsupported provider");
+    }
+    const char *pname = wp_provider_type_name(provider);
+    std::string_view fname =
+        (filename.data != nullptr && filename.len > 0)
+            ? std::string_view(filename.data, filename.len)
+            : std::string_view{};
+    bool has_hint = (format_hint != WP_AUDIO_UNKNOWN);
+    wp_audio_format_t effective_hint = has_hint ? format_hint : WP_AUDIO_PCM16;
+
+    auto info = wp::core::audio::inspect_audio_bytes(
+        audio_bytes,
+        audio_len,
+        fname,
+        effective_hint,
+        has_hint,
+        sample_rate_hz,
+        channels,
+        err
+    );
+    if (!info.has_value()) {
+        return (err && err->status != WP_OK) ? err->status : WP_ERR_AUDIO_VALIDATION;
+    }
+
+    std::string lim_json = wp::core::audio::provider_audio_limits_json(provider);
+    auto doc = wp::core::json::JsonDoc::parse(lim_json, nullptr);
+    if (doc.has_value() && yyjson_is_obj(doc->root())) {
+        yyjson_val *root = doc->root();
+        yyjson_val *fmts = yyjson_obj_get(root, "supported_formats");
+        if (yyjson_is_arr(fmts) && yyjson_arr_size(fmts) > 0) {
+            std::string_view actual = wp::core::audio::audio_format_name(info->format);
+            bool found = false;
+            size_t idx = 0, max = 0;
+            yyjson_val *el = nullptr;
+            yyjson_arr_foreach(fmts, idx, max, el) {
+                auto s = wp::core::json::JsonDoc::as_str(el);
+                if (s && *s == actual) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return wp::core::set_error(
+                    err,
+                    WP_ERR_AUDIO_VALIDATION,
+                    std::string(pname) + " does not support '" + std::string(actual) + "' audio",
+                    pname
+                );
+            }
+        }
+        if (auto max_bytes = wp::core::json::JsonDoc::as_i64(yyjson_obj_get(root, "max_bytes"))) {
+            if (*max_bytes > 0 && info->size_bytes > static_cast<size_t>(*max_bytes)) {
+                return wp::core::set_error(
+                    err,
+                    WP_ERR_AUDIO_VALIDATION,
+                    std::string(pname) + " audio size (" + std::to_string(info->size_bytes) +
+                        " bytes) exceeds maximum (" + std::to_string(*max_bytes) + " bytes)",
+                    pname
+                );
+            }
+        }
+        yyjson_val *max_dur_v = yyjson_obj_get(root, "max_duration_seconds");
+        if (max_dur_v != nullptr && !yyjson_is_null(max_dur_v) && info->duration_seconds.has_value()) {
+            double max_dur = yyjson_is_real(max_dur_v)
+                                 ? yyjson_get_real(max_dur_v)
+                                 : static_cast<double>(yyjson_get_sint(max_dur_v));
+            if (max_dur > 0.0 && *info->duration_seconds > max_dur) {
+                return wp::core::set_error(
+                    err,
+                    WP_ERR_AUDIO_VALIDATION,
+                    std::string(pname) + " audio duration exceeds maximum (" +
+                        std::to_string(static_cast<long long>(max_dur)) + "s)",
+                    pname
+                );
+            }
+        }
+    }
+
+    if (out_info_json != nullptr) {
+        auto dumped = serialize_audio_info_json(*info);
+        if (!dumped) {
+            return wp::core::set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to serialize audio info");
+        }
+        return wp::core::Allocator::system().make_owned_str(*dumped, out_info_json, err);
+    }
+    return WP_OK;
+}
+
+wp_status_t wp_audio_validate(
+    wp_client_t *client,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_str_view_t filename,
+    wp_audio_format_t format_hint,
+    uint32_t sample_rate_hz,
+    uint16_t channels,
+    wp_owned_str_t *out_info_json,
+    wp_error_t *err
+) {
+    wp_status_t rc = WP_OK;
+    auto *eng = require_open_engine(client, WP_CAP_TRANSCRIBE, err, &rc);
+    if (eng == nullptr) return rc;
+    (void)eng;
+    return wp_audio_validate_for_provider(
+        client->provider, audio_bytes, audio_len, filename, format_hint, sample_rate_hz, channels,
+        out_info_json, err
+    );
 }
 
 wp_status_t wp_audio_open_stream(
@@ -1175,8 +1357,9 @@ wp_status_t wp_audio_open_stream(
     rc = eng->speech_auth_context(auth, err);
     if (rc != WP_OK) return rc;
 
+    wp_audio_config_t cfg = normalize_audio_config_arg(config);
     auto sess = wp::core::audio::create_speech_session(
-        auth, config, on_event, user_data, cancel, err
+        auth, &cfg, on_event, user_data, cancel, err
     );
     if (!sess) {
         return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
@@ -1270,9 +1453,10 @@ wp_status_t wp_audio_transcribe_stream(
     rc = eng->speech_auth_context(auth, err);
     if (rc != WP_OK) return rc;
 
+    wp_audio_config_t cfg = normalize_audio_config_arg(config);
     std::string json;
     rc = wp::core::audio::transcribe_audio_bytes(
-        auth, audio_bytes, audio_len, config, on_event, user_data, cancel, json, err
+        auth, audio_bytes, audio_len, &cfg, on_event, user_data, cancel, json, err
     );
     if (rc != WP_OK) return rc;
     return client->allocator.make_owned_str(json, out_result_json, err);
@@ -2104,8 +2288,9 @@ wp_status_t wp_audio_open_stream_async(
     rc = eng->speech_auth_context(auth, err);
     if (rc != WP_OK) return rc;
 
+    wp_audio_config_t cfg = normalize_audio_config_arg(config);
     auto sess = wp::core::audio::create_unopened_speech_session(
-        auth, config, on_event, user_data, cancel, err
+        auth, &cfg, on_event, user_data, cancel, err
     );
     if (!sess) return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
 
@@ -2228,8 +2413,7 @@ wp_status_t wp_audio_transcribe_stream_async(
     rc = eng->speech_auth_context(auth, err);
     if (rc != WP_OK) return rc;
 
-    wp_audio_config_t cfg{};
-    if (config != nullptr) cfg = *config;
+    wp_audio_config_t cfg = normalize_audio_config_arg(config);
     std::string lang_hint = sv_to_owned(cfg.language_hint);
     cfg.language_hint = {};
     std::vector<uint8_t> buf = bytes_to_vec(audio_bytes, audio_len);

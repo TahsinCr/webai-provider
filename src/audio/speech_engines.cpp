@@ -112,10 +112,15 @@ void emit_event(
     std::string_view utterance_id = {},
     std::string_view language = {},
     std::string_view error_msg = {},
-    bool is_final = false
+    bool is_final = false,
+    std::int64_t revision = -1,
+    std::int64_t audio_start_ms = -1,
+    std::int64_t audio_duration_ms = -1,
+    std::int64_t session_expires_at_ms = -1
 ) {
     if (cb == nullptr) return;
     wp_transcription_event_t ev{};
+    ev.struct_size = static_cast<std::uint32_t>(sizeof(wp_transcription_event_t));
     ev.kind = kind;
     ev.text = wp_str_view_t{text.empty() ? nullptr : text.data(), text.size()};
     ev.utterance_id = wp_str_view_t{
@@ -126,7 +131,42 @@ void emit_event(
         error_msg.empty() ? nullptr : error_msg.data(), error_msg.size()
     };
     ev.is_final = is_final ? 1 : 0;
+    ev.revision = revision;
+    ev.audio_start_ms = audio_start_ms;
+    ev.audio_duration_ms = audio_duration_ms;
+    ev.session_expires_at_ms = session_expires_at_ms;
     cb(&ev, user_data);
+}
+
+std::int64_t seconds_json_to_ms(yyjson_val *val) noexcept {
+    if (val == nullptr) return -1;
+    double sec = -1.0;
+    if (yyjson_is_real(val)) sec = yyjson_get_real(val);
+    else if (yyjson_is_int(val)) sec = static_cast<double>(yyjson_get_sint(val));
+    else if (yyjson_is_uint(val)) sec = static_cast<double>(yyjson_get_uint(val));
+    if (sec < 0.0) return -1;
+    return static_cast<std::int64_t>(sec * 1000.0 + 0.5);
+}
+
+std::uint32_t effective_timeout_ms(const wp_audio_config_t &cfg) noexcept {
+    return cfg.timeout_ms > 0 ? cfg.timeout_ms : 10000u;
+}
+
+bool contains_ci(std::string_view hay, std::string_view needle) noexcept {
+    if (needle.empty() || hay.size() < needle.size()) return false;
+    for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        bool ok = true;
+        for (std::size_t j = 0; j < needle.size(); ++j) {
+            auto a = static_cast<unsigned char>(hay[i + j]);
+            auto b = static_cast<unsigned char>(needle[j]);
+            if (std::tolower(a) != std::tolower(b)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
 }
 
 std::string build_result_json(
@@ -259,6 +299,7 @@ protected:
 
     std::mutex state_mu_;
     std::atomic<bool> bg_started_{false};
+    std::atomic<bool> finishing_{false};
     std::atomic<bool> done_{false};
     std::atomic<bool> cancelled_{false};
     std::atomic<bool> has_err_{false};
@@ -273,6 +314,9 @@ public:
 
 protected:
     virtual void process_frame(std::string_view raw) = 0;
+    virtual void on_unexpected_disconnect(std::string_view msg) {
+        (void)msg;
+    }
 
     async::Task<bool> recv_one_async(std::uint32_t timeout_ms, wp_error_t *err) {
         wp_owned_bytes_t payload{};
@@ -289,6 +333,12 @@ protected:
         }
         if ((flags & WP_WS_CLOSE) != 0) {
             wp_owned_bytes_free(&payload);
+            if (!finishing_.load(std::memory_order_acquire) &&
+                !done_.load(std::memory_order_acquire) &&
+                !cancelled_.load(std::memory_order_acquire)) {
+                record_bg_error(WP_ERR_STREAM, "WebSocket closed unexpectedly");
+                on_unexpected_disconnect("WebSocket closed unexpectedly");
+            }
             signal_done();
             co_return true;
         }
@@ -313,10 +363,14 @@ protected:
                     break;
                 }
                 if (!is_ws_timeout(eg.e.status, eg.e)) {
+                    std::string msg = eg.e.message ? eg.e.message : "WebSocket receive failed";
                     self->record_bg_error(
                         eg.e.status != WP_OK ? eg.e.status : WP_ERR_STREAM,
-                        eg.e.message ? eg.e.message : "WebSocket receive failed"
+                        msg
                     );
+                    if (!self->finishing_.load(std::memory_order_acquire)) {
+                        self->on_unexpected_disconnect(msg);
+                    }
                     self->signal_done();
                     break;
                 }
@@ -399,6 +453,10 @@ public:
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(ws_origin)) tcfg.allow_private_ips = 1;
+        if (cfg_.timeout_ms > 0) {
+            tcfg.connect_timeout_ms = cfg_.timeout_ms;
+            tcfg.read_timeout_ms = cfg_.timeout_ms;
+        }
 
         wp_ws_t *raw_ws = nullptr;
         wp_status_t rc = co_await transport::ws_connect_async(
@@ -437,8 +495,9 @@ public:
         );
         if (rc != WP_OK) co_return rc;
 
+        const std::uint32_t wait_ms = effective_timeout_ms(cfg_);
         for (int iter = 0; iter < 64 && !done_.load(std::memory_order_acquire); ++iter) {
-            if (!(co_await recv_one_async(10000, err))) {
+            if (!(co_await recv_one_async(wait_ms, err))) {
                 co_return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
             }
             if (started_.load(std::memory_order_acquire)) break;
@@ -469,6 +528,7 @@ public:
     }
 
     async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
+        finishing_.store(true, std::memory_order_release);
         if (ws_.handle != nullptr) {
             std::string close_msg = R"({"type":"session.close"})";
             std::vector<uint8_t> wbuf(close_msg.begin(), close_msg.end());
@@ -477,7 +537,7 @@ public:
             );
         }
         async::Reactor *r = co_await async::current_reactor();
-        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await await_done_signal(r, std::chrono::milliseconds(effective_timeout_ms(cfg_)));
         co_await stop_and_await_bg(r);
         ws_close_and_reset();
         remove_cancel_hook();
@@ -539,15 +599,36 @@ private:
         return out;
     }
 
+    void on_unexpected_disconnect(std::string_view msg) override {
+        emit_event(cb_, user_data_, WP_TRANSCRIBE_DISCONNECTED, {}, {}, language_, msg);
+    }
+
     void process_frame(std::string_view raw) override {
         auto doc = json::JsonDoc::parse(raw);
         if (!doc.has_value() || !yyjson_is_obj(doc->root())) return;
-        auto mtype = json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "type")).value_or("");
+        yyjson_val *root = doc->root();
+        auto mtype = json::JsonDoc::as_str(yyjson_obj_get(root, "type")).value_or("");
         std::string utt_key = std::string(
-            json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "utterance_id")).value_or("_default")
+            json::JsonDoc::as_str(yyjson_obj_get(root, "utterance_id")).value_or("_default")
         );
         std::int64_t rev =
-            json::JsonDoc::as_i64(yyjson_obj_get(doc->root(), "revision")).value_or(0);
+            json::JsonDoc::as_i64(yyjson_obj_get(root, "revision")).value_or(-1);
+        std::int64_t cmp_rev = rev >= 0 ? rev : 0;
+
+        yyjson_val *sess_obj = yyjson_obj_get(root, "session");
+        std::int64_t expires_at_ms = -1;
+        std::string_view sess_status;
+        if (yyjson_is_obj(sess_obj)) {
+            expires_at_ms =
+                json::JsonDoc::as_i64(yyjson_obj_get(sess_obj, "expires_at_ms")).value_or(-1);
+            sess_status = json::JsonDoc::as_str(yyjson_obj_get(sess_obj, "status")).value_or("");
+            if (expires_at_ms >= 0) {
+                session_expires_at_ms_.store(expires_at_ms, std::memory_order_release);
+            }
+        }
+        if (expires_at_ms < 0) {
+            expires_at_ms = session_expires_at_ms_.load(std::memory_order_acquire);
+        }
 
         auto ensure_utt = [&](const std::string &k) -> Utt & {
             auto it = utterances_.find(k);
@@ -565,7 +646,62 @@ private:
                 std::lock_guard<std::mutex> lk(state_mu_);
                 cur = current_text_locked();
             }
-            emit_event(cb_, user_data_, WP_TRANSCRIBE_SESSION_STARTED, cur, {}, language_);
+            emit_event(
+                cb_, user_data_, WP_TRANSCRIBE_SESSION_STARTED, cur, {}, language_, {}, false,
+                -1, -1, -1, expires_at_ms
+            );
+            return;
+        }
+        if (mtype == "session.updated") {
+            if (sess_status == "server_stop_requested") {
+                std::string cur;
+                {
+                    std::lock_guard<std::mutex> lk(state_mu_);
+                    cur = current_text_locked();
+                }
+                emit_event(
+                    cb_, user_data_, WP_TRANSCRIBE_SERVER_STOP_REQUESTED, cur, {}, language_, {},
+                    false, -1, -1, -1, expires_at_ms
+                );
+                signal_done();
+            } else if (sess_status == "expired" || sess_status == "session_expired") {
+                std::string cur;
+                {
+                    std::lock_guard<std::mutex> lk(state_mu_);
+                    cur = current_text_locked();
+                }
+                emit_event(
+                    cb_, user_data_, WP_TRANSCRIBE_SESSION_EXPIRED, cur, {}, language_,
+                    "ChatGPT dictation session expired", false, -1, -1, -1, expires_at_ms
+                );
+                signal_done();
+            }
+            return;
+        }
+        if (mtype == "server.stop_requested" || mtype == "session.stop_requested") {
+            std::string cur;
+            {
+                std::lock_guard<std::mutex> lk(state_mu_);
+                cur = current_text_locked();
+            }
+            emit_event(
+                cb_, user_data_, WP_TRANSCRIBE_SERVER_STOP_REQUESTED, cur, {}, language_, {},
+                false, -1, -1, -1, expires_at_ms
+            );
+            signal_done();
+            return;
+        }
+        if (mtype == "session.expired" || mtype == "session.timeout") {
+            std::string cur;
+            {
+                std::lock_guard<std::mutex> lk(state_mu_);
+                cur = current_text_locked();
+            }
+            emit_event(
+                cb_, user_data_, WP_TRANSCRIBE_SESSION_EXPIRED, cur, {}, language_,
+                "ChatGPT dictation session expired", false, -1, -1, -1, expires_at_ms
+            );
+            signal_done();
             return;
         }
         if (mtype == "speech.started") {
@@ -575,7 +711,10 @@ private:
                 ensure_utt(utt_key);
                 cur = current_text_locked();
             }
-            emit_event(cb_, user_data_, WP_TRANSCRIBE_SPEECH_STARTED, cur, utt_key, language_);
+            emit_event(
+                cb_, user_data_, WP_TRANSCRIBE_SPEECH_STARTED, cur, utt_key, language_, {}, false,
+                -1, -1, -1, expires_at_ms
+            );
             return;
         }
         if (mtype == "speech.stopped") {
@@ -584,48 +723,53 @@ private:
                 std::lock_guard<std::mutex> lk(state_mu_);
                 cur = current_text_locked();
             }
-            emit_event(cb_, user_data_, WP_TRANSCRIBE_SPEECH_STOPPED, cur, utt_key, language_);
+            emit_event(
+                cb_, user_data_, WP_TRANSCRIBE_SPEECH_STOPPED, cur, utt_key, language_, {}, false,
+                -1, -1, -1, expires_at_ms
+            );
             return;
         }
         if (mtype == "transcript.segment") {
-            auto seg_text = json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "text")).value_or("");
+            auto seg_text = json::JsonDoc::as_str(yyjson_obj_get(root, "text")).value_or("");
             std::string cur;
             bool updated = false;
             {
                 std::lock_guard<std::mutex> lk(state_mu_);
                 Utt &u = ensure_utt(utt_key);
-                if (u.final.empty() && rev >= u.last_partial_rev) {
+                if (u.final.empty() && cmp_rev >= u.last_partial_rev) {
                     u.partial = join_trimmed(seg_text, "");
-                    u.last_partial_rev = rev;
+                    u.last_partial_rev = cmp_rev;
                     cur = current_text_locked();
                     updated = true;
                 }
             }
             if (updated) {
                 emit_event(
-                    cb_, user_data_, WP_TRANSCRIBE_PARTIAL, cur, utt_key, language_, {}, false
+                    cb_, user_data_, WP_TRANSCRIBE_PARTIAL, cur, utt_key, language_, {}, false,
+                    rev, -1, -1, expires_at_ms
                 );
             }
             return;
         }
         if (mtype == "transcript.final") {
-            auto fin_text = json::JsonDoc::as_str(yyjson_obj_get(doc->root(), "text")).value_or("");
+            auto fin_text = json::JsonDoc::as_str(yyjson_obj_get(root, "text")).value_or("");
             std::string cur;
             bool updated = false;
             {
                 std::lock_guard<std::mutex> lk(state_mu_);
                 Utt &u = ensure_utt(utt_key);
-                if (rev >= u.last_final_rev) {
+                if (cmp_rev >= u.last_final_rev) {
                     u.final = join_trimmed(fin_text, "");
                     u.partial.clear();
-                    u.last_final_rev = rev;
+                    u.last_final_rev = cmp_rev;
                     cur = current_text_locked();
                     updated = true;
                 }
             }
             if (updated) {
                 emit_event(
-                    cb_, user_data_, WP_TRANSCRIBE_FINAL, cur, utt_key, language_, {}, true
+                    cb_, user_data_, WP_TRANSCRIBE_FINAL, cur, utt_key, language_, {}, true,
+                    rev, -1, -1, expires_at_ms
                 );
             }
             return;
@@ -660,6 +804,7 @@ private:
     std::string attempt_id_;
 
     std::atomic<bool> started_{false};
+    std::atomic<std::int64_t> session_expires_at_ms_{-1};
     std::vector<std::string> order_;
     std::map<std::string, Utt> utterances_;
 };
@@ -719,6 +864,10 @@ public:
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(ws_origin)) tcfg.allow_private_ips = 1;
+        if (cfg_.timeout_ms > 0) {
+            tcfg.connect_timeout_ms = cfg_.timeout_ms;
+            tcfg.read_timeout_ms = cfg_.timeout_ms;
+        }
 
         wp_ws_t *raw_ws = nullptr;
         wp_status_t rc = co_await transport::ws_connect_async(
@@ -745,6 +894,7 @@ public:
     }
 
     async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
+        finishing_.store(true, std::memory_order_release);
         if (ws_.handle != nullptr) {
             std::string close_msg = R"({"type":"CloseStream"})";
             std::vector<uint8_t> wbuf(close_msg.begin(), close_msg.end());
@@ -753,7 +903,7 @@ public:
             );
         }
         async::Reactor *r = co_await async::current_reactor();
-        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await await_done_signal(r, std::chrono::milliseconds(effective_timeout_ms(cfg_)));
         co_await stop_and_await_bg(r);
         ws_close_and_reset();
         remove_cancel_hook();
@@ -808,6 +958,10 @@ private:
             out.append(interim_);
         }
         return out;
+    }
+
+    void on_unexpected_disconnect(std::string_view msg) override {
+        emit_event(cb_, user_data_, WP_TRANSCRIBE_DISCONNECTED, {}, {}, language_, msg);
     }
 
     void process_frame(std::string_view raw) override {
@@ -871,6 +1025,16 @@ private:
             return;
         }
         if (mtype == "TranscriptStreamEnd") {
+            auto outcome = json::JsonDoc::as_str(yyjson_obj_get(root, "outcome")).value_or("");
+            if (contains_ci(outcome, "timeout") || contains_ci(outcome, "expired")) {
+                emit_event(
+                    cb_, user_data_, WP_TRANSCRIBE_SESSION_EXPIRED, {}, {}, language_, outcome
+                );
+            } else if (contains_ci(outcome, "server_stop") || contains_ci(outcome, "stop_requested")) {
+                emit_event(
+                    cb_, user_data_, WP_TRANSCRIBE_SERVER_STOP_REQUESTED, {}, {}, language_, outcome
+                );
+            }
             signal_done();
             return;
         }
@@ -942,6 +1106,10 @@ public:
         wp_transport_config_t tcfg = auth_.transport_cfg;
         if (tcfg.struct_size == 0) wp_transport_config_init(&tcfg);
         if (is_loopback_origin(ws_origin)) tcfg.allow_private_ips = 1;
+        if (cfg_.timeout_ms > 0) {
+            tcfg.connect_timeout_ms = cfg_.timeout_ms;
+            tcfg.read_timeout_ms = cfg_.timeout_ms;
+        }
 
         wp_ws_t *raw_ws = nullptr;
         wp_status_t rc = co_await transport::ws_connect_async(
@@ -950,8 +1118,9 @@ public:
         if (rc != WP_OK || raw_ws == nullptr) co_return rc != WP_OK ? rc : WP_ERR_STREAM;
         ws_.reset(raw_ws);
 
+        const std::uint32_t wait_ms = effective_timeout_ms(cfg_);
         for (int i = 0; i < 32 && !done_.load(std::memory_order_acquire); ++i) {
-            if (!(co_await recv_one_async(10000, err))) {
+            if (!(co_await recv_one_async(wait_ms, err))) {
                 co_return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
             }
             if (started_.load(std::memory_order_acquire)) break;
@@ -974,6 +1143,7 @@ public:
     }
 
     async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
+        finishing_.store(true, std::memory_order_release);
         if (ws_.handle != nullptr) {
             std::string done_msg = R"({"type":"audio.done"})";
             std::vector<uint8_t> wbuf(done_msg.begin(), done_msg.end());
@@ -982,7 +1152,7 @@ public:
             );
         }
         async::Reactor *r = co_await async::current_reactor();
-        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await await_done_signal(r, std::chrono::milliseconds(effective_timeout_ms(cfg_)));
         co_await stop_and_await_bg(r);
         ws_close_and_reset();
         remove_cancel_hook();
@@ -1019,6 +1189,10 @@ private:
         return join_trimmed(finalized_, chunk_, interim_);
     }
 
+    void on_unexpected_disconnect(std::string_view msg) override {
+        emit_event(cb_, user_data_, WP_TRANSCRIBE_DISCONNECTED, {}, {}, language_, msg);
+    }
+
     void process_frame(std::string_view raw) override {
         auto doc = json::JsonDoc::parse(raw);
         if (!doc.has_value() || !yyjson_is_obj(doc->root())) return;
@@ -1034,6 +1208,10 @@ private:
             std::string txt = join_trimmed(
                 json::JsonDoc::as_str(yyjson_obj_get(root, "text")).value_or(""), ""
             );
+            auto det_lang = json::JsonDoc::as_str(yyjson_obj_get(root, "language")).value_or("");
+            std::string ev_lang = !det_lang.empty() ? std::string(det_lang) : language_;
+            std::int64_t start_ms = seconds_json_to_ms(yyjson_obj_get(root, "start"));
+            std::int64_t dur_ms = seconds_json_to_ms(yyjson_obj_get(root, "duration"));
             bool is_final = json::JsonDoc::as_bool(yyjson_obj_get(root, "is_final")).value_or(false);
             bool speech_final =
                 json::JsonDoc::as_bool(yyjson_obj_get(root, "speech_final")).value_or(false);
@@ -1054,15 +1232,20 @@ private:
                     ev_kind = WP_TRANSCRIBE_FINAL;
                     ev_final = true;
                 }
+                if (!det_lang.empty()) language_ = std::string(det_lang);
                 cur = current_text_locked();
             }
-            emit_event(cb_, user_data_, ev_kind, cur, {}, language_, {}, ev_final);
+            emit_event(
+                cb_, user_data_, ev_kind, cur, {}, ev_lang, {}, ev_final, -1, start_ms, dur_ms
+            );
             return;
         }
         if (mtype == "transcript.done") {
             std::string done_txt = join_trimmed(
                 json::JsonDoc::as_str(yyjson_obj_get(root, "text")).value_or(""), ""
             );
+            std::int64_t dur_ms = seconds_json_to_ms(yyjson_obj_get(root, "duration"));
+            std::string cur_lang;
             {
                 std::lock_guard<std::mutex> lk(state_mu_);
                 if (!done_txt.empty()) {
@@ -1070,6 +1253,13 @@ private:
                     chunk_.clear();
                     interim_.clear();
                 }
+                cur_lang = language_;
+            }
+            if (dur_ms >= 0) {
+                emit_event(
+                    cb_, user_data_, WP_TRANSCRIBE_FINAL, done_txt, {}, cur_lang, {}, true,
+                    -1, -1, dur_ms
+                );
             }
             signal_done();
             return;
@@ -1236,12 +1426,13 @@ public:
     }
 
     async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
+        finishing_.store(true, std::memory_order_release);
         if (!cancelled_.load(std::memory_order_acquire)) {
             auto eod = encode_s3_end_of_data();
             (void)co_await send_uplink_async(std::move(eod), nullptr);
         }
         async::Reactor *r = co_await async::current_reactor();
-        co_await await_done_signal(r, std::chrono::seconds(10));
+        co_await await_done_signal(r, std::chrono::milliseconds(effective_timeout_ms(cfg_)));
         co_await stop_and_await_bg(r);
         remove_cancel_hook();
 
@@ -1382,10 +1573,14 @@ private:
         if (rc != WP_OK && !self->done_.load(std::memory_order_acquire) &&
             !self->cancelled_.load(std::memory_order_acquire) &&
             !self->bg_cancel_->is_cancelled()) {
-            self->record_bg_error(
-                eg.e.status != WP_OK ? eg.e.status : rc,
-                eg.e.message ? eg.e.message : "Gemini WebChannel stream error"
-            );
+            std::string msg = eg.e.message ? eg.e.message : "Gemini WebChannel stream error";
+            self->record_bg_error(eg.e.status != WP_OK ? eg.e.status : rc, msg);
+            if (!self->finishing_.load(std::memory_order_acquire)) {
+                emit_event(
+                    self->cb_, self->user_data_, WP_TRANSCRIBE_DISCONNECTED, {}, {},
+                    self->resolved_lang_, msg
+                );
+            }
         }
         self->signal_done();
         self->bg_exited_->cancel();
@@ -1416,7 +1611,12 @@ private:
                                   ? "Gemini S3 recognition error"
                                   : decoded->error_message;
             record_bg_error(WP_ERR_TRANSCRIPTION, msg);
-            emit_event(cb_, user_data_, WP_TRANSCRIBE_ERROR, {}, {}, resolved_lang_, msg);
+            wp_transcription_event_kind_t ek =
+                (contains_ci(msg, "timeout") || contains_ci(msg, "expired") ||
+                 contains_ci(msg, "deadline"))
+                    ? WP_TRANSCRIBE_SESSION_EXPIRED
+                    : WP_TRANSCRIBE_ERROR;
+            emit_event(cb_, user_data_, ek, {}, {}, resolved_lang_, msg);
             signal_done();
             return;
         }
@@ -1579,37 +1779,110 @@ std::string provider_audio_limits_json(wp_provider_type_t provider) {
     jb.arr_append_str(fmts, "pcm16");
     jb.arr_append_str(fmts, "wav");
 
+    auto *channels = jb.new_arr();
+    jb.arr_append_i64(channels, 1);
+
+    auto *file_obj = jb.new_obj();
+    auto *stream_obj = jb.new_obj();
+    auto *kinds = jb.new_obj();
+
+    auto copy_str_arr = [&](std::initializer_list<const char *> items) {
+        auto *a = jb.new_arr();
+        for (const char *s : items) jb.arr_append_str(a, s);
+        return a;
+    };
+
     switch (provider) {
-        case WP_PROVIDER_CHATGPT:
+        case WP_PROVIDER_CHATGPT: {
             jb.obj_add_str(root, "provider", "chatgpt");
             jb.obj_add_val(root, "supported_formats", fmts);
             jb.obj_add_i64(root, "default_sample_rate", 16000);
             jb.obj_add_i64(root, "default_channels", 1);
+            jb.obj_add_null(root, "supported_sample_rates");
+            jb.obj_add_val(root, "supported_channels", channels);
+            jb.obj_add_null(root, "supported_languages");
             jb.obj_add_i64(root, "max_duration_seconds", 300);
             jb.obj_add_i64(root, "max_bytes", 4 * 1024 * 1024);
+            jb.obj_add_i64(root, "max_buffer_bytes", 4 * 1024 * 1024);
             jb.obj_add_i64(root, "max_utterance_seconds", 30);
+            jb.obj_add_i64(root, "session_ttl_ms", 300000);
             jb.obj_add_null(root, "silence_timeout_seconds");
+            jb.obj_add_null(root, "max_concurrent_sessions");
             jb.obj_add_bool(root, "supports_language_hint", true);
+            jb.obj_add_bool(root, "supports_auto_language", true);
             jb.obj_add_bool(root, "supports_live_stream", true);
+            jb.obj_add_bool(root, "supports_partial_transcript", true);
+            jb.obj_add_bool(root, "supports_final_transcript", true);
             jb.obj_add_bool(root, "supports_conversation_context", true);
+            jb.obj_add_bool(root, "supports_audio_context_prompt", false);
             jb.obj_add_bool(root, "requires_resampling", false);
+
+            jb.obj_add_val(file_obj, "supported_formats", copy_str_arr({"pcm16", "wav"}));
+            jb.obj_add_i64(file_obj, "max_bytes", 4 * 1024 * 1024);
+            jb.obj_add_i64(file_obj, "max_duration_seconds", 300);
+
+            jb.obj_add_val(stream_obj, "supported_formats", copy_str_arr({"pcm16", "wav"}));
+            jb.obj_add_i64(stream_obj, "max_buffer_bytes", 4 * 1024 * 1024);
+            jb.obj_add_i64(stream_obj, "max_utterance_seconds", 30);
+            jb.obj_add_i64(stream_obj, "session_ttl_ms", 300000);
+            jb.obj_add_null(stream_obj, "silence_timeout_seconds");
+            jb.obj_add_null(stream_obj, "max_concurrent_sessions");
+
+            jb.obj_add_str(kinds, "max_bytes", "known");
+            jb.obj_add_str(kinds, "max_duration_seconds", "known");
+            jb.obj_add_str(kinds, "max_buffer_bytes", "known");
+            jb.obj_add_str(kinds, "max_utterance_seconds", "known");
+            jb.obj_add_str(kinds, "session_ttl_ms", "known");
+            jb.obj_add_str(kinds, "silence_timeout_seconds", "unknown");
+            jb.obj_add_str(kinds, "max_concurrent_sessions", "unknown");
             break;
-        case WP_PROVIDER_CLAUDE:
+        }
+        case WP_PROVIDER_CLAUDE: {
             jb.obj_add_str(root, "provider", "claude");
             jb.arr_append_str(fmts, "opus");
             jb.obj_add_val(root, "supported_formats", fmts);
             jb.obj_add_i64(root, "default_sample_rate", 16000);
             jb.obj_add_i64(root, "default_channels", 1);
+            jb.obj_add_null(root, "supported_sample_rates");
+            jb.obj_add_val(root, "supported_channels", channels);
+            jb.obj_add_null(root, "supported_languages");
             jb.obj_add_i64(root, "max_duration_seconds", 600);
             jb.obj_add_null(root, "max_bytes");
+            jb.obj_add_null(root, "max_buffer_bytes");
             jb.obj_add_null(root, "max_utterance_seconds");
+            jb.obj_add_null(root, "session_ttl_ms");
             jb.obj_add_null(root, "silence_timeout_seconds");
+            jb.obj_add_null(root, "max_concurrent_sessions");
             jb.obj_add_bool(root, "supports_language_hint", true);
+            jb.obj_add_bool(root, "supports_auto_language", true);
             jb.obj_add_bool(root, "supports_live_stream", true);
+            jb.obj_add_bool(root, "supports_partial_transcript", true);
+            jb.obj_add_bool(root, "supports_final_transcript", true);
             jb.obj_add_bool(root, "supports_conversation_context", true);
+            jb.obj_add_bool(root, "supports_audio_context_prompt", false);
             jb.obj_add_bool(root, "requires_resampling", false);
+
+            jb.obj_add_val(file_obj, "supported_formats", copy_str_arr({"pcm16", "wav", "opus"}));
+            jb.obj_add_null(file_obj, "max_bytes");
+            jb.obj_add_i64(file_obj, "max_duration_seconds", 600);
+
+            jb.obj_add_val(stream_obj, "supported_formats", copy_str_arr({"pcm16", "wav", "opus"}));
+            jb.obj_add_null(stream_obj, "max_buffer_bytes");
+            jb.obj_add_null(stream_obj, "max_utterance_seconds");
+            jb.obj_add_null(stream_obj, "session_ttl_ms");
+            jb.obj_add_null(stream_obj, "silence_timeout_seconds");
+            jb.obj_add_null(stream_obj, "max_concurrent_sessions");
+
+            jb.obj_add_str(kinds, "max_bytes", "unknown");
+            jb.obj_add_str(kinds, "max_duration_seconds", "known");
+            jb.obj_add_str(kinds, "max_buffer_bytes", "unknown");
+            jb.obj_add_str(kinds, "max_utterance_seconds", "unknown");
+            jb.obj_add_str(kinds, "session_ttl_ms", "unknown");
+            jb.obj_add_str(kinds, "silence_timeout_seconds", "unknown");
+            jb.obj_add_str(kinds, "max_concurrent_sessions", "unknown");
             break;
-        case WP_PROVIDER_GEMINI:
+        }
+        case WP_PROVIDER_GEMINI: {
             jb.obj_add_str(root, "provider", "gemini");
             jb.arr_append_str(fmts, "webm_opus");
             jb.arr_append_str(fmts, "ogg_vorbis");
@@ -1617,31 +1890,96 @@ std::string provider_audio_limits_json(wp_provider_type_t provider) {
             jb.obj_add_val(root, "supported_formats", fmts);
             jb.obj_add_i64(root, "default_sample_rate", 16000);
             jb.obj_add_i64(root, "default_channels", 1);
+            auto *sr = jb.new_arr();
+            jb.arr_append_i64(sr, 16000);
+            jb.obj_add_val(root, "supported_sample_rates", sr);
+            jb.obj_add_val(root, "supported_channels", channels);
+            jb.obj_add_null(root, "supported_languages");
             jb.obj_add_i64(root, "max_duration_seconds", 210);
             jb.obj_add_null(root, "max_bytes");
+            jb.obj_add_null(root, "max_buffer_bytes");
             jb.obj_add_null(root, "max_utterance_seconds");
+            jb.obj_add_null(root, "session_ttl_ms");
             jb.obj_add_i64(root, "silence_timeout_seconds", 30);
+            jb.obj_add_null(root, "max_concurrent_sessions");
             jb.obj_add_bool(root, "supports_language_hint", true);
+            jb.obj_add_bool(root, "supports_auto_language", false);
             jb.obj_add_bool(root, "supports_live_stream", true);
+            jb.obj_add_bool(root, "supports_partial_transcript", true);
+            jb.obj_add_bool(root, "supports_final_transcript", true);
             jb.obj_add_bool(root, "supports_conversation_context", false);
+            jb.obj_add_bool(root, "supports_audio_context_prompt", false);
             jb.obj_add_bool(root, "requires_resampling", true);
+
+            jb.obj_add_val(file_obj, "supported_formats", copy_str_arr({"pcm16", "wav", "webm_opus", "ogg_vorbis", "mp4_aac"}));
+            jb.obj_add_null(file_obj, "max_bytes");
+            jb.obj_add_i64(file_obj, "max_duration_seconds", 210);
+
+            jb.obj_add_val(stream_obj, "supported_formats", copy_str_arr({"pcm16", "wav", "webm_opus", "ogg_vorbis", "mp4_aac"}));
+            jb.obj_add_null(stream_obj, "max_buffer_bytes");
+            jb.obj_add_null(stream_obj, "max_utterance_seconds");
+            jb.obj_add_null(stream_obj, "session_ttl_ms");
+            jb.obj_add_i64(stream_obj, "silence_timeout_seconds", 30);
+            jb.obj_add_null(stream_obj, "max_concurrent_sessions");
+
+            jb.obj_add_str(kinds, "max_bytes", "unknown");
+            jb.obj_add_str(kinds, "max_duration_seconds", "known");
+            jb.obj_add_str(kinds, "max_buffer_bytes", "unknown");
+            jb.obj_add_str(kinds, "max_utterance_seconds", "unknown");
+            jb.obj_add_str(kinds, "session_ttl_ms", "unknown");
+            jb.obj_add_str(kinds, "silence_timeout_seconds", "known");
+            jb.obj_add_str(kinds, "max_concurrent_sessions", "unknown");
             break;
+        }
         case WP_PROVIDER_GROK:
-        default:
+        default: {
             jb.obj_add_str(root, "provider", "grok");
             jb.obj_add_val(root, "supported_formats", fmts);
             jb.obj_add_i64(root, "default_sample_rate", 16000);
             jb.obj_add_i64(root, "default_channels", 1);
+            jb.obj_add_null(root, "supported_sample_rates");
+            jb.obj_add_val(root, "supported_channels", channels);
+            jb.obj_add_null(root, "supported_languages");
             jb.obj_add_null(root, "max_duration_seconds");
             jb.obj_add_null(root, "max_bytes");
+            jb.obj_add_null(root, "max_buffer_bytes");
             jb.obj_add_null(root, "max_utterance_seconds");
+            jb.obj_add_null(root, "session_ttl_ms");
             jb.obj_add_null(root, "silence_timeout_seconds");
+            jb.obj_add_null(root, "max_concurrent_sessions");
             jb.obj_add_bool(root, "supports_language_hint", false);
+            jb.obj_add_bool(root, "supports_auto_language", true);
             jb.obj_add_bool(root, "supports_live_stream", true);
+            jb.obj_add_bool(root, "supports_partial_transcript", true);
+            jb.obj_add_bool(root, "supports_final_transcript", true);
             jb.obj_add_bool(root, "supports_conversation_context", false);
+            jb.obj_add_bool(root, "supports_audio_context_prompt", false);
             jb.obj_add_bool(root, "requires_resampling", false);
+
+            jb.obj_add_val(file_obj, "supported_formats", copy_str_arr({"pcm16", "wav"}));
+            jb.obj_add_null(file_obj, "max_bytes");
+            jb.obj_add_null(file_obj, "max_duration_seconds");
+
+            jb.obj_add_val(stream_obj, "supported_formats", copy_str_arr({"pcm16", "wav"}));
+            jb.obj_add_null(stream_obj, "max_buffer_bytes");
+            jb.obj_add_null(stream_obj, "max_utterance_seconds");
+            jb.obj_add_null(stream_obj, "session_ttl_ms");
+            jb.obj_add_null(stream_obj, "silence_timeout_seconds");
+            jb.obj_add_null(stream_obj, "max_concurrent_sessions");
+
+            jb.obj_add_str(kinds, "max_bytes", "unknown");
+            jb.obj_add_str(kinds, "max_duration_seconds", "unknown");
+            jb.obj_add_str(kinds, "max_buffer_bytes", "unknown");
+            jb.obj_add_str(kinds, "max_utterance_seconds", "unknown");
+            jb.obj_add_str(kinds, "session_ttl_ms", "unknown");
+            jb.obj_add_str(kinds, "silence_timeout_seconds", "unknown");
+            jb.obj_add_str(kinds, "max_concurrent_sessions", "unknown");
             break;
+        }
     }
+    jb.obj_add_val(root, "file", file_obj);
+    jb.obj_add_val(root, "stream", stream_obj);
+    jb.obj_add_val(root, "limit_kinds", kinds);
     return jb.dump().value_or("{}");
 }
 
@@ -1654,7 +1992,17 @@ std::shared_ptr<AudioStreamSession> create_unopened_speech_session(
     wp_error_t *err
 ) {
     wp_audio_config_t cfg{};
-    if (config != nullptr) cfg = *config;
+    wp_audio_config_init(&cfg);
+    if (config != nullptr) {
+        if (config->struct_size == 0 || config->struct_size >= sizeof(wp_audio_config_t)) {
+            cfg = *config;
+            cfg.struct_size = static_cast<std::uint32_t>(sizeof(wp_audio_config_t));
+        } else {
+            const std::size_t n = std::min<std::size_t>(config->struct_size, sizeof(wp_audio_config_t));
+            std::memcpy(&cfg, config, n);
+            cfg.struct_size = static_cast<std::uint32_t>(sizeof(wp_audio_config_t));
+        }
+    }
     if (cfg.sample_rate_hz == 0) cfg.sample_rate_hz = 16000;
     if (cfg.channels == 0) cfg.channels = 1;
     if (cfg.bits_per_sample == 0) cfg.bits_per_sample = 16;

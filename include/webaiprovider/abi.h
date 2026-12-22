@@ -8,11 +8,11 @@
 extern "C" {
 #endif
 
-#define WP_ABI_VERSION_MAJOR 2u
+#define WP_ABI_VERSION_MAJOR 3u
 #define WP_ABI_VERSION_MINOR 0u
 #define WP_ABI_VERSION_PATCH 0u
 
-#define WP_VERSION_STRING "3.2.7"
+#define WP_VERSION_STRING "3.3.0"
 
 #if defined(WP_STATIC)
 #  define WP_API

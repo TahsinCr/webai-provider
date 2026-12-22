@@ -3318,7 +3318,21 @@ struct AudioLimits {
     std::vector<std::string> supported_formats;
     std::uint32_t default_sample_rate = 0;
     std::uint16_t default_channels = 0;
+    std::optional<std::uint64_t> max_bytes;
+    std::optional<std::uint64_t> max_buffer_bytes;
+    std::optional<double> max_duration_seconds;
+    std::optional<double> max_utterance_seconds;
+    std::optional<std::uint64_t> session_ttl_ms;
+    std::optional<double> silence_timeout_seconds;
+    std::optional<std::uint32_t> max_concurrent_sessions;
+    bool supports_language_hint = false;
+    bool supports_auto_language = false;
     bool supports_live_stream = false;
+    bool supports_partial_transcript = false;
+    bool supports_final_transcript = false;
+    bool supports_conversation_context = false;
+    bool supports_audio_context_prompt = false;
+    bool requires_resampling = false;
     std::string raw_json;
 };
 
@@ -3439,6 +3453,40 @@ public:
         return ins;
     }
 
+    Result<AudioInspection> validate(
+        std::span<const std::uint8_t> audio_bytes,
+        std::string_view filename = {},
+        wp_audio_format_t format_hint = WP_AUDIO_UNKNOWN,
+        std::uint32_t sample_rate_hz = 0,
+        std::uint16_t channels = 0
+    ) const {
+        wp_owned_str_t out{};
+        detail::ErrorGuard guard;
+        if (wp_audio_validate(
+                handle_, audio_bytes.data(), audio_bytes.size(), detail::to_view(filename),
+                format_hint, sample_rate_hz, channels, &out, guard.ptr()
+            ) != WP_OK) {
+            return guard.to_error();
+        }
+        AudioInspection ins;
+        ins.raw_json = detail::take_owned_str(out);
+        if (auto doc = detail::parse_json(ins.raw_json); doc.has_value() && doc->is_object()) {
+            ins.format = detail::str_field(*doc, {"format"});
+            ins.size_bytes = static_cast<std::uint64_t>(detail::i64_field(*doc, "size_bytes").value_or(0));
+            if (auto sr = detail::i64_field(*doc, "sample_rate_hz")) {
+                ins.sample_rate_hz = static_cast<std::uint32_t>(*sr);
+            }
+            if (auto ch = detail::i64_field(*doc, "channels")) {
+                ins.channels = static_cast<std::uint16_t>(*ch);
+            }
+            if (auto sw = detail::i64_field(*doc, "sample_width")) {
+                ins.sample_width = static_cast<std::uint16_t>(*sw);
+            }
+            ins.duration_seconds = detail::f64_field(*doc, "duration_seconds");
+        }
+        return ins;
+    }
+
     Result<std::string> limits_json() const {
         wp_owned_str_t out{};
         detail::ErrorGuard guard;
@@ -3463,7 +3511,21 @@ public:
             lim.default_channels = static_cast<std::uint16_t>(
                 detail::i64_field(*doc, "default_channels").value_or(0)
             );
+            if (auto v = detail::i64_field(*doc, "max_bytes")) lim.max_bytes = static_cast<std::uint64_t>(*v);
+            if (auto v = detail::i64_field(*doc, "max_buffer_bytes")) lim.max_buffer_bytes = static_cast<std::uint64_t>(*v);
+            lim.max_duration_seconds = detail::f64_field(*doc, "max_duration_seconds");
+            lim.max_utterance_seconds = detail::f64_field(*doc, "max_utterance_seconds");
+            if (auto v = detail::i64_field(*doc, "session_ttl_ms")) lim.session_ttl_ms = static_cast<std::uint64_t>(*v);
+            lim.silence_timeout_seconds = detail::f64_field(*doc, "silence_timeout_seconds");
+            if (auto v = detail::i64_field(*doc, "max_concurrent_sessions")) lim.max_concurrent_sessions = static_cast<std::uint32_t>(*v);
+            lim.supports_language_hint = detail::bool_field(*doc, "supports_language_hint", false);
+            lim.supports_auto_language = detail::bool_field(*doc, "supports_auto_language", false);
             lim.supports_live_stream = detail::bool_field(*doc, "supports_live_stream", false);
+            lim.supports_partial_transcript = detail::bool_field(*doc, "supports_partial_transcript", false);
+            lim.supports_final_transcript = detail::bool_field(*doc, "supports_final_transcript", false);
+            lim.supports_conversation_context = detail::bool_field(*doc, "supports_conversation_context", false);
+            lim.supports_audio_context_prompt = detail::bool_field(*doc, "supports_audio_context_prompt", false);
+            lim.requires_resampling = detail::bool_field(*doc, "requires_resampling", false);
             if (const auto *fmts = doc->get("supported_formats")) {
                 if (const auto *arr = fmts->as_array()) {
                     for (const auto &el : *arr) {

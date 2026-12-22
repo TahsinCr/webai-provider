@@ -294,6 +294,7 @@ WP_API wp_status_t wp_projects_attachments_delete(
     wp_str_view_t attachment_id,
     wp_error_t *err
 );
+WP_API void wp_audio_config_init(wp_audio_config_t *config);
 WP_API wp_status_t wp_audio_inspect(
     const uint8_t *audio_bytes,
     size_t audio_len,
@@ -304,9 +305,36 @@ WP_API wp_status_t wp_audio_inspect(
     wp_owned_str_t *out_info_json,
     wp_error_t *err
 );
+WP_API wp_status_t wp_audio_limits_for_provider(
+    wp_provider_type_t provider,
+    wp_owned_str_t *out_limits_json,
+    wp_error_t *err
+);
 WP_API wp_status_t wp_audio_limits(
     wp_client_t *client,
     wp_owned_str_t *out_limits_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_validate_for_provider(
+    wp_provider_type_t provider,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_str_view_t filename,
+    wp_audio_format_t format_hint,
+    uint32_t sample_rate_hz,
+    uint16_t channels,
+    wp_owned_str_t *out_info_json,
+    wp_error_t *err
+);
+WP_API wp_status_t wp_audio_validate(
+    wp_client_t *client,
+    const uint8_t *audio_bytes,
+    size_t audio_len,
+    wp_str_view_t filename,
+    wp_audio_format_t format_hint,
+    uint32_t sample_rate_hz,
+    uint16_t channels,
+    wp_owned_str_t *out_info_json,
     wp_error_t *err
 );
 

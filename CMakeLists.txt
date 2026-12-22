@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(webaiprovider
-    VERSION 3.2.7
+    VERSION 3.3.0
     DESCRIPTION "Multi-language native core and C ABI for webai-provider"
     LANGUAGES C CXX
 )
@@ -122,7 +122,7 @@ if(WP_BUILD_SHARED)
     set_target_properties(webaiprovider_shared PROPERTIES
         OUTPUT_NAME webaiprovider
         VERSION ${PROJECT_VERSION}
-        SOVERSION 2
+        SOVERSION 3
     )
     target_include_directories(webaiprovider_shared
         PUBLIC
