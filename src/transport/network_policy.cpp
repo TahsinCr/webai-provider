@@ -550,6 +550,17 @@ wp_status_t check_http_status(
             status_code
         );
     }
+    if (status_code == 501) {
+        return set_error(
+            err,
+            WP_ERR_UNSUPPORTED_OPERATION,
+            "Provider does not implement this operation (HTTP 501)",
+            provider_name,
+            status_code,
+            -1,
+            WP_TRISTATE_FALSE
+        );
+    }
     if (status_code == 413) {
         return set_error(
             err,

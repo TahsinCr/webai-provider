@@ -562,6 +562,77 @@ async::Task<wp_status_t> ClaudeProviderEngine::send_stream_async(
         if (auto p = json::JsonDoc::as_str(created->ptr("/current_leaf_message_uuid"))) {
             parent_uuid.assign(*p);
         }
+    } else if (opts->action == WP_ACTION_RETRY && prompt.empty()) {
+        // Resolve the target (or latest) human prompt + parent UUID so Claude does not reject an empty prompt (HTTP 400).
+        std::string chat_json;
+        wp_error_t gerr{};
+        wp_error_init(&gerr);
+        if (co_await get_chat_async(cid, chat_json, &gerr) == WP_OK) {
+            if (auto doc = json::JsonDoc::parse(chat_json, nullptr); doc.has_value()) {
+                yyjson_val *msgs = yyjson_obj_get(doc->root(), "chat_messages");
+                if (yyjson_is_arr(msgs)) {
+                    size_t idx = 0, max = yyjson_arr_size(msgs);
+                    yyjson_val *m = nullptr;
+                    std::string last_human_text;
+                    std::string last_human_parent;
+                    std::string matched_text;
+                    std::string matched_parent;
+                    auto extract_msg_text = [](yyjson_val *msg) -> std::string {
+                        if (auto t = json::JsonDoc::as_str(yyjson_obj_get(msg, "text")); t && !t->empty()) {
+                            return std::string(*t);
+                        }
+                        std::string out;
+                        yyjson_val *content = yyjson_obj_get(msg, "content");
+                        if (yyjson_is_arr(content)) {
+                            size_t cidx = 0, cmax = yyjson_arr_size(content);
+                            yyjson_val *blk = nullptr;
+                            yyjson_arr_foreach(content, cidx, cmax, blk) {
+                                if (!yyjson_is_obj(blk)) continue;
+                                auto ctype = json::JsonDoc::as_str(yyjson_obj_get(blk, "type")).value_or("text");
+                                if (ctype != "text") continue;
+                                if (auto bt = json::JsonDoc::as_str(yyjson_obj_get(blk, "text")); bt && !bt->empty()) {
+                                    if (!out.empty()) out.push_back('\n');
+                                    out.append(*bt);
+                                }
+                            }
+                        }
+                        return out;
+                    };
+                    yyjson_arr_foreach(msgs, idx, max, m) {
+                        if (!yyjson_is_obj(m)) continue;
+                        auto sender = json::JsonDoc::as_str(yyjson_obj_get(m, "sender")).value_or("");
+                        auto uuid = json::JsonDoc::as_str(yyjson_obj_get(m, "uuid")).value_or("");
+                        std::string text = extract_msg_text(m);
+                        auto p_uuid = json::JsonDoc::as_str(yyjson_obj_get(m, "parent_message_uuid")).value_or("");
+                        if (sender == "human" && !text.empty()) {
+                            last_human_text = text;
+                            last_human_parent.assign(p_uuid);
+                        }
+                        if (!target_message_id.empty() && uuid == target_message_id) {
+                            if (sender == "human" && !text.empty()) {
+                                matched_text = std::move(text);
+                                matched_parent.assign(p_uuid);
+                            } else if (!last_human_text.empty()) {
+                                matched_text = last_human_text;
+                                matched_parent = last_human_parent;
+                            }
+                            break;
+                        }
+                    }
+                    if (!matched_text.empty()) {
+                        prompt = std::move(matched_text);
+                        parent_uuid = std::move(matched_parent);
+                    } else if (!last_human_text.empty()) {
+                        prompt = std::move(last_human_text);
+                        parent_uuid = std::move(last_human_parent);
+                    }
+                }
+            }
+        }
+        wp_error_reset(&gerr);
+        if (parent_uuid.empty() && !target_message_id.empty()) {
+            parent_uuid = std::move(target_message_id);
+        }
     } else if (!target_message_id.empty()) {
         parent_uuid = std::move(target_message_id);
     } else if (auto cached = continuations_.get(cid)) {
