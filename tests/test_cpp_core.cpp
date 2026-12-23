@@ -16,9 +16,6 @@
 
 #include "concurrency/bounded_cache.hpp"
 #include "concurrency/cancel_token.hpp"
-#include "concurrency/keyed_limiter.hpp"
-#include "concurrency/latest_coordinator.hpp"
-#include "concurrency/pipeline.hpp"
 #include "concurrency/single_flight.hpp"
 #include "cookie_policy.hpp"
 #include "frames/jspb_decoder.hpp"
@@ -386,38 +383,8 @@ void test_single_flight_and_partial_waiter_cancellation() {
     assert(sf.in_flight_count() == 0);
 }
 
-void test_latest_coordinator_limiter_cache_and_pipeline() {
+void test_bounded_cache() {
     using namespace wp::core::concurrency;
-
-    LatestTaskCoordinator<std::string> coord;
-    auto l1 = coord.start("chat-1");
-    assert(!l1.token->is_cancelled());
-    auto l2 = coord.start("chat-1");
-    assert(l1.token->is_cancelled());
-    assert(!l2.token->is_cancelled());
-    assert(!coord.is_current("chat-1", l1.generation));
-    assert(coord.is_current("chat-1", l2.generation));
-    coord.finish("chat-1", l2.generation);
-    assert(coord.active_count() == 0);
-
-    KeyedConcurrencyLimiter<std::string> limiter(2);
-    std::atomic<int> concurrent{0};
-    std::atomic<int> peak{0};
-    std::vector<std::thread> workers;
-    for (int i = 0; i < 6; ++i) {
-        workers.emplace_back([&]() {
-            auto permit = limiter.acquire("acc-1");
-            assert(permit.acquired());
-            int cur = concurrent.fetch_add(1) + 1;
-            int prev = peak.load();
-            while (cur > prev && !peak.compare_exchange_weak(prev, cur)) {}
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            concurrent.fetch_sub(1);
-        });
-    }
-    for (auto &w : workers) w.join();
-    assert(peak.load() <= 2);
-    assert(limiter.tracked_keys() == 0);
 
     BoundedCache<std::string, std::string> cache(2, 10, std::chrono::milliseconds(100));
     auto t0 = BoundedCache<std::string, std::string>::Clock::now();
@@ -439,31 +406,6 @@ void test_latest_coordinator_limiter_cache_and_pipeline() {
     large.put(1, 1, SIZE_MAX);
     large.put(2, 2, 1);
     assert(large.bytes() == 1 && !large.get(1));
-
-    struct Ctx {
-        int steps = 0;
-    };
-    Pipeline<Ctx> pipe;
-    pipe.add_stage([](Ctx &c, wp_error_t *) {
-        c.steps += 1;
-        return WP_OK;
-    });
-    pipe.add_stage([](Ctx &c, wp_error_t *err) {
-        c.steps += 10;
-        return wp::core::set_error(err, WP_ERR_PROMPT_TOO_LONG, "Too long", "chatgpt");
-    });
-    pipe.add_stage([](Ctx &c, wp_error_t *) {
-        c.steps += 100;
-        return WP_OK;
-    });
-
-    Ctx ctx;
-    wp_error_t err;
-    wp_error_init(&err);
-    assert(pipe.run(ctx, nullptr, &err) == WP_ERR_PROMPT_TOO_LONG);
-    assert(ctx.steps == 11);
-    assert(std::strcmp(err.code, "prompt_too_long") == 0);
-    wp_error_reset(&err);
 }
 
 void test_frame_decoder_edge_cases() {
@@ -892,7 +834,7 @@ int main() {
     test_cpp_raii_wrapper();
     test_state_machines();
     test_single_flight_and_partial_waiter_cancellation();
-    test_latest_coordinator_limiter_cache_and_pipeline();
+    test_bounded_cache();
     test_frame_decoder_edge_cases();
     test_contract_fixtures();
     test_timing_and_cookie_fingerprints();

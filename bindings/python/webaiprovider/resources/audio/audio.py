@@ -31,22 +31,6 @@ if TYPE_CHECKING:
     from ...provider import WebAIProvider
 
 
-_EXT_TO_FORMAT: dict[str, AudioFormat] = {
-    ".wav": AudioFormat.WAV,
-    ".wave": AudioFormat.WAV,
-    ".pcm": AudioFormat.PCM16,
-    ".s16le": AudioFormat.PCM16,
-    ".raw": AudioFormat.PCM16,
-    ".opus": AudioFormat.OPUS,
-    ".webm": AudioFormat.WEBM_OPUS,
-    ".ogg": AudioFormat.OGG_VORBIS,
-    ".oga": AudioFormat.OGG_VORBIS,
-    ".m4a": AudioFormat.MP4_AAC,
-    ".mp4": AudioFormat.MP4_AAC,
-    ".aac": AudioFormat.MP4_AAC,
-}
-
-
 def _format_to_native_code(core: Any, fmt: AudioFormat | str | None) -> int:
     if fmt is None:
         return int(core.WP_AUDIO_UNKNOWN)
@@ -108,30 +92,6 @@ def read_audio_bytes(
             f"Audio size ({len(data)} bytes) exceeds maximum ({max_bytes} bytes)"
         )
     return data, filename
-
-
-def detect_audio_format(
-    data: bytes,
-    filename: str | None = None,
-    hint: AudioFormat | str | None = None,
-) -> AudioFormat:
-    """Detect audio format from hint, magic bytes, or filename extension."""
-    parsed_hint = AudioFormat.parse(hint) if hint is not None else None
-    if parsed_hint is not None:
-        return parsed_hint
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
-        return AudioFormat.WAV
-    if len(data) >= 4 and data[:4] == b"\x1a\x45\xdf\xa3":
-        return AudioFormat.WEBM_OPUS
-    if len(data) >= 4 and data[:4] == b"OggS":
-        return AudioFormat.OPUS if b"OpusHead" in data[:128] else AudioFormat.OGG_VORBIS
-    if len(data) >= 8 and data[4:8] == b"ftyp":
-        return AudioFormat.MP4_AAC
-    if filename:
-        ext = Path(filename).suffix.lower()
-        if ext in _EXT_TO_FORMAT:
-            return _EXT_TO_FORMAT[ext]
-    return AudioFormat.PCM16
 
 
 def validate_positive_finite(
@@ -690,17 +650,22 @@ class _BaseAudioMixin:
         sample_rate: int | None,
         channels: int | None,
         language: str | None,
+        timeout: float | None = None,
     ) -> tuple[bytes, dict[str, Any]]:
         self._require_supported()
         data, info = validate_audio_source(
             self._limits, audio, format=format, sample_rate=sample_rate, channels=channels
         )
-        return data, {
+        kwargs: dict[str, Any] = {
             "format": info.format.value,
             "sample_rate": info.sample_rate or self._limits.default_sample_rate,
             "channels": info.channels or self._limits.default_channels,
             "language": language or "",
         }
+        timeout_val = validate_positive_finite(timeout, "timeout")
+        if timeout_val is not None:
+            kwargs["timeout_ms"] = max(1, int(timeout_val * 1000))
+        return data, kwargs
 
     def _prepare_session_kwargs(
         self,
@@ -775,8 +740,10 @@ class AsyncAudio(_BaseAudioMixin):
         **options: Any,
     ) -> TranscriptionResult:
         """Transcribe a complete audio buffer, file path, or binary stream."""
-        del timeout, options
-        data, kwargs = self._prepare_transcribe(audio, format, sample_rate, channels, language)
+        del options
+        data, kwargs = self._prepare_transcribe(
+            audio, format, sample_rate, channels, language, timeout=timeout
+        )
         from ..._native import call_native, parse_transcription_result
 
         async with self._provider._activity():
@@ -846,8 +813,10 @@ class Audio(_BaseAudioMixin):
         **options: Any,
     ) -> TranscriptionResult:
         """Transcribe a complete audio buffer, file path, or binary stream."""
-        del timeout, options
-        data, kwargs = self._prepare_transcribe(audio, format, sample_rate, channels, language)
+        del options
+        data, kwargs = self._prepare_transcribe(
+            audio, format, sample_rate, channels, language, timeout=timeout
+        )
         from ..._native import call_native, parse_transcription_result
 
         with self._provider._activity():
