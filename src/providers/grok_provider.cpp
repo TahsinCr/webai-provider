@@ -5,6 +5,7 @@
 #include <cmath>
 #include <unordered_set>
 
+#include "audio/speech_engines.hpp"
 #include "error.hpp"
 #include "json/json.hpp"
 
@@ -570,8 +571,7 @@ async::Task<wp_status_t> GrokProviderEngine::list_projects_async(
 }
 
 wp_status_t GrokProviderEngine::audio_limits(std::string &out_json, wp_error_t *) {
-    out_json =
-        R"({"provider":"grok","supported_formats":["pcm16","wav"],"default_sample_rate":16000,"default_channels":1,"supports_live_stream":true})";
+    out_json = wp::core::audio::provider_audio_limits_json(WP_PROVIDER_GROK);
     return WP_OK;
 }
 
@@ -1265,12 +1265,15 @@ async::Task<wp_status_t> GrokProviderEngine::verify_account_async(std::string &o
 async::Task<wp_status_t> GrokProviderEngine::list_project_chats_async(
     std::string project_id,
     std::uint32_t limit,
-    std::string,
+    std::string cursor,
     std::string &out_json,
     wp_error_t *err
 ) {
     std::string path = "/rest/workspaces/" + url_encode(project_id) + "/conversations?pageSize=" +
                        std::to_string(limit > 0 ? limit : 50u);
+    if (!cursor.empty()) {
+        path += "&pageToken=" + url_encode(cursor);
+    }
     HttpRespGuard resp;
     wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", std::move(path), default_headers(), cookies_, {}, true, nullptr, resp,

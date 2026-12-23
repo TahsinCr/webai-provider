@@ -1555,7 +1555,9 @@ wp_status_t wp_research_start(
     wp_owned_str_t *out_session_json,
     wp_error_t *err
 ) {
-    (void)cancel;
+    if (cancel != nullptr && wp_cancel_token_is_cancelled(cancel)) {
+        return wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled");
+    }
     if (out_session_json == nullptr || !prompt.data || prompt.len == 0) {
         return wp::core::set_error(
             err, WP_ERR_INVALID_ARG, "prompt and out_session_json are required"
@@ -1586,7 +1588,9 @@ wp_status_t wp_research_approve(
     wp_owned_str_t *out_session_json,
     wp_error_t *err
 ) {
-    (void)cancel;
+    if (cancel != nullptr && wp_cancel_token_is_cancelled(cancel)) {
+        return wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled");
+    }
     if (out_session_json == nullptr || !session_id.data || session_id.len == 0) {
         return wp::core::set_error(
             err, WP_ERR_INVALID_ARG, "session_id and out_session_json are required"
@@ -1615,7 +1619,9 @@ wp_status_t wp_research_poll(
     wp_owned_str_t *out_session_json,
     wp_error_t *err
 ) {
-    (void)cancel;
+    if (cancel != nullptr && wp_cancel_token_is_cancelled(cancel)) {
+        return wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled");
+    }
     if (out_session_json == nullptr || !session_id.data || session_id.len == 0) {
         return wp::core::set_error(
             err, WP_ERR_INVALID_ARG, "session_id and out_session_json are required"
@@ -2179,7 +2185,9 @@ wp_status_t wp_research_start_async(
     void *userdata,
     wp_error_t *err
 ) {
-    (void)cancel;
+    if (cancel != nullptr && wp_cancel_token_is_cancelled(cancel)) {
+        return wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled");
+    }
     if (!prompt.data || prompt.len == 0) {
         return wp::core::set_error(err, WP_ERR_INVALID_ARG, "prompt is required");
     }
@@ -2206,7 +2214,9 @@ wp_status_t wp_research_approve_async(
     void *userdata,
     wp_error_t *err
 ) {
-    (void)cancel;
+    if (cancel != nullptr && wp_cancel_token_is_cancelled(cancel)) {
+        return wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled");
+    }
     if (!session_id.data || session_id.len == 0) {
         return wp::core::set_error(err, WP_ERR_INVALID_ARG, "session_id is required");
     }
@@ -2232,7 +2242,9 @@ wp_status_t wp_research_poll_async(
     void *userdata,
     wp_error_t *err
 ) {
-    (void)cancel;
+    if (cancel != nullptr && wp_cancel_token_is_cancelled(cancel)) {
+        return wp::core::set_error(err, WP_ERR_CANCELLED, "Operation cancelled");
+    }
     if (!session_id.data || session_id.len == 0) {
         return wp::core::set_error(err, WP_ERR_INVALID_ARG, "session_id is required");
     }

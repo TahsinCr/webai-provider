@@ -188,6 +188,8 @@ private:
     mutable std::mutex mu_;
     std::string access_token_;
     std::optional<BranchTarget> pending_branch_;
+    bool catalog_used_tpp_{false};
+    std::string reg_models_cache_;
     mutable std::mutex sentinel_mu_;
     std::shared_ptr<wp::core::sentinel::SentinelRuntime> sentinel_;
 

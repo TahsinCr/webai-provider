@@ -431,8 +431,9 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(std::string(dl.value().bytes.begin(), dl.value().bytes.end()) == "downloaded-payload");
     assert(dl.value().mime_type.find("text/plain") != std::string::npos);
     auto audio_lim = cli.audio().limits().value();
-    assert(audio_lim.default_sample_rate == 24000);
-    assert(cli.audio().limits_json().value().find("24000") != std::string::npos);
+    assert(audio_lim.default_sample_rate == 16000);
+    assert(cli.audio().limits_json().value().find("16000") != std::string::npos);
+    assert(cli.audio().limits_json().value().find("\"limit_kinds\"") != std::string::npos);
     assert(cli.verify_account().value().find("tok-gpt") != std::string::npos);
     assert(cli.chats().prepare("gpt-c1").value().find("gpt-c1") != std::string::npos);
     assert(cli.projects().list_chats("proj-1").value().find("Proj Chat") != std::string::npos);
@@ -766,6 +767,8 @@ void test_gemini_provider(const wp::Runtime &rt) {
     std::atomic<bool> fail_app_token{false};
     std::atomic<bool> enable_otaq7b{false};
     std::string last_selector_hdr;
+    std::string last_stream_body;
+    std::atomic<bool> rich_chat_history{false};
 
     LoopbackServer srv([&](const MockRequest &req) -> MockResponse {
         if (req.method == "GET" && req.path == "/app") {
@@ -783,6 +786,16 @@ void test_gemini_provider(const wp::Runtime &rt) {
                 return {200, "text/plain", make_batchexecute_response("MaZiqc", R"([[null,[["c1","Gem Chat"]]]])")};
             }
             if (req.path.find("rpcids=hNvQHb") != std::string::npos) {
+                if (rich_chat_history.load()) {
+                    return {
+                        200,
+                        "text/plain",
+                        make_batchexecute_response(
+                            "hNvQHb",
+                            R"([[[["c1","r_2"],null,[["second q"]],[[["rc_2",["second a"]]]]],[["c1","r_1"],null,[["first q"]],[[["rc_1",["first a"]]]]]]])"
+                        )
+                    };
+                }
                 return {200, "text/plain", make_batchexecute_response("hNvQHb", R"([[["c1","r1"],"Hello"]])")};
             }
             if (req.path.find("rpcids=MUAZcd") != std::string::npos) {
@@ -809,6 +822,7 @@ void test_gemini_provider(const wp::Runtime &rt) {
         if (req.method == "POST" &&
             req.path.find("/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate") == 0) {
             std::lock_guard<std::mutex> lk(mode_mu);
+            last_stream_body = req.body;
             auto it_sel = req.headers.find("x-goog-ext-525001261-jspb");
             if (it_sel != req.headers.end()) last_selector_hdr = it_sel->second;
             if (stream_mode == "rate_limit_1037") {
@@ -930,6 +944,39 @@ void test_gemini_provider(const wp::Runtime &rt) {
         std::lock_guard<std::mutex> lk(mode_mu);
         assert(last_selector_hdr.find("\"56fdd199312815e2\"") != std::string::npos);
         assert(last_selector_hdr.find("\"sid-1\"") != std::string::npos);
+    }
+
+    // Cold metadata_ cache follow-up must hydrate [c1, r_2, rc_2] via hNvQHb before StreamGenerate.
+    rich_chat_history.store(true);
+    {
+        auto cold = wp::GeminiWebAIProvider::create(rt, acc, &opts).value();
+        assert(cold.open().has_value());
+        {
+            std::lock_guard<std::mutex> lk(mode_mu);
+            last_stream_body.clear();
+        }
+        auto fup = cold.chats().send_stream(
+            "Follow up", [](const wp::StreamEvent &) { return true; }, "c1"
+        );
+        assert(fup.has_value());
+        {
+            std::lock_guard<std::mutex> lk(mode_mu);
+            assert(last_stream_body.find("r_2") != std::string::npos);
+            assert(last_stream_body.find("rc_2") != std::string::npos);
+        }
+        // Retry must match both canonical r_2:model and legacy rc_2 target IDs.
+        wp_chat_send_options_t ropts{};
+        wp_chat_send_options_init(&ropts);
+        ropts.chat_id = wp_str_view_t{"c1", 2};
+        ropts.action = WP_ACTION_RETRY;
+        ropts.target_message_id = wp_str_view_t{"rc_2", 4};
+        wp_error_t rerr{};
+        wp_error_init(&rerr);
+        auto rcb = [](const wp_stream_event_t *, void *) -> int { return 0; };
+        assert(wp_chats_send_stream(cold.raw(), &ropts, rcb, nullptr, nullptr, &rerr) == WP_OK);
+        ropts.target_message_id = wp_str_view_t{"r_2:model", 9};
+        assert(wp_chats_send_stream(cold.raw(), &ropts, rcb, nullptr, nullptr, &rerr) == WP_OK);
+        assert(cold.close().has_value());
     }
 
     assert(cli.close().has_value());
@@ -1319,11 +1366,69 @@ void test_claude_retry_content_blocks_and_http_501(wp::Runtime &rt) {
     assert(cli.close().has_value());
 }
 
+void test_chatgpt_models_cache_hit_and_chats_pagination(wp::Runtime &rt) {
+    struct State {
+        int tpp_hits = 0;
+        int reg_hits = 0;
+    } st;
+    wp_transport_vtable_t vtable{};
+    vtable.struct_size = sizeof(vtable);
+    vtable.ctx = &st;
+    vtable.request_buffered = [](void *ctx, const wp_http_request_t *req, wp_http_response_t *out, wp_error_t *) -> wp_status_t {
+        auto *s = static_cast<State *>(ctx);
+        std::string_view url(req->url.data, req->url.len);
+        std::string body;
+        if (url.find("/auth/session") != std::string_view::npos) {
+            body = R"({"accessToken":"tok"})";
+        } else if (url.find("/tpp/models") != std::string_view::npos) {
+            s->tpp_hits++;
+            body = R"({"models":[{"slug":"gpt-5-wm","title":"GPT-5 WM"}]})";
+        } else if (url.find("/backend-api/models") != std::string_view::npos) {
+            s->reg_hits++;
+            body = R"({"models":[{"slug":"gpt-5","title":"GPT-5"}]})";
+        } else if (url.find("/conversations?offset=0") != std::string_view::npos) {
+            body = R"({"items":[{"id":"c1","title":"One"}],"total":2,"limit":1,"offset":0})";
+        } else if (url.find("/conversations?offset=1") != std::string_view::npos) {
+            body = R"({"items":[{"id":"c2","title":"Two"}],"total":2,"limit":1,"offset":1})";
+        } else {
+            body = R"({})";
+        }
+        auto *buf = static_cast<uint8_t *>(std::malloc(body.size()));
+        std::memcpy(buf, body.data(), body.size());
+        out->status_code = 200;
+        out->body.data = buf;
+        out->body.len = body.size();
+        out->body.free_fn_ = [](void *, void *p) { std::free(p); };
+        return WP_OK;
+    };
+    wp_client_options_t copts{};
+    wp_client_options_init(&copts);
+    copts.custom_transport = &vtable;
+    auto acc = wp::Account::from_cookies(rt, WP_PROVIDER_CHATGPT, {{"__Secure-next-auth.session-token", "tok"}}).value();
+    auto cli = wp::ChatGPTWebAIProvider::create(rt, acc, &copts).value();
+    assert(cli.open().has_value());
+
+    // First call fetches TPP + regular models; second (warm cache) must still include both.
+    auto m1 = cli.models().list_json(false).value();
+    auto m2 = cli.models().list_json(false).value();
+    assert(st.tpp_hits == 1 && st.reg_hits == 1);
+    assert(m1.find("gpt-5-wm") != std::string::npos && m1.find("\"gpt-5\"") != std::string::npos);
+    assert(m2.find("gpt-5-wm") != std::string::npos && m2.find("\"gpt-5\"") != std::string::npos);
+
+    // ChatGPT conversations pagination synthesizes cursor="1" when total=2, offset=0, count=1.
+    auto p1 = cli.chats().list_page("", 1).value();
+    assert(p1.raw_json.find("\"cursor\":\"1\"") != std::string::npos);
+    auto p2 = cli.chats().list_page("1", 1).value();
+    assert(p2.raw_json.find("\"c2\"") != std::string::npos);
+    assert(cli.close().has_value());
+}
+
 }  // namespace
 
 int main() {
     auto rt = wp::Runtime::create().value();
     test_chatgpt_provider(rt);
+    test_chatgpt_models_cache_hit_and_chats_pagination(rt);
     test_claude_provider(rt);
     test_claude_retry_content_blocks_and_http_501(rt);
     test_gemini_provider(rt);

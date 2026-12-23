@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "audio/speech_engines.hpp"
 #include "error.hpp"
 #include "frames/jspb_decoder.hpp"
 #include "json/json.hpp"
@@ -806,7 +807,12 @@ async::Task<wp_status_t> GeminiProviderEngine::list_models_async(
         rc = prc;
     }
 
+    const bool is_loopback =
+        origin_.find("://127.0.0.1") != std::string::npos ||
+        origin_.find("://localhost") != std::string::npos ||
+        origin_.find("://[::1]") != std::string::npos;
     const bool mock_fallback =
+        is_loopback &&
         (ot_err.http_status == 404 ||
          (rc == WP_ERR_COMPATIBILITY && (ot_err.http_status == 200 || ot_err.http_status == 0)));
     if (mock_fallback) {
@@ -824,8 +830,9 @@ async::Task<wp_status_t> GeminiProviderEngine::list_models_async(
         set_error(
             err,
             rc,
-            ot_err.message[0] ? std::string_view(ot_err.message)
-                              : std::string_view("Gemini model catalog request failed"),
+            (ot_err.message != nullptr && ot_err.message[0] != '\0')
+                ? std::string_view(ot_err.message)
+                : std::string_view("Gemini model catalog request failed"),
             "gemini",
             ot_err.http_status,
             ot_err.retry_after_ms
@@ -860,6 +867,29 @@ async::Task<wp_status_t> GeminiProviderEngine::list_chats_async(
     co_return WP_OK;
 }
 
+static bool extract_latest_gemini_meta(
+    std::string_view chat_id,
+    std::string_view raw_json,
+    std::array<std::string, 3> &out_meta
+) {
+    auto doc = json::JsonDoc::parse(raw_json, nullptr);
+    if (!doc.has_value() || !yyjson_is_arr(doc->root())) return false;
+    yyjson_val *turns = yyjson_arr_get(doc->root(), 0);
+    if (!yyjson_is_arr(turns) || yyjson_arr_size(turns) == 0) return false;
+    yyjson_val *latest = yyjson_arr_get(turns, 0);
+    yyjson_val *t0 = yyjson_is_arr(latest) ? yyjson_arr_get(latest, 0) : nullptr;
+    auto rid = yyjson_is_arr(t0) ? json::JsonDoc::as_str(yyjson_arr_get(t0, 1)) : std::nullopt;
+    yyjson_val *t3 = yyjson_is_arr(latest) ? yyjson_arr_get(latest, 3) : nullptr;
+    yyjson_val *t30 = yyjson_is_arr(t3) ? yyjson_arr_get(t3, 0) : nullptr;
+    yyjson_val *t300 = yyjson_is_arr(t30) ? yyjson_arr_get(t30, 0) : nullptr;
+    auto rcid = yyjson_is_arr(t300) ? json::JsonDoc::as_str(yyjson_arr_get(t300, 0)) : std::nullopt;
+    if (!rid.has_value() || rid->empty()) return false;
+    out_meta[0] = std::string(chat_id);
+    out_meta[1] = std::string(*rid);
+    out_meta[2] = rcid.has_value() ? std::string(*rcid) : std::string{};
+    return true;
+}
+
 async::Task<wp_status_t> GeminiProviderEngine::get_chat_async(
     std::string chat_id,
     std::string &out_json,
@@ -874,7 +904,16 @@ async::Task<wp_status_t> GeminiProviderEngine::get_chat_async(
     jb.arr_append_i64(arr, 10);
     jb.arr_append_null(arr);
     jb.arr_append_i64(arr, 1);
-    co_return co_await call_batchexecute_async("hNvQHb", jb.dump().value_or("[]"), "/app", false, out_json, err);
+    wp_status_t rc =
+        co_await call_batchexecute_async("hNvQHb", jb.dump().value_or("[]"), "/app", false, out_json, err);
+    if (rc == WP_OK) {
+        std::array<std::string, 3> meta{};
+        if (extract_latest_gemini_meta(chat_id, out_json, meta)) {
+            const size_t bytes = sizeof(meta) + meta[0].size() + meta[1].size() + meta[2].size();
+            metadata_.put(meta[0], meta, bytes);
+        }
+    }
+    co_return rc;
 }
 
 async::Task<wp_status_t> GeminiProviderEngine::rename_chat_async(
@@ -1015,8 +1054,7 @@ async::Task<wp_status_t> GeminiProviderEngine::list_projects_async(
 }
 
 wp_status_t GeminiProviderEngine::audio_limits(std::string &out_json, wp_error_t *) {
-    out_json =
-        R"({"provider":"gemini","supported_formats":["pcm16","wav"],"default_sample_rate":16000,"default_channels":1,"supports_live_stream":true})";
+    out_json = wp::core::audio::provider_audio_limits_json(WP_PROVIDER_GEMINI);
     return WP_OK;
 }
 
@@ -1154,6 +1192,16 @@ async::Task<wp_status_t> GeminiProviderEngine::send_stream_async(
                     selected_index = ti;
                     break;
                 }
+                // Legacy fallback: match candidate ID (rc_...) stored by older sync_chat callers.
+                yyjson_val *t3 = yyjson_is_arr(t) ? yyjson_arr_get(t, 3) : nullptr;
+                yyjson_val *t30 = yyjson_is_arr(t3) ? yyjson_arr_get(t3, 0) : nullptr;
+                yyjson_val *t300 = yyjson_is_arr(t30) ? yyjson_arr_get(t30, 0) : nullptr;
+                auto trcid = yyjson_is_arr(t300) ? json::JsonDoc::as_str(yyjson_arr_get(t300, 0))
+                                                 : std::nullopt;
+                if (trcid.has_value() && *trcid == target_rid) {
+                    selected_index = ti;
+                    break;
+                }
             }
         }
         if (selected_index >= tcount) {
@@ -1206,6 +1254,16 @@ async::Task<wp_status_t> GeminiProviderEngine::send_stream_async(
         }
     } else if (!target_msg.empty()) {
         meta_ctx[1] = target_msg;
+    } else if (!chat_id.empty() && temporary_flag == 0 && meta_ctx[1].empty()) {
+        // Hydrate continuation IDs (r_..., rc_...) on cache miss so follow-up turns
+        // after a restart do not submit ["c_...", null, null] and reset/stall the chat.
+        std::string hist_json;
+        wp_error_t herr{};
+        wp_error_init(&herr);
+        if (co_await get_chat_async(chat_id, hist_json, &herr) == WP_OK) {
+            (void)extract_latest_gemini_meta(chat_id, hist_json, meta_ctx);
+        }
+        wp_error_reset(&herr);
     }
 
     std::vector<std::pair<std::string, std::string>> uploaded_files;
@@ -1370,9 +1428,6 @@ async::Task<wp_status_t> GeminiProviderEngine::send_stream_async(
         else if (idx == 80 && model_thinking.has_value()) bjb.arr_append_i64(b, *model_thinking);
         else if (idx == 91 && has_action) bjb.arr_append_i64(b, 1);
         else if (idx == 96 && has_action) bjb.arr_append_i64(b, 0);
-        else if (idx == 96 && !has_action && temporary_flag == 0 && chat_id.empty()) {
-            bjb.arr_append_i64(b, 1);
-        }
         else if (idx == 98 && has_action) bjb.arr_append_i64(b, 1);
         else {
             bjb.arr_append_null(b);
@@ -2143,7 +2198,13 @@ async::Task<wp_status_t> GeminiProviderEngine::research_start_async(
 
     auto cb = [](const wp_stream_event_t *ev, void *ud) -> int {
         auto *c = static_cast<Cap *>(ud);
-        if (ev->text.data && ev->text.len > 0) c->text.append(ev->text.data, ev->text.len);
+        if (ev->text.data && ev->text.len > 0) {
+            if (ev->kind == WP_EVENT_OUTPUT_DELTA) {
+                c->text.append(ev->text.data, ev->text.len);
+            } else if (ev->kind == WP_EVENT_OUTPUT_REPLACE) {
+                c->text.assign(ev->text.data, ev->text.len);
+            }
+        }
         if (ev->metadata_json.data && ev->metadata_json.len > 0) {
             auto doc = json::JsonDoc::parse(std::string_view(ev->metadata_json.data, ev->metadata_json.len));
             if (doc.has_value() && doc->root()) {

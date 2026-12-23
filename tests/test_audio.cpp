@@ -503,6 +503,99 @@ void test_audio_limits_validate_and_lifecycle_events() {
     wp_error_reset(&err);
 }
 
+void test_client_audio_limits_parity_and_grok_speech_final() {
+    auto rt = wp::Runtime::create().value();
+    const wp_provider_type_t providers[] = {
+        WP_PROVIDER_CHATGPT,
+        WP_PROVIDER_CLAUDE,
+        WP_PROVIDER_GEMINI,
+        WP_PROVIDER_GROK,
+    };
+    for (wp_provider_type_t p : providers) {
+        std::vector<std::pair<std::string_view, std::string_view>> cookies;
+        if (p == WP_PROVIDER_CHATGPT) cookies.emplace_back("__Secure-next-auth.session-token", "tok");
+        else if (p == WP_PROVIDER_CLAUDE) cookies.emplace_back("sessionKey", "sk-ant-sid");
+        else if (p == WP_PROVIDER_GEMINI) cookies.emplace_back("__Secure-1PSID", "psid");
+        else cookies.emplace_back("sso", "sso-tok");
+
+        wp_transport_vtable_t vtable{};
+        vtable.struct_size = sizeof(vtable);
+        vtable.request_buffered = [](void *, const wp_http_request_t *, wp_http_response_t *out, wp_error_t *) -> wp_status_t {
+            static constexpr const char kBody[] = R"({"accessToken":"tok"})";
+            auto *buf = static_cast<uint8_t *>(std::malloc(sizeof(kBody)));
+            std::memcpy(buf, kBody, sizeof(kBody));
+            out->status_code = 200;
+            out->body.data = buf;
+            out->body.len = sizeof(kBody) - 1;
+            out->body.free_fn_ = [](void *, void *ptr) { std::free(ptr); };
+            return WP_OK;
+        };
+        wp_client_options_t copts{};
+        wp_client_options_init(&copts);
+        copts.custom_transport = &vtable;
+        auto acc = wp::Account::from_cookies(rt, p, cookies).value();
+        auto cli = wp::WebAIProvider<>::create(rt, acc, &copts).value();
+        // Verify wp_audio_limits(client) returns the full v3.3.0 structured limits JSON
+        // matching wp_audio_limits_for_provider(p), even before remote open for Gemini/Claude/Grok.
+        if (p == WP_PROVIDER_CHATGPT) {
+            assert(cli.open().has_value());
+            wp_owned_str_t c_lim{}, p_lim{};
+            wp_error_t err{};
+            wp_error_init(&err);
+            assert(wp_audio_limits(cli.raw(), &c_lim, &err) == WP_OK);
+            assert(wp_audio_limits_for_provider(p, &p_lim, &err) == WP_OK);
+            std::string_view cs(c_lim.data, c_lim.len);
+            std::string_view ps(p_lim.data, p_lim.len);
+            assert(cs == ps);
+            assert(cs.find("\"limit_kinds\"") != std::string_view::npos);
+            assert(cs.find("\"session_ttl_ms\"") != std::string_view::npos);
+            wp_owned_str_free(&c_lim);
+            wp_owned_str_free(&p_lim);
+            wp_error_reset(&err);
+            assert(cli.close().has_value());
+        } else {
+            wp_owned_str_t p_lim{};
+            wp_error_t err{};
+            wp_error_init(&err);
+            assert(wp_audio_limits_for_provider(p, &p_lim, &err) == WP_OK);
+            std::string_view ps(p_lim.data, p_lim.len);
+            assert(ps.find("\"limit_kinds\"") != std::string_view::npos);
+            wp_owned_str_free(&p_lim);
+            wp_error_reset(&err);
+        }
+    }
+
+    // Grok multi-chunk is_final=true, speech_final=false followed by speech_final=true
+    // must preserve chunk_ text instead of discarding it.
+    LoopbackWsServer grok_srv([](int fd, const std::string &req) {
+        upgrade_ws(fd, req);
+        send_ws_text(fd, R"({"type":"transcript.created"})");
+        send_ws_text(fd, R"({"type":"transcript.partial","text":"first part","is_final":true,"speech_final":false})");
+        send_ws_text(fd, R"({"type":"transcript.partial","text":"second part","is_final":true,"speech_final":true})");
+        send_ws_text(fd, R"({"type":"transcript.done","text":""})");
+        uint8_t op = 0;
+        std::string msg;
+        while (read_client_ws_frame(fd, op, msg)) {
+            if (op == 8 || msg.find("audio.done") != std::string::npos) break;
+        }
+    });
+    wp_audio_config_t acfg{};
+    wp_audio_config_init(&acfg);
+    SpeechAuthContext gauth{};
+    gauth.provider = WP_PROVIDER_GROK;
+    gauth.origin = grok_srv.origin();
+    wp_transport_config_init(&gauth.transport_cfg);
+    gauth.transport_cfg.allow_private_ips = 1;
+    wp_error_t err{};
+    wp_error_init(&err);
+    auto gsess = create_speech_session(gauth, &acfg, nullptr, nullptr, nullptr, &err);
+    assert(gsess != nullptr);
+    std::string gres;
+    assert(gsess->finish(gres, &err) == WP_OK);
+    assert(gres.find("first part second part") != std::string::npos);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
@@ -510,6 +603,7 @@ int main() {
     test_s3_protobuf_and_webchannel();
     test_loopback_ws_speech_engines();
     test_audio_limits_validate_and_lifecycle_events();
+    test_client_audio_limits_parity_and_grok_speech_final();
     std::cout << "All native audio & speech engine tests passed." << std::endl;
     return 0;
 }

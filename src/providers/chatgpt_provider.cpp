@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "audio/speech_engines.hpp"
 #include "error.hpp"
 #include "frames/sse_decoder.hpp"
 #include "json/json.hpp"
@@ -327,13 +328,15 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
 ) {
     std::string tpp_body;
     std::string reg_body;
+    bool fetched_fresh = false;
     bool used_tpp = false;
     wp_status_t rc = co_await catalog_.load_async(
         force_refresh,
         "chatgpt",
         tpp_body,
         err,
-        [this, &used_tpp](HttpRespGuard &resp, wp_error_t *error) -> async::Task<wp_status_t> {
+        [this, &used_tpp, &fetched_fresh](HttpRespGuard &resp, wp_error_t *error) -> async::Task<wp_status_t> {
+            fetched_fresh = true;
             std::vector<std::pair<std::string, std::string>> headers = auth_headers(false);
             std::string empty_body;
             wp_error_t tpp_err{};
@@ -390,9 +393,15 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
     );
     if (rc != WP_OK) co_return rc;
 
-    // Also fetch standard (non-wm) models when TPP succeeded so temporary chats and
-    // project-only-memory projects have their supported models in the unified catalog.
-    if (used_tpp) {
+    if (!fetched_fresh) {
+        std::lock_guard<std::mutex> lock(mu_);
+        used_tpp = catalog_used_tpp_;
+        if (used_tpp) {
+            reg_body = reg_models_cache_;
+        }
+    } else if (used_tpp) {
+        // Also fetch standard (non-wm) models when TPP succeeded so temporary chats and
+        // project-only-memory projects have their supported models in the unified catalog.
         HttpRespGuard reg_resp;
         wp_error_t reg_err{};
         wp_error_init(&reg_err);
@@ -417,6 +426,13 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_models_async(
             }
         }
         wp_error_reset(&reg_err);
+        std::lock_guard<std::mutex> lock(mu_);
+        catalog_used_tpp_ = true;
+        reg_models_cache_ = reg_body;
+    } else {
+        std::lock_guard<std::mutex> lock(mu_);
+        catalog_used_tpp_ = false;
+        reg_models_cache_.clear();
     }
 
     if (used_tpp) {
@@ -444,6 +460,21 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_chats_async(
     );
     if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), false);
+    if (auto raw_doc = json::JsonDoc::parse(resp.text()); raw_doc.has_value() && yyjson_is_obj(raw_doc->root())) {
+        yyjson_val *root = raw_doc->root();
+        yyjson_val *items = yyjson_obj_get(root, "items");
+        auto total = json::JsonDoc::as_i64(yyjson_obj_get(root, "total"));
+        auto off_val = json::JsonDoc::as_i64(yyjson_obj_get(root, "offset"));
+        if (yyjson_is_arr(items) && total.has_value() && off_val.has_value()) {
+            const int64_t next_off = *off_val + static_cast<int64_t>(yyjson_arr_size(items));
+            if (next_off < *total && yyjson_arr_size(items) > 0) {
+                const std::string needle = "\"cursor\":null";
+                if (auto pos = out_json.find(needle); pos != std::string::npos) {
+                    out_json.replace(pos, needle.size(), "\"cursor\":\"" + std::to_string(next_off) + "\"");
+                }
+            }
+        }
+    }
     co_return WP_OK;
 }
 
@@ -575,8 +606,7 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_projects_async(
 }
 
 wp_status_t ChatGPTProviderEngine::audio_limits(std::string &out_json, wp_error_t *) {
-    out_json =
-        R"({"provider":"chatgpt","supported_formats":["pcm16","wav","webm_opus","mp4_aac"],"default_sample_rate":24000,"default_channels":1,"supports_live_stream":true})";
+    out_json = wp::core::audio::provider_audio_limits_json(WP_PROVIDER_CHATGPT);
     return WP_OK;
 }
 
@@ -1164,10 +1194,6 @@ async::Task<wp_status_t> ChatGPTProviderEngine::send_stream_async(
                 return handle_message_obj(mv);
             }
             if (json::JsonDoc::as_str(yyjson_obj_get(v, "asset_pointer")).has_value()) {
-                json::JsonBuilder pjb;
-                auto *arr = pjb.make_root_arr();
-                // Single asset part wrapped for unified emission
-                (void)arr;
                 if (auto ptr = json::JsonDoc::as_str(yyjson_obj_get(v, "asset_pointer"));
                     ptr.has_value() &&
                     (ptr->starts_with("sediment://") || ptr->starts_with("file-service://")) &&
@@ -1962,6 +1988,21 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_project_chats_async(
     );
     if (rc != WP_OK) co_return rc;
     out_json = normalize_page_json(resp.text(), false);
+    if (auto raw_doc = json::JsonDoc::parse(resp.text()); raw_doc.has_value() && yyjson_is_obj(raw_doc->root())) {
+        yyjson_val *root = raw_doc->root();
+        yyjson_val *items = yyjson_obj_get(root, "items");
+        auto total = json::JsonDoc::as_i64(yyjson_obj_get(root, "total"));
+        auto off_val = json::JsonDoc::as_i64(yyjson_obj_get(root, "offset"));
+        if (yyjson_is_arr(items) && total.has_value() && off_val.has_value()) {
+            const int64_t next_off = *off_val + static_cast<int64_t>(yyjson_arr_size(items));
+            if (next_off < *total && yyjson_arr_size(items) > 0) {
+                const std::string needle = "\"cursor\":null";
+                if (auto pos = out_json.find(needle); pos != std::string::npos) {
+                    out_json.replace(pos, needle.size(), "\"cursor\":\"" + std::to_string(next_off) + "\"");
+                }
+            }
+        }
+    }
     co_return WP_OK;
 }
 
@@ -1994,7 +2035,13 @@ async::Task<wp_status_t> ChatGPTProviderEngine::research_start_async(
 
     auto cb = [](const wp_stream_event_t *ev, void *ud) -> int {
         auto *c = static_cast<StateCapture *>(ud);
-        if (ev->text.data && ev->text.len > 0) c->text.append(ev->text.data, ev->text.len);
+        if (ev->text.data && ev->text.len > 0) {
+            if (ev->kind == WP_EVENT_OUTPUT_DELTA) {
+                c->text.append(ev->text.data, ev->text.len);
+            } else if (ev->kind == WP_EVENT_OUTPUT_REPLACE) {
+                c->text.assign(ev->text.data, ev->text.len);
+            }
+        }
         if (ev->metadata_json.data && ev->metadata_json.len > 0) {
             auto doc = json::JsonDoc::parse(std::string_view(ev->metadata_json.data, ev->metadata_json.len));
             if (doc.has_value() && doc->root()) {

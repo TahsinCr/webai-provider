@@ -842,7 +842,9 @@ public:
     async::Task<wp_status_t> open_async(wp_error_t *err) override {
         install_cancel_hook();
         std::string ws_origin = to_ws_origin(auth_.origin, "wss://claude.ai");
-        std::string url = ws_origin + "/api/ws/speech_to_text/voice_stream?encoding=linear16"
+        std::string_view enc = (cfg_.format == WP_AUDIO_OPUS) ? "opus" : "linear16";
+        std::string url = ws_origin + "/api/ws/speech_to_text/voice_stream?encoding=" +
+                          std::string(enc) +
                           "&sample_rate=" + std::to_string(cfg_.sample_rate_hz) +
                           "&channels=" + std::to_string(cfg_.channels) +
                           "&endpointing_ms=300&utterance_end_ms=1000&language=" +
@@ -1226,7 +1228,7 @@ private:
                     chunk_ = join_trimmed(chunk_, txt);
                     interim_.clear();
                 } else {
-                    finalized_ = join_trimmed(finalized_, txt);
+                    finalized_ = join_trimmed(finalized_, chunk_, txt);
                     chunk_.clear();
                     interim_.clear();
                     ev_kind = WP_TRANSCRIBE_FINAL;
@@ -2066,7 +2068,7 @@ async::Task<wp_status_t> transcribe_audio_bytes_async(
         co_return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Audio input must not be empty");
     }
     wp_audio_config_t cfg = config;
-    const bool has_explicit_hint = (cfg.format != WP_AUDIO_PCM16);
+    const bool has_explicit_hint = (cfg.format != WP_AUDIO_UNKNOWN && cfg.format != WP_AUDIO_PCM16);
 
     auto info = inspect_audio_bytes(
         audio_bytes.data(),
@@ -2106,6 +2108,10 @@ async::Task<wp_status_t> transcribe_audio_bytes_async(
             co_return WP_ERR_INVALID_ARG;
         }
         cfg.format = WP_AUDIO_PCM16;
+        cfg.sample_rate_hz = out_rate;
+        cfg.channels = out_ch;
+    } else {
+        cfg.format = info->format;
         cfg.sample_rate_hz = out_rate;
         cfg.channels = out_ch;
     }

@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "audio/speech_engines.hpp"
 #include "error.hpp"
 #include "frames/sse_decoder.hpp"
 #include "json/json.hpp"
@@ -503,8 +504,7 @@ async::Task<wp_status_t> ClaudeProviderEngine::list_projects_async(
 }
 
 wp_status_t ClaudeProviderEngine::audio_limits(std::string &out_json, wp_error_t *) {
-    out_json =
-        R"({"provider":"claude","supported_formats":["pcm16","wav"],"default_sample_rate":16000,"default_channels":1,"supports_live_stream":true})";
+    out_json = wp::core::audio::provider_audio_limits_json(WP_PROVIDER_CLAUDE);
     return WP_OK;
 }
 

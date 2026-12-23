@@ -241,6 +241,7 @@ static void test_account_client_and_capabilities(void) {
     wp_client_options_t cli_opts;
     wp_client_options_init(&cli_opts);
     cli_opts.custom_transport = &vtable;
+    cli_opts.origin_override = (wp_str_view_t){"http://127.0.0.1:18080", 22};
 
     wp_client_t *client = NULL;
     assert(wp_client_create(rt, acc, &cli_opts, &client, &err) == WP_OK);
@@ -583,6 +584,7 @@ static void test_c99_chatgpt_streaming_resources_and_leaks(void) {
     wp_client_options_t cli_opts;
     wp_client_options_init(&cli_opts);
     cli_opts.custom_transport = &vtable;
+    cli_opts.origin_override = (wp_str_view_t){"http://127.0.0.1:18080", 22};
 
     wp_client_t *cli = NULL;
     assert(wp_client_create(rt, acc, &cli_opts, &cli, &err) == WP_OK);
