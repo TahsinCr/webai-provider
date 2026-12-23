@@ -875,6 +875,9 @@ void test_gemini_provider(const wp::Runtime &rt) {
     assert(cli.chats().rename("c1", "Renamed Gem").has_value());
     assert(cli.chats().remove("c1").has_value());
     assert(cli.projects().list_page().value().raw_json.find("nb-1") != std::string::npos);
+    auto gem_proj_chats = cli.projects().list_chats("notebooks/nb-1").value();
+    assert(gem_proj_chats.find("Gem Chat") != std::string::npos);
+    assert(gem_proj_chats.find("\"project_id\":\"notebooks/nb-1\"") != std::string::npos);
     assert(cli.notebooks().list().value().find("nb-1") != std::string::npos);
     assert(cli.audio().limits_json().value().find("gemini") != std::string::npos);
 

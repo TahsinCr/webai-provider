@@ -2160,13 +2160,70 @@ async::Task<wp_status_t> GeminiProviderEngine::verify_account_async(std::string 
 }
 
 async::Task<wp_status_t> GeminiProviderEngine::list_project_chats_async(
-    std::string,
-    std::uint32_t,
-    std::string,
+    std::string project_id,
+    std::uint32_t limit,
+    std::string cursor,
     std::string &out_json,
-    wp_error_t *
+    wp_error_t *err
 ) {
-    out_json = R"({"items":[],"next_cursor":null})";
+    if (project_id.empty()) {
+        co_return set_error(err, WP_ERR_INVALID_ARG, "project_id must not be empty", "gemini");
+    }
+    const std::uint32_t lim = limit == 0 ? 10u : limit;
+    json::JsonBuilder jb;
+    auto *arr = jb.make_root_arr();
+    jb.arr_append_i64(arr, static_cast<std::int64_t>(lim));
+    if (cursor.empty()) jb.arr_append_null(arr);
+    else jb.arr_append_str(arr, cursor);
+    auto *inner = jb.new_arr();
+    jb.arr_append_null(inner);
+    jb.arr_append_null(inner);
+    jb.arr_append_i64(inner, 1);
+    jb.arr_append_str(inner, project_id);
+    jb.arr_append_i64(inner, 1);
+    jb.arr_append(arr, inner);
+
+    std::string raw;
+    wp_status_t rc = co_await call_batchexecute_async(
+        "MaZiqc", jb.dump().value_or("[]"), "/notebooks/view", true, raw, err
+    );
+    if (rc != WP_OK) co_return rc;
+    out_json = normalize_page_json(raw, false);
+    if (auto doc = json::JsonDoc::parse(out_json, nullptr);
+        doc.has_value() && yyjson_is_obj(doc->root())) {
+        json::JsonBuilder ojb;
+        auto *oroot = ojb.make_root_obj();
+        auto *oitems = ojb.new_arr();
+        ojb.obj_add_val(oroot, "items", oitems);
+        if (yyjson_val *cur = yyjson_obj_get(doc->root(), "cursor");
+            cur != nullptr && yyjson_is_str(cur)) {
+            ojb.obj_add_str(oroot, "cursor", json::JsonDoc::as_str(cur).value_or(""));
+        } else {
+            ojb.obj_add_null(oroot, "cursor");
+        }
+        if (yyjson_val *items = yyjson_obj_get(doc->root(), "items"); yyjson_is_arr(items)) {
+            size_t idx = 0, max = 0;
+            yyjson_val *it = nullptr;
+            yyjson_arr_foreach(items, idx, max, it) {
+                if (!yyjson_is_obj(it)) continue;
+                auto *obj = ojb.new_obj();
+                size_t kidx = 0, kmax = 0;
+                yyjson_val *key = nullptr, *val = nullptr;
+                yyjson_obj_foreach(it, kidx, kmax, key, val) {
+                    std::string_view ksv(yyjson_get_str(key), yyjson_get_len(key));
+                    if (ksv == "project_id") continue;
+                    yyjson_mut_obj_add_val(
+                        ojb.doc(), obj, yyjson_get_str(key), yyjson_val_mut_copy(ojb.doc(), val)
+                    );
+                }
+                ojb.obj_add_str(obj, "project_id", project_id);
+                ojb.arr_append(oitems, obj);
+            }
+        }
+        if (auto dumped = ojb.dump()) {
+            out_json = std::move(*dumped);
+        }
+    }
     co_return WP_OK;
 }
 
