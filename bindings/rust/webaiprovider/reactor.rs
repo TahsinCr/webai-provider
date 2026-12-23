@@ -257,7 +257,6 @@ unsafe extern "C" fn audio_stream_trampoline(
     ReactorFuture::complete(state, res);
 }
 
-#[allow(dead_code)]
 pub(crate) fn submit_status<F>(call: F) -> ReactorFuture<()>
 where
     F: FnOnce(sys::wp_async_status_cb, *mut c_void, *mut sys::wp_error_t) -> sys::wp_status_t,
@@ -276,7 +275,6 @@ where
     ReactorFuture { state }
 }
 
-#[allow(dead_code)]
 pub(crate) fn submit_str<F>(call: F) -> ReactorFuture<String>
 where
     F: FnOnce(sys::wp_async_str_cb, *mut c_void, *mut sys::wp_error_t) -> sys::wp_status_t,
@@ -295,7 +293,6 @@ where
     ReactorFuture { state }
 }
 
-#[allow(dead_code)]
 pub(crate) fn submit_bytes<F>(call: F) -> ReactorFuture<(Vec<u8>, String)>
 where
     F: FnOnce(sys::wp_async_bytes_cb, *mut c_void, *mut sys::wp_error_t) -> sys::wp_status_t,
@@ -318,7 +315,6 @@ where
     ReactorFuture { state }
 }
 
-#[allow(dead_code)]
 pub(crate) fn submit_audio_stream<F>(call: F) -> ReactorFuture<RawAudioStreamPtr>
 where
     F: FnOnce(sys::wp_async_audio_stream_cb, *mut c_void, *mut sys::wp_error_t) -> sys::wp_status_t,

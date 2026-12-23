@@ -171,12 +171,13 @@ impl ProviderSpec for Grok {
 pub trait SupportsBranch: ProviderSpec {}
 impl SupportsBranch for Generic {}
 impl SupportsBranch for ChatGPT {}
-impl SupportsBranch for Claude {}
 impl SupportsBranch for Gemini {}
 
 pub trait SupportsMoveToProject: ProviderSpec {}
 impl SupportsMoveToProject for Generic {}
 impl SupportsMoveToProject for ChatGPT {}
+impl SupportsMoveToProject for Claude {}
+impl SupportsMoveToProject for Grok {}
 
 pub trait SupportsMemoryShare: ProviderSpec {}
 impl SupportsMemoryShare for Generic {}
@@ -186,6 +187,7 @@ pub trait SupportsProjects: ProviderSpec {}
 impl SupportsProjects for Generic {}
 impl SupportsProjects for ChatGPT {}
 impl SupportsProjects for Claude {}
+impl SupportsProjects for Gemini {}
 impl SupportsProjects for Grok {}
 
 pub trait SupportsWebSearch: ProviderSpec {}
@@ -204,7 +206,6 @@ impl SupportsImageGen for Grok {}
 pub trait SupportsDeepResearch: ProviderSpec {}
 impl SupportsDeepResearch for Generic {}
 impl SupportsDeepResearch for ChatGPT {}
-impl SupportsDeepResearch for Claude {}
 impl SupportsDeepResearch for Gemini {}
 
 pub trait SupportsAudio: ProviderSpec {}

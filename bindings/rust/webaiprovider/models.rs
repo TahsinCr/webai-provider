@@ -258,9 +258,8 @@ pub fn validate_audio_for_provider(
 pub fn audio_limits_for_provider(provider: crate::ProviderType) -> Result<AudioLimits> {
     let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
     let mut err = ErrorGuard::new();
-    let rc = unsafe {
-        sys::wp_audio_limits_for_provider(provider.to_raw(), &mut out, err.as_mut_ptr())
-    };
+    let rc =
+        unsafe { sys::wp_audio_limits_for_provider(provider.to_raw(), &mut out, err.as_mut_ptr()) };
     if rc != sys::WP_OK {
         unsafe { sys::wp_owned_str_free(&mut out) };
         return Err(err.into_error(rc));
@@ -726,6 +725,7 @@ impl ChatPage {
             next_cursor = val
                 .get_str("cursor")
                 .or_else(|| val.get_str("next_cursor"))
+                .or_else(|| val.get_str("nextCursor"))
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
             if let Some(data) = val
@@ -978,6 +978,7 @@ impl ProjectPage {
             next_cursor = val
                 .get_str("cursor")
                 .or_else(|| val.get_str("next_cursor"))
+                .or_else(|| val.get_str("nextCursor"))
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
             let arr = ["items", "workspaces", "projects"]
@@ -1145,7 +1146,10 @@ pub struct AudioLimits {
 
 impl AudioLimits {
     pub fn limit_kind(&self, key: &str) -> LimitKind {
-        self.limit_kinds.get(key).copied().unwrap_or(LimitKind::Unknown)
+        self.limit_kinds
+            .get(key)
+            .copied()
+            .unwrap_or(LimitKind::Unknown)
     }
 
     pub fn from_json(raw: String) -> Self {
@@ -1196,7 +1200,10 @@ impl AudioLimits {
             if let Some(ch) = val.get_u64("default_channels") {
                 default_channels = ch as u32;
             }
-            if let Some(arr) = val.get("supported_sample_rates").and_then(json::Value::as_array) {
+            if let Some(arr) = val
+                .get("supported_sample_rates")
+                .and_then(json::Value::as_array)
+            {
                 supported_sample_rates = Some(
                     arr.iter()
                         .filter_map(|v| match v {
@@ -1206,7 +1213,10 @@ impl AudioLimits {
                         .collect(),
                 );
             }
-            if let Some(arr) = val.get("supported_channels").and_then(json::Value::as_array) {
+            if let Some(arr) = val
+                .get("supported_channels")
+                .and_then(json::Value::as_array)
+            {
                 supported_channels = Some(
                     arr.iter()
                         .filter_map(|v| match v {
@@ -1234,10 +1244,12 @@ impl AudioLimits {
             supports_partial_transcript =
                 val.get_bool("supports_partial_transcript").unwrap_or(false);
             supports_final_transcript = val.get_bool("supports_final_transcript").unwrap_or(false);
-            supports_conversation_context =
-                val.get_bool("supports_conversation_context").unwrap_or(false);
-            supports_audio_context_prompt =
-                val.get_bool("supports_audio_context_prompt").unwrap_or(false);
+            supports_conversation_context = val
+                .get_bool("supports_conversation_context")
+                .unwrap_or(false);
+            supports_audio_context_prompt = val
+                .get_bool("supports_audio_context_prompt")
+                .unwrap_or(false);
             requires_resampling = val.get_bool("requires_resampling").unwrap_or(false);
             if let Some(arr) = val.get("supported_formats") {
                 supported_formats = str_vec(arr);

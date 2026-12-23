@@ -32,8 +32,14 @@ fn abi_version_decoders_lz4_and_static_send_sync() {
     assert_eq!(lim.supports_conversation_context, true);
     assert_eq!(lim.requires_resampling, false);
     assert_eq!(lim.supported_languages, None);
-    assert_eq!(lim.limit_kind("max_buffer_bytes"), webaiprovider::LimitKind::Known);
-    assert_eq!(lim.limit_kind("max_concurrent_sessions"), webaiprovider::LimitKind::Unknown);
+    assert_eq!(
+        lim.limit_kind("max_buffer_bytes"),
+        webaiprovider::LimitKind::Known
+    );
+    assert_eq!(
+        lim.limit_kind("max_concurrent_sessions"),
+        webaiprovider::LimitKind::Unknown
+    );
     assert!(webaiprovider::validate_audio_for_provider(
         ProviderType::ChatGPT,
         &[0u8; 64],
