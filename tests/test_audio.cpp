@@ -6,10 +6,14 @@
 
 #include <atomic>
 #include <cassert>
+#include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -596,6 +600,192 @@ void test_client_audio_limits_parity_and_grok_speech_final() {
     wp_error_reset(&err);
 }
 
+void test_gemini_uplink_batching_cap() {
+    // Minimal multi-connection loopback HTTP server for WebChannel v8.
+    int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(lfd >= 0);
+    int yes = 1;
+    ::setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(::bind(lfd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+    assert(::listen(lfd, 16) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(::getsockname(lfd, reinterpret_cast<sockaddr *>(&addr), &alen) == 0);
+    const std::string origin = "http://127.0.0.1:" + std::to_string(ntohs(addr.sin_port));
+
+    // Build synthetic S3Response: status=1, final="batched ok"
+    std::vector<uint8_t> hyp = {0x0A, 0x0A};
+    hyp.insert(hyp.end(), {'b', 'a', 't', 'c', 'h', 'e', 'd', ' ', 'o', 'k'});
+    std::vector<uint8_t> fin_c = {0x1A, static_cast<uint8_t>(hyp.size())};
+    fin_c.insert(fin_c.end(), hyp.begin(), hyp.end());
+    std::vector<uint8_t> bgn = {0x10, 0x00, 0x1A, static_cast<uint8_t>(fin_c.size())};
+    bgn.insert(bgn.end(), fin_c.begin(), fin_c.end());
+    std::vector<uint8_t> recog = {0x0A, static_cast<uint8_t>(bgn.size())};
+    recog.insert(recog.end(), bgn.begin(), bgn.end());
+    std::vector<uint8_t> s3_resp = {
+        0x08, 0x01, 0xCA, 0x8F, 0xE4, 0x04, static_cast<uint8_t>(recog.size())
+    };
+    s3_resp.insert(s3_resp.end(), recog.begin(), recog.end());
+    const std::string dl_json = "[[1,[\"" + b64_enc(s3_resp.data(), s3_resp.size()) + "\"]]]";
+    const std::string dl_payload = std::to_string(dl_json.size()) + "\n" + dl_json;
+
+    // 700 KiB raw PCM16 -> 11 chunks of 64 KiB + 1 end-of-data = 12 frames after init(2) => 14 total.
+    constexpr size_t kPcmBytes = 700u * 1024u;
+    constexpr int kExpectedTotalFrames = 14;
+
+    std::atomic<bool> stop{false};
+    std::mutex mu;
+    std::condition_variable cv;
+    int total_frames = 0;
+    std::vector<std::pair<int, int>> batches;  // (ofs, count)
+
+    auto parse_int_param = [](const std::string &body, const std::string &key) -> int {
+        const std::string needle = key + "=";
+        size_t pos = body.find(needle);
+        while (pos != std::string::npos) {
+            if (pos == 0 || body[pos - 1] == '&') break;
+            pos = body.find(needle, pos + 1);
+        }
+        if (pos == std::string::npos) return -1;
+        pos += needle.size();
+        size_t end = body.find('&', pos);
+        return std::stoi(body.substr(pos, end == std::string::npos ? end : end - pos));
+    };
+
+    auto send_all = [](int fd, const std::string &s) {
+        size_t off = 0;
+        while (off < s.size()) {
+            ssize_t n = ::send(fd, s.data() + off, s.size() - off, MSG_NOSIGNAL);
+            if (n <= 0) break;
+            off += static_cast<size_t>(n);
+        }
+    };
+
+    std::vector<std::thread> workers;
+    std::thread accept_thr([&]() {
+        while (!stop.load(std::memory_order_acquire)) {
+            int cfd = ::accept(lfd, nullptr, nullptr);
+            if (cfd < 0) break;
+            workers.emplace_back([&, cfd]() {
+                std::string buf;
+                char tmp[4096];
+                size_t hdr_end = std::string::npos;
+                while ((hdr_end = buf.find("\r\n\r\n")) == std::string::npos) {
+                    ssize_t n = ::recv(cfd, tmp, sizeof(tmp), 0);
+                    if (n <= 0) {
+                        ::close(cfd);
+                        return;
+                    }
+                    buf.append(tmp, static_cast<size_t>(n));
+                }
+                const std::string head = buf.substr(0, hdr_end);
+                std::string head_lo = head;
+                for (char &ch : head_lo) {
+                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                }
+                if (head_lo.find("expect: 100-continue") != std::string::npos) {
+                    send_all(cfd, "HTTP/1.1 100 Continue\r\n\r\n");
+                }
+                size_t clen = 0;
+                size_t cl_pos = head_lo.find("content-length:");
+                if (cl_pos != std::string::npos) {
+                    cl_pos += 15;
+                    while (cl_pos < head_lo.size() && head_lo[cl_pos] == ' ') ++cl_pos;
+                    clen = std::stoul(head_lo.substr(cl_pos));
+                }
+                std::string body = buf.substr(hdr_end + 4);
+                while (body.size() < clen) {
+                    ssize_t n = ::recv(cfd, tmp, sizeof(tmp), 0);
+                    if (n <= 0) break;
+                    body.append(tmp, static_cast<size_t>(n));
+                }
+
+                if (head.rfind("GET ", 0) == 0) {
+                    {
+                        std::unique_lock<std::mutex> lk(mu);
+                        cv.wait_for(lk, std::chrono::seconds(5), [&]() {
+                            return stop.load() || total_frames >= kExpectedTotalFrames;
+                        });
+                    }
+                    std::string resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                        "Content-Length: " + std::to_string(dl_payload.size()) +
+                        "\r\nConnection: close\r\n\r\n" + dl_payload;
+                    send_all(cfd, resp);
+                } else if (body.find("count=0") != std::string::npos) {
+                    const std::string hs_json = R"([[0,["c","sid123","",8]]])";
+                    const std::string hs_body = std::to_string(hs_json.size()) + "\n" + hs_json;
+                    std::string resp =
+                        "HTTP/1.1 200 OK\r\nx-http-session-id: gsid123\r\n"
+                        "Content-Length: " + std::to_string(hs_body.size()) +
+                        "\r\nConnection: close\r\n\r\n" + hs_body;
+                    send_all(cfd, resp);
+                } else {
+                    const int cnt = parse_int_param(body, "count");
+                    const int ofs = parse_int_param(body, "ofs");
+                    {
+                        std::lock_guard<std::mutex> lk(mu);
+                        batches.emplace_back(ofs, cnt);
+                        total_frames += cnt;
+                    }
+                    cv.notify_all();
+                    const std::string ack = "1\n1\n";
+                    std::string resp =
+                        "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(ack.size()) +
+                        "\r\nConnection: close\r\n\r\n" + ack;
+                    send_all(cfd, resp);
+                }
+                ::close(cfd);
+            });
+        }
+    });
+
+    std::vector<uint8_t> pcm(kPcmBytes, 0);
+    SpeechAuthContext auth;
+    auth.provider = WP_PROVIDER_GEMINI;
+    auth.origin = origin;
+    auth.cookies = {{"SAPISID", "sid-test"}};
+    wp_transport_config_init(&auth.transport_cfg);
+    auth.transport_cfg.allow_private_ips = 1;
+
+    wp_audio_config_t acfg{};
+    wp_audio_config_init(&acfg);
+    acfg.format = WP_AUDIO_PCM16;
+    acfg.sample_rate_hz = 16000;
+    acfg.channels = 1;
+    acfg.timeout_ms = 5000;
+
+    wp_error_t err{};
+    wp_error_init(&err);
+    std::string out_json;
+    wp_status_t rc = transcribe_audio_bytes(
+        auth, pcm.data(), pcm.size(), &acfg, nullptr, nullptr, nullptr, out_json, &err
+    );
+    stop.store(true, std::memory_order_release);
+    cv.notify_all();
+    ::shutdown(lfd, SHUT_RDWR);
+    ::close(lfd);
+    accept_thr.join();
+    for (auto &t : workers) t.join();
+
+    assert(rc == WP_OK);
+    assert(out_json.find("batched ok") != std::string::npos);
+    // Init batch (2 frames) + at least 4 bounded audio batches (700 KiB / <=256 KiB per POST).
+    assert(batches.size() >= 5);
+    assert(total_frames == kExpectedTotalFrames);
+    int expected_ofs = 0;
+    for (const auto &[ofs, cnt] : batches) {
+        assert(ofs == expected_ofs);
+        assert(cnt >= 1 && cnt <= 16);
+        expected_ofs += cnt;
+    }
+    assert(expected_ofs == kExpectedTotalFrames);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
@@ -604,6 +794,7 @@ int main() {
     test_loopback_ws_speech_engines();
     test_audio_limits_validate_and_lifecycle_events();
     test_client_audio_limits_parity_and_grok_speech_final();
+    test_gemini_uplink_batching_cap();
     std::cout << "All native audio & speech engine tests passed." << std::endl;
     return 0;
 }

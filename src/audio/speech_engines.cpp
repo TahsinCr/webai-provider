@@ -152,6 +152,15 @@ std::uint32_t effective_timeout_ms(const wp_audio_config_t &cfg) noexcept {
     return cfg.timeout_ms > 0 ? cfg.timeout_ms : 10000u;
 }
 
+std::uint32_t default_file_timeout_ms(
+    const wp_audio_config_t &cfg, double est_duration_sec
+) noexcept {
+    if (cfg.timeout_ms > 0) return cfg.timeout_ms;
+    const double raw_ms =
+        (est_duration_sec > 0.0) ? (est_duration_sec * 1000.0 + 30000.0) : 60000.0;
+    return static_cast<std::uint32_t>(std::clamp(raw_ms, 60000.0, 300000.0));
+}
+
 bool contains_ci(std::string_view hay, std::string_view needle) noexcept {
     if (needle.empty() || hay.size() < needle.size()) return false;
     for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
@@ -1601,9 +1610,19 @@ private:
             std::vector<std::vector<std::uint8_t>> batch;
             std::shared_ptr<concurrency::CancelTokenState> wake;
             bool end_after = false;
+            constexpr std::size_t kMaxUplinkBatchBytes = 256u * 1024u;
+            constexpr std::size_t kMaxUplinkBatchFrames = 16u;
+            std::size_t batch_bytes = 0;
             {
                 std::lock_guard<std::mutex> lk(self->uplink_mu_);
                 while (!self->uplink_queue_.empty()) {
+                    const std::size_t next_sz = self->uplink_queue_.front().size();
+                    if (!batch.empty() &&
+                        (batch.size() >= kMaxUplinkBatchFrames ||
+                         batch_bytes + next_sz > kMaxUplinkBatchBytes)) {
+                        break;
+                    }
+                    batch_bytes += next_sz;
                     batch.push_back(std::move(self->uplink_queue_.front()));
                     self->uplink_queue_.pop_front();
                 }
@@ -2236,6 +2255,14 @@ async::Task<wp_status_t> transcribe_audio_bytes_async(
         cfg.sample_rate_hz = out_rate;
         cfg.channels = out_ch;
     }
+
+    double est_dur_sec = 0.0;
+    if (is_pcm_like) {
+        const double bytes_per_sec =
+            static_cast<double>(out_rate) * static_cast<double>(out_ch) * 2.0;
+        if (bytes_per_sec > 0.0) est_dur_sec = static_cast<double>(pcm.size()) / bytes_per_sec;
+    }
+    cfg.timeout_ms = default_file_timeout_ms(cfg, est_dur_sec);
 
     auto sess = create_unopened_speech_session(auth, &cfg, on_event, user_data, cancel, err);
     if (!sess) co_return (err && err->status != WP_OK) ? err->status : WP_ERR_TRANSCRIPTION;
