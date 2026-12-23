@@ -2,7 +2,7 @@
 
 # 01 · Kurulum, Hesap Oluşturma ve İlk Mesaj
 
-Bu rehber **WebAI Provider (`v3.2.7`)** altyapısını **C**, **Python**, **Rust** ve **Node.js** üzerinde kurup derlemeyi, isteğe bağlı `browser-auth` eklentileriyle masaüstü tarayıcılardan çerez okumayı veya kendi çerezlerini yüklemeyi, oturum açmayı ve ilk mesajı göndermeyi adım adım anlatır.
+Bu rehber **WebAI Provider (`v3.3.0`)** altyapısını **C**, **Python**, **Rust** ve **Node.js** üzerinde kurup derlemeyi, isteğe bağlı `browser-auth` eklentileriyle masaüstü tarayıcılardan çerez okumayı veya kendi çerezlerini yüklemeyi, oturum açmayı ve ilk mesajı göndermeyi adım adım anlatır.
 
 ---
 
@@ -84,7 +84,7 @@ cargo test
 
 3.2.0 sürümünde `cmake --install build/release --prefix "$PWD/target/local"` çekirdeğin başlıklarını ve kitaplıklarını yerel dizine kurar. `WP_CORE_LIB_DIR` için kurulan statik kitaplığın dizinini kullanın. Node eklentisi için Node ve libuv başlıkları gerekir. Derleme sonrasında `npm run test:offline` ile hesap kullanmadan SDK sözleşmelerini doğrulayın.
 
-npm 12 ile çevrimdışı kurulum için derlemeden sonra depo kökünde `npm run pack:local` çalıştırın. `target/npm-local/` altında oluşan platforma özel paketi Linux x64 tüketici projesinde `npm install --offline /tam/yol/webai-provider-3.2.7-linux-x64.tgz` komutuyla kurun. Bu yerel paket derlenmiş eklentiyi içerir, aynı sistem kitaplıklarını gerektirir ve kurulum betiği çalıştırmaz. Normal kaynak paketi ve CI paketlerinin davranışı değişmez.
+npm 12 ile çevrimdışı kurulum için derlemeden sonra depo kökünde `npm run pack:local` çalıştırın. `target/npm-local/` altında oluşan platforma özel paketi Linux x64 tüketici projesinde `npm install --offline /tam/yol/webai-provider-3.3.0-linux-x64.tgz` komutuyla kurun. Bu yerel paket derlenmiş eklentiyi içerir, aynı sistem kitaplıklarını gerektirir ve kurulum betiği çalıştırmaz. Normal kaynak paketi ve CI paketlerinin davranışı değişmez.
 
 **Node.js 18+** ve `node-gyp` gerekir. Yerel eklentiler saf C99 Node-API (`wp_napi.c`) köprüsünü `libwebaiprovider` üzerine derler:
 

@@ -1,6 +1,6 @@
 [← Önceki: 07 · Ses ve Konuşmayı Metne Çevirme](audio-and-transcription.md) · [Belge Haritası](README.md) · [Sonraki: 09 · Yerel Çekirdek Mimarisi →](native-core.md)
 
-# 08 · Çok Dilli API Başvuru Kartı (v3.2.7)
+# 08 · Çok Dilli API Başvuru Kartı (v3.3.0)
 
 Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüzler aynı standart gruplamayla listelenir (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), ardından isteğe bağlı **`browser-auth`** eklentileri gelir.
 
@@ -26,7 +26,7 @@ Alanlara göre gruplanmış eksiksiz API başvuru rehberi. Her bölümde arayüz
 
 ### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- **Sürüm:** `WP_VERSION_STRING` (`"3.2.7"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Sürüm:** `WP_VERSION_STRING` (`"3.3.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
 - **Görünüm ve Sahipli Tamponlar:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
 - **Bellek Ayırıcı:** `wp_allocator_t` *(özel `alloc`, `realloc`, `free`, `userdata`)*
 - **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`
@@ -235,7 +235,7 @@ Sıralı metin, düşünce ve araç parçalarına Rust'ta `response.parts()`, No
 
 Rust'ta `op.wait_for(scope, kind, timeout)` ödünç alınan istemciyi korumak için `std::thread::scope` içinde bir iş parçacığı başlatır. Zaman aşımı yalnızca o beklemeyi bitirir. Kapsamdan çıkış gönderimin bitmesini bekler. Gönderimi bırakacaksanız `op.cancel()` çağırın. Asenkron karşılığı `op.wait_for_timeout(kind, duration).await` kullanır. Bu bekleyici tamamlanana veya bırakılana kadar bir iş parçacığı kullanır.
 
-Asenkron Rust'ta `send(text).stream_bounded(nonzero_capacity)` okunmamış olay sayısını sınırlar. Kuyruk dolduğunda üretici bekler. Akışı okuyun, iptal edin veya bırakın. Mevcut `stream()` sınırsızdır. Node 3.2.0 sohbet ve toplu ses çözümleme akışlarında yerel ve JavaScript kuyruklarının toplamı 64 okunmamış olaya ulaştığında üretici bekler. Her 16 okumada 16 yer açılır. Bekleyen üretici libuv iş parçacığı havuzunu meşgul etmez.
+Node 3.2.0 sohbet ve toplu ses çözümleme akışlarında yerel ve JavaScript kuyruklarının toplamı 64 okunmamış olaya ulaştığında üretici bekler. Her 16 okumada 16 yer açılır. Bekleyen üretici libuv iş parçacığı havuzunu meşgul etmez.
 
 ### Koleksiyonlar, dosyalar ve araştırma
 

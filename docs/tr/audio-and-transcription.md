@@ -66,13 +66,13 @@ console.log(limits.provider, limits.defaultSampleRate, limits.supportedFormats);
 ### 1. C (`C99 ABI`)
 
 ```c
-wp_audio_config_t cfg = {
-    .format = WP_AUDIO_WAV,
-    .sample_rate_hz = 16000,
-    .channels = 1,
-    .bits_per_sample = 16,
-    .language_hint = WP_STR_LIT("tr"),
-};
+wp_audio_config_t cfg;
+wp_audio_config_init(&cfg);
+cfg.format = WP_AUDIO_WAV;
+cfg.sample_rate_hz = 16000;
+cfg.channels = 1;
+cfg.bits_per_sample = 16;
+cfg.language_hint = WP_STR_LIT("tr");
 
 wp_owned_str_t result_json = {0};
 if (wp_audio_transcribe(client, wav_bytes, wav_len, &cfg, cancel_tok, &result_json, &err) == WP_OK) {

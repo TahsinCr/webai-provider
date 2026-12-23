@@ -1,6 +1,6 @@
 [← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md) · [Next: 09 · Native Core Architecture →](native-core.md)
 
-# 08 · Multi-Language API Reference (v3.2.7)
+# 08 · Multi-Language API Reference (v3.3.0)
 
 Complete API reference organized by functional domain. Within every domain, interfaces are grouped consistently (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), followed by the optional **`browser-auth`** add-ons.
 
@@ -26,7 +26,7 @@ Complete API reference organized by functional domain. Within every domain, inte
 
 ### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- **Versioning:** `WP_VERSION_STRING` (`"3.2.7"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Versioning:** `WP_VERSION_STRING` (`"3.3.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
 - **Views & Owned Buffers:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
 - **Allocator:** `wp_allocator_t` *(custom `alloc`, `realloc`, `free`, `userdata`)*
 - **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`
@@ -298,7 +298,7 @@ Register callbacks before the first waiter. Rust accepts `op.add_hook(hook)?` fo
 
 A blocking Rust stage wait needs a thread scope so the borrowed client stays alive. `op.wait_for(scope, kind, timeout)` starts one scoped worker. The timeout only ends that wait. Exiting the scope joins the worker, so call `op.cancel()` if abandoning an unfinished send. Regular `wait()` and `stream(callback)` still use the caller's thread on first use. The async variant is `op.wait_for_timeout(kind, duration).await`. Timed async waits occupy a worker until completion, timeout or detachment.
 
-Rust `send(text).stream_bounded(nonzero_capacity)` on an async handle limits unread events by pausing the producer. Drain, cancel or drop the stream to release it. The existing `stream()` remains unbounded. Node 3.2.0 chat and batch transcription iterators pause the producer at 64 unread events across the native and JS queues. Reading 16 events returns 16 slots. The worker never occupies the shared libuv pool while waiting for a reader.
+Node 3.2.0 chat and batch transcription iterators pause the producer at 64 unread events across the native and JS queues. Reading 16 events returns 16 slots. The worker never occupies the shared libuv pool while waiting for a reader.
 
 ### Collections, artifacts and research
 
