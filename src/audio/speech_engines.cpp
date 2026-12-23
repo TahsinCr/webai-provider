@@ -1307,7 +1307,9 @@ public:
           cfg_(cfg),
           cb_(cb),
           user_data_(user_data),
-          rid_(random_rid()) {
+          rid_(random_rid()),
+          uplink_wake_(std::make_shared<concurrency::CancelTokenState>()),
+          uplink_exited_(std::make_shared<concurrency::CancelTokenState>()) {
         std::string hint = sv_c(cfg_.language_hint);
         cfg_.language_hint = {};
         if (cfg_.sample_rate_hz == 0) cfg_.sample_rate_hz = 16000;
@@ -1382,7 +1384,7 @@ public:
             async::spawn_task(*r, run_downlink_task(std::move(self)), [](std::exception_ptr) {});
         }
 
-        // 3. Uplink S3 InitRequest
+        // 3. Uplink S3 InitRequest (+ 44-byte streaming WAV header batched into 1 POST)
         auto init_pb = encode_s3_init_request(
             resolved_lang_,
             cfg_.format == WP_AUDIO_PCM16 ? WP_AUDIO_WAV : cfg_.format,
@@ -1397,21 +1399,21 @@ public:
             co_await stop_and_await_bg(r);
             co_return WP_ERR_INVALID_ARG;
         }
-        rc = co_await send_uplink_async(std::move(*init_pb), err);
+        std::vector<std::vector<std::uint8_t>> init_batch;
+        init_batch.push_back(std::move(*init_pb));
+        if (cfg_.format == WP_AUDIO_PCM16) {
+            auto hdr = streaming_wav_header(cfg_.sample_rate_hz, cfg_.channels);
+            init_batch.push_back(encode_s3_audio_chunk(hdr.data(), hdr.size()));
+        }
+        rc = co_await send_uplink_batch_async(std::move(init_batch), err);
         if (rc != WP_OK) {
             co_await stop_and_await_bg(r);
             co_return rc;
         }
-
-        // If raw PCM16, prepend streaming WAV header frame first
-        if (cfg_.format == WP_AUDIO_PCM16) {
-            auto hdr = streaming_wav_header(cfg_.sample_rate_hz, cfg_.channels);
-            auto frame = encode_s3_audio_chunk(hdr.data(), hdr.size());
-            rc = co_await send_uplink_async(std::move(frame), err);
-            if (rc != WP_OK) {
-                co_await stop_and_await_bg(r);
-                co_return rc;
-            }
+        if (r != nullptr) {
+            uplink_started_.store(true, std::memory_order_release);
+            auto self = std::static_pointer_cast<GeminiSpeechSession>(shared_from_this());
+            async::spawn_task(*r, run_uplink_task(std::move(self)), [](std::exception_ptr) {});
         }
         emit_event(cb_, user_data_, WP_TRANSCRIBE_SESSION_STARTED, {}, {}, resolved_lang_);
         co_return WP_OK;
@@ -1422,20 +1424,50 @@ public:
         if (cancelled_.load(std::memory_order_acquire)) {
             co_return wp::core::set_error(err, WP_ERR_CANCELLED, "Gemini audio stream cancelled", "gemini");
         }
+        if (has_err_.load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lk(state_mu_);
+            co_return wp::core::set_error(err, err_code_, err_msg_, "gemini");
+        }
         pushed_bytes_ += bytes.size();
         auto frame = encode_s3_audio_chunk(bytes.data(), bytes.size());
-        co_return co_await send_uplink_async(std::move(frame), err);
+        if (!uplink_started_.load(std::memory_order_acquire)) {
+            co_return co_await send_uplink_batch_async({std::move(frame)}, err);
+        }
+        std::shared_ptr<concurrency::CancelTokenState> wake;
+        {
+            std::lock_guard<std::mutex> lk(uplink_mu_);
+            uplink_queue_.push_back(std::move(frame));
+            wake = uplink_wake_;
+        }
+        if (wake) wake->cancel();
+        co_return WP_OK;
     }
 
     async::Task<wp_status_t> finish_async(std::string &out_result_json, wp_error_t *err) override {
         finishing_.store(true, std::memory_order_release);
+        async::Reactor *r = co_await async::current_reactor();
         if (!cancelled_.load(std::memory_order_acquire)) {
             auto eod = encode_s3_end_of_data();
-            (void)co_await send_uplink_async(std::move(eod), nullptr);
+            if (uplink_started_.load(std::memory_order_acquire)) {
+                std::shared_ptr<concurrency::CancelTokenState> wake;
+                {
+                    std::lock_guard<std::mutex> lk(uplink_mu_);
+                    uplink_queue_.push_back(std::move(eod));
+                    uplink_end_queued_.store(true, std::memory_order_release);
+                    wake = uplink_wake_;
+                }
+                if (wake) wake->cancel();
+                if (r != nullptr && !uplink_exited_->is_cancelled()) {
+                    (void)co_await r->sleep_for(
+                        std::chrono::milliseconds(effective_timeout_ms(cfg_)), uplink_exited_
+                    );
+                }
+            } else {
+                (void)co_await send_uplink_batch_async({std::move(eod)}, nullptr);
+            }
         }
-        async::Reactor *r = co_await async::current_reactor();
         co_await await_done_signal(r, std::chrono::milliseconds(effective_timeout_ms(cfg_)));
-        co_await stop_and_await_bg(r);
+        co_await stop_all_bg(r);
         remove_cancel_hook();
 
         if (has_err_.load(std::memory_order_acquire)) {
@@ -1473,8 +1505,15 @@ public:
 
     async::Task<wp_status_t> cancel_async(wp_error_t *) override {
         request_stop();
+        std::shared_ptr<concurrency::CancelTokenState> wake;
+        {
+            std::lock_guard<std::mutex> lk(uplink_mu_);
+            uplink_queue_.clear();
+            wake = uplink_wake_;
+        }
+        if (wake) wake->cancel();
         async::Reactor *r = co_await async::current_reactor();
-        co_await stop_and_await_bg(r);
+        co_await stop_all_bg(r);
         remove_cancel_hook();
         co_return WP_OK;
     }
@@ -1497,22 +1536,48 @@ private:
         return hdrs;
     }
 
-    async::Task<wp_status_t> send_uplink_async(std::vector<std::uint8_t> pb, wp_error_t *err) {
+    async::Task<void> stop_all_bg(async::Reactor *r) {
+        std::shared_ptr<concurrency::CancelTokenState> wake;
+        {
+            std::lock_guard<std::mutex> lk(uplink_mu_);
+            wake = uplink_wake_;
+        }
+        if (wake) wake->cancel();
+        bg_cancel_->cancel();
+        if (r != nullptr && uplink_started_.load(std::memory_order_acquire) &&
+            !uplink_exited_->is_cancelled()) {
+            (void)co_await r->sleep_for(std::chrono::seconds(5), uplink_exited_);
+        }
+        if (r != nullptr && bg_started_.load(std::memory_order_acquire) &&
+            !bg_exited_->is_cancelled()) {
+            (void)co_await r->sleep_for(std::chrono::seconds(5), bg_exited_);
+        }
+    }
+
+    async::Task<wp_status_t> send_uplink_batch_async(
+        std::vector<std::vector<std::uint8_t>> pbs, wp_error_t *err
+    ) {
+        if (pbs.empty()) co_return WP_OK;
         std::string url;
         std::string body;
         {
             std::lock_guard<std::mutex> lk(uplink_mu_);
             ++rid_;
             ++aid_;
-            int cur_ofs = ofs_++;
+            int cur_ofs = ofs_;
+            ofs_ += static_cast<int>(pbs.size());
             url = base_url_ + "?VER=8&gsessionid=" +
                   providers::url_encode(gsessionid_) + "&SID=" +
                   providers::url_encode(sid_) + "&RID=" + std::to_string(rid_) +
                   "&AID=" + std::to_string(aid_) + "&zx=" + random_alnum(12) + "&t=1";
-            std::string b64 = encode_base64(pb.data(), pb.size());
-            body = "count=1&ofs=" + std::to_string(cur_ofs) + "&req0___data__=" + providers::url_encode(b64);
+            body = "count=" + std::to_string(pbs.size()) + "&ofs=" + std::to_string(cur_ofs);
+            for (std::size_t i = 0; i < pbs.size(); ++i) {
+                std::string b64 = encode_base64(pbs[i].data(), pbs[i].size());
+                body += "&req" + std::to_string(i) + "___data__=" + providers::url_encode(b64);
+            }
         }
 
+        wp_cancel_token local_cancel{bg_cancel_, Allocator::system()};
         providers::HttpRespGuard resp;
         co_return co_await providers::http_send_raw_async(
             transport_.handle,
@@ -1522,11 +1587,62 @@ private:
             auth_.cookies,
             std::move(body),
             true,
-            cancel_token_,
+            &local_cancel,
             resp,
             nullptr,
             err
         );
+    }
+
+    static async::Task<void> run_uplink_task(std::shared_ptr<GeminiSpeechSession> self) {
+        async::Reactor *r = co_await async::current_reactor();
+        while (!self->cancelled_.load(std::memory_order_acquire) &&
+               !self->bg_cancel_->is_cancelled()) {
+            std::vector<std::vector<std::uint8_t>> batch;
+            std::shared_ptr<concurrency::CancelTokenState> wake;
+            bool end_after = false;
+            {
+                std::lock_guard<std::mutex> lk(self->uplink_mu_);
+                while (!self->uplink_queue_.empty()) {
+                    batch.push_back(std::move(self->uplink_queue_.front()));
+                    self->uplink_queue_.pop_front();
+                }
+                end_after = self->uplink_end_queued_.load(std::memory_order_acquire);
+                if (batch.empty() && !end_after) {
+                    wake = std::make_shared<concurrency::CancelTokenState>();
+                    self->uplink_wake_ = wake;
+                }
+            }
+            if (batch.empty()) {
+                if (end_after) break;
+                if (r != nullptr && wake) {
+                    (void)co_await r->sleep_for(std::chrono::seconds(30), wake);
+                }
+                continue;
+            }
+            ErrorGuard eg;
+            wp_status_t rc = co_await self->send_uplink_batch_async(std::move(batch), &eg.e);
+            if (rc != WP_OK) {
+                if (!self->cancelled_.load(std::memory_order_acquire) &&
+                    !self->bg_cancel_->is_cancelled()) {
+                    std::string msg =
+                        (eg.e.message && eg.e.message[0]) ? eg.e.message : "Gemini uplink error";
+                    self->record_bg_error(eg.e.status != WP_OK ? eg.e.status : rc, msg);
+                    self->signal_done();
+                }
+                break;
+            }
+            if (end_after) {
+                bool empty = false;
+                {
+                    std::lock_guard<std::mutex> lk(self->uplink_mu_);
+                    empty = self->uplink_queue_.empty();
+                }
+                if (empty) break;
+            }
+        }
+        self->uplink_exited_->cancel();
+        co_return;
     }
 
     static async::Task<void> run_downlink_task(std::shared_ptr<GeminiSpeechSession> self) {
@@ -1675,6 +1791,11 @@ private:
     std::string gsessionid_;
     std::string sid_;
     std::mutex uplink_mu_;
+    std::deque<std::vector<std::uint8_t>> uplink_queue_;
+    std::shared_ptr<concurrency::CancelTokenState> uplink_wake_;
+    std::shared_ptr<concurrency::CancelTokenState> uplink_exited_;
+    std::atomic<bool> uplink_started_{false};
+    std::atomic<bool> uplink_end_queued_{false};
     std::vector<std::string> finalized_;
     std::string interim_;
 };
@@ -2126,7 +2247,7 @@ async::Task<wp_status_t> transcribe_audio_bytes_async(
     }
 
     const std::vector<std::uint8_t> &send_vec = is_pcm_like ? pcm : audio_bytes;
-    constexpr std::size_t kChunkBytes = 8192;
+    const std::size_t kChunkBytes = (auth.provider == WP_PROVIDER_GEMINI) ? 65536 : 8192;
     for (std::size_t off = 0; off < send_vec.size(); off += kChunkBytes) {
         std::size_t n = std::min(kChunkBytes, send_vec.size() - off);
         std::vector<std::uint8_t> chunk(
