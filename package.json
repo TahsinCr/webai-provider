@@ -50,5 +50,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/TahsinCr/webai-provider"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
   }
 }
