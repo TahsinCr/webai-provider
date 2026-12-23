@@ -123,7 +123,7 @@ jobs:
           path: |
             ${{ env.VCPKG_INSTALLATION_ROOT }}\installed\x64-windows-static-md
             ~\AppData\Local\vcpkg\archives
-          key: vcpkg-win-x64-v1
+          key: vcpkg-win-x64-v2
 
       - name: Build native core and browser-auth static libraries (Windows)
         if: startsWith(matrix.target, 'windows-')

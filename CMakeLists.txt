@@ -245,7 +245,6 @@ if(WP_BUILD_ADDONS)
     )
     target_compile_definitions(webaiprovider_browser_auth_obj PRIVATE
         WP_EXPORTS=1
-        WP_STATIC=1
     )
     target_include_directories(webaiprovider_browser_auth_obj
         PUBLIC
@@ -350,7 +349,7 @@ if(WP_BUILD_BENCHMARKS AND WP_BUILD_STATIC)
     endif()
 endif()
 
-if(WP_BUILD_LIVE_TOOLS AND WP_BUILD_STATIC)
+if(WP_BUILD_LIVE_TOOLS AND WP_BUILD_STATIC AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/live_tests/c_live_runner/main.cpp")
     find_package(Threads REQUIRED)
     set(WP_LIVE_COMMON_SOURCES
         tools/live_tests/common/credentials.cpp
