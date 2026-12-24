@@ -198,7 +198,7 @@ inline bool require_git_ignored(
             ::dup2(devnull, STDERR_FILENO);
             ::close(devnull);
         }
-        ::chdir(repo_root.c_str());
+        if (::chdir(repo_root.c_str()) != 0) ::_exit(127);
         std::string rel_s = rel.string();
         char *const args[] = {
             const_cast<char *>("git"),

@@ -1001,11 +1001,11 @@ async::Task<wp_status_t> transport_stream_async(
     }
     std::vector<uint8_t> tap_req_body = prepared.body;
 
-    auto head_wrap = [](const wp_http_head_t *head, void *ud) -> int {
+    wp_http_head_cb head_wrap = [](const wp_http_head_t *head, void *ud) -> int {
         auto *ctx = static_cast<StreamTapCtx *>(ud);
         return ctx->orig_head ? ctx->orig_head(head, ctx->orig_ud) : 0;
     };
-    auto chunk_wrap = [](wp_bytes_view_t chunk, void *ud) -> int {
+    wp_http_chunk_cb chunk_wrap = [](wp_bytes_view_t chunk, void *ud) -> int {
         auto *ctx = static_cast<StreamTapCtx *>(ud);
         auto now = std::chrono::steady_clock::now();
         uint32_t delay = static_cast<uint32_t>(

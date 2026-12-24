@@ -58,7 +58,17 @@ def main() -> int:
         rec("client.open", bool(cli.capabilities()), t0)
     except Exception as exc:
         rec("client.open", False, t0, str(exc))
-        print(json.dumps({"binding": "python", "provider": args.provider, "passed": passed, "failed": failed, "checks": checks}))
+        print(
+            json.dumps(
+                {
+                    "binding": "python",
+                    "provider": args.provider,
+                    "passed": passed,
+                    "failed": failed,
+                    "checks": checks,
+                }
+            )
+        )
         return 1
 
     t1 = time.monotonic()
@@ -163,7 +173,17 @@ def main() -> int:
 
     cli.close()
     rec("client.close", True, time.monotonic())
-    print(json.dumps({"binding": "python", "provider": args.provider, "passed": passed, "failed": failed, "checks": checks}))
+    print(
+        json.dumps(
+            {
+                "binding": "python",
+                "provider": args.provider,
+                "passed": passed,
+                "failed": failed,
+                "checks": checks,
+            }
+        )
+    )
     return 0 if failed == 0 else 1
 
 

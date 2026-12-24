@@ -754,6 +754,7 @@ def parse_audio_limits(provider_name: str, raw: str) -> AudioLimits:
     for s in data.get("supported_formats") or ():
         with contextlib.suppress(ValueError):
             fmts.add(AudioFormat.parse(str(s)))
+
     def _opt_float(val: Any) -> float | None:
         return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
 
@@ -770,10 +771,16 @@ def parse_audio_limits(provider_name: str, raw: str) -> AudioLimits:
         supported_formats=frozenset(fmts) if fmts else base.supported_formats,
         default_sample_rate=int(data.get("default_sample_rate") or base.default_sample_rate),
         default_channels=int(data.get("default_channels") or base.default_channels),
-        max_duration_seconds=_opt_float(data["max_duration_seconds"]) if "max_duration_seconds" in data else base.max_duration_seconds,
+        max_duration_seconds=_opt_float(data["max_duration_seconds"])
+        if "max_duration_seconds" in data
+        else base.max_duration_seconds,
         max_bytes=_opt_int(data["max_bytes"]) if "max_bytes" in data else base.max_bytes,
-        max_utterance_seconds=_opt_float(data["max_utterance_seconds"]) if "max_utterance_seconds" in data else base.max_utterance_seconds,
-        silence_timeout_seconds=_opt_float(data["silence_timeout_seconds"]) if "silence_timeout_seconds" in data else base.silence_timeout_seconds,
+        max_utterance_seconds=_opt_float(data["max_utterance_seconds"])
+        if "max_utterance_seconds" in data
+        else base.max_utterance_seconds,
+        silence_timeout_seconds=_opt_float(data["silence_timeout_seconds"])
+        if "silence_timeout_seconds" in data
+        else base.silence_timeout_seconds,
         supports_language_hint=bool(
             data.get("supports_language_hint", base.supports_language_hint)
         ),
@@ -801,6 +808,7 @@ def parse_transcription_event(raw_ev: Mapping[str, Any]) -> TranscriptionEvent:
         int(raw_ev.get("kind") or 4), "partial"
     )
     text = str(raw_ev.get("text") or "")
+
     def _opt_int_ev(key: str) -> int | None:
         v = raw_ev.get(key)
         return int(v) if isinstance(v, int) and not isinstance(v, bool) else None

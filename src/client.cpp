@@ -1073,6 +1073,8 @@ wp_status_t wp_projects_attachments_delete(
     );
 }
 
+}  // extern "C"
+
 namespace {
 
 std::optional<std::string> serialize_audio_info_json(
@@ -1123,6 +1125,8 @@ wp_audio_config_t normalize_audio_config_arg(const wp_audio_config_t *config) no
 }
 
 }  // namespace
+
+extern "C" {
 
 void wp_audio_config_init(wp_audio_config_t *config) {
     if (config == nullptr) return;
