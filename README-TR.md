@@ -259,6 +259,14 @@ Ayrıntılar için [Yerel Çekirdek Mimarisi][arch-docs] ile [Olaylar, Taşıma 
 - İndirme ve taşıma katmanı genel hedefleri doğrular, çözümlenen DNS adresini sabitler ve yönlendirmeleri (`3xx`) reddeder.
 - `libwebaiprovider` ve `webai-provider`, `HTTP 429` (`RateLimited`) veya `POST` isteklerini körü körüne yeniden denemez; yeniden denemeden önce `message_submitted == false` / `RequestNotSentError` bilgisini kontrol edin.
 
+### Gemini Aktarım Yöntemi ve Bot Koruması Notu
+
+- **Kullanıcı için özet:** Google, Gemini'nin yeni web akışında bot koruması kontrollerini sıkılaştırdı. WebAI Provider hafif kalmak için arka planda gizli bir tarayıcı çalıştırmadığı ve bot doğrulamalarını aşmaya çalışmadığı için bilinçli olarak oturmuş eski doğrudan web aktarım yöntemini kullanmaya devam ediyor. Bu yüzden geçici/yeni sohbetler genelde hızlı akarken; kayıtlı (kalıcı) sohbetler, devam mesajları, tekrar denemeler ve Derin Araştırma tarayıcıya kıyasla daha yavaş dönebilir. Google çerezleri yenilediğinde nadiren hata (ör. `code=1097`) görülebilir; çerezleri tazelemek veya yeniden giriş yapmak sorunu çözer.
+- **Teknik ayrıntılar:**
+  - Motor, tarayıcısız `StreamGenerate` / `batchexecute` protokolünü `SNlM0e` / `f.sid` oturum belirteçleri, tamamlanmış `r_...` / `rc_...` devam üst verileri (`get_chat_async()` ve `send_stream_async()` içinde soğuk önbellek tamamlaması), yeni kalıcı/Derin Araştırma turları için `b[96] = 1`, not defteri sohbetleri için `MaZiqc` (`/notebooks/view`) ve ses transkripsiyonu için WebChannel v8 S3 batching (`256 KiB` / `16` frame üst sınırı) ile kullanır.
+  - Yalnızca tarayıcıya özel yeni doğrulama katmanı (`BotGuard`/`WAA`) **bilinçli olarak taklit edilmez veya aşılmaz**; ayrıca headless tarayıcı köprüsü gömülmez. Böylece düşük CPU/bellek tüketimi korunur.
+  - Akışlı HTTP aktarımlarında yavaş kalıcı Gemini yanıtlarının 60 sn'de erken kesilmemesi için düşük hız zaman aşımı (`CURLOPT_LOW_SPEED_LIMIT=1` + `CURLOPT_LOW_SPEED_TIME`), `max(base_timeout * 3, 180s)` üst sınırı ve Derin Araştırma için `120s` araç zaman aşımı kullanılır.
+
 ---
 
 ## Geliştirme ve Doğrulama
