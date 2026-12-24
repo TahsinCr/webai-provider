@@ -841,6 +841,68 @@ void test_nonblocking_websocket_on_external_reactor() {
     wp_error_reset(&err);
 }
 
+void test_shared_reactor_idle_sleep_and_wakeup() {
+    wp_error_t err{};
+    wp_error_init(&err);
+    wp_runtime_t *rt = nullptr;
+    assert(wp_runtime_create(nullptr, &rt, &err) == WP_OK);
+    wp_reactor_t *shared = nullptr;
+    assert(wp_reactor_create_shared(rt, &shared, &err) == WP_OK);
+
+    // 1. Sleep while completely idle and ensure negligible CPU burn.
+    struct timespec cpu0{};
+    struct timespec cpu1{};
+    assert(::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu0) == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    assert(::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu1) == 0);
+    const double cpu_ms =
+        static_cast<double>(cpu1.tv_sec - cpu0.tv_sec) * 1000.0 +
+        static_cast<double>(cpu1.tv_nsec - cpu0.tv_nsec) / 1e6;
+    assert(cpu_ms < 25.0);
+
+    // 2. Wake promptly from CV sleep on post().
+    std::mutex mu;
+    std::condition_variable cv;
+    bool ran = false;
+    const auto t_post = std::chrono::steady_clock::now();
+    shared->impl->post([&]() {
+        std::lock_guard<std::mutex> lk(mu);
+        ran = true;
+        cv.notify_one();
+    });
+    {
+        std::unique_lock<std::mutex> lk(mu);
+        assert(cv.wait_for(lk, std::chrono::milliseconds(200), [&]() { return ran; }));
+    }
+    assert(std::chrono::steady_clock::now() - t_post < std::chrono::milliseconds(100));
+
+    // 3. Software timer fires on time with zero active transfers/sockets.
+    bool timer_done = false;
+    const auto t_timer = std::chrono::steady_clock::now();
+    auto timer_task = [](wp::core::async::Reactor *r) -> wp::core::async::Task<bool> {
+        co_return co_await r->sleep_for(std::chrono::milliseconds(30), nullptr);
+    };
+    wp::core::async::spawn_task(
+        *shared->impl,
+        timer_task(shared->impl.get()),
+        [&](std::optional<bool> ok, std::exception_ptr ex) {
+            assert(!ex && ok.has_value() && *ok);
+            std::lock_guard<std::mutex> lk(mu);
+            timer_done = true;
+            cv.notify_one();
+        }
+    );
+    {
+        std::unique_lock<std::mutex> lk(mu);
+        assert(cv.wait_for(lk, std::chrono::milliseconds(300), [&]() { return timer_done; }));
+    }
+    assert(std::chrono::steady_clock::now() - t_timer >= std::chrono::milliseconds(25));
+
+    wp_reactor_destroy(shared);
+    wp_runtime_destroy(rt);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
@@ -849,6 +911,7 @@ int main() {
     test_midflight_cancellation_and_uaf_safety();
     test_nonblocking_dns_and_ssrf();
     test_nonblocking_websocket_on_external_reactor();
+    test_shared_reactor_idle_sleep_and_wakeup();
     std::cout << "All A2 reactor tests passed.\n";
     return 0;
 }

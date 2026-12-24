@@ -148,6 +148,7 @@ void ReactorInbox::post(std::function<void()> fn) {
     if (wake_vtable) {
         vt.wakeup(vt.ctx);
     } else if (wake_multi != nullptr) {
+        cv.notify_one();
 #if LIBCURL_VERSION_NUM >= 0x074400
         curl_multi_wakeup(wake_multi);
 #endif
@@ -218,6 +219,11 @@ Reactor::Reactor(Mode mode, CURLM *multi, bool owns_multi, wp_reactor_vtable_t v
 Reactor::~Reactor() {
     if (mode_ == Mode::Shared) {
         stopping_.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(inbox_->mu);
+            inbox_->stopping = true;
+        }
+        inbox_->cv.notify_all();
 #if LIBCURL_VERSION_NUM >= 0x074400
         if (multi_ != nullptr) {
             curl_multi_wakeup(multi_);
@@ -629,6 +635,7 @@ void Reactor::kick_after_unpause(CURL *) {
 }
 
 void Reactor::pump_until_done(const bool &done_flag) {
+    std::vector<struct curl_waitfd> extra_fds;
     while (!done_flag) {
         drain_posted();
         if (done_flag) break;
@@ -674,7 +681,7 @@ void Reactor::pump_until_done(const bool &done_flag) {
         }
 
         if (wait_ms > 0 || !raw_sockets_.empty()) {
-            std::vector<struct curl_waitfd> extra_fds;
+            extra_fds.clear();
             extra_fds.reserve(raw_sockets_.size());
             for (const auto &[sock, w] : raw_sockets_) {
                 const uint32_t m = w.combined_mask();
@@ -721,6 +728,7 @@ void Reactor::pump_until_done(const bool &done_flag) {
 }
 
 void Reactor::shared_thread_main() {
+    std::vector<struct curl_waitfd> extra_fds;
     while (!stopping_.load(std::memory_order_acquire)) {
         drain_posted();
         if (stopping_.load(std::memory_order_acquire)) break;
@@ -734,6 +742,31 @@ void Reactor::shared_thread_main() {
 
         fire_due_timers();
         if (stopping_.load(std::memory_order_acquire)) break;
+
+        if (active_transfers_.empty() && raw_sockets_.empty()) {
+            std::unique_lock<std::mutex> lock(inbox_->mu);
+            if (!inbox_->queue.empty() || inbox_->stopping ||
+                stopping_.load(std::memory_order_acquire)) {
+                continue;
+            }
+            if (sw_timers_.empty()) {
+                inbox_->cv.wait(lock, [&]() {
+                    return !inbox_->queue.empty() || inbox_->stopping ||
+                           stopping_.load(std::memory_order_acquire);
+                });
+            } else {
+                auto earliest = sw_timers_.front().deadline;
+                for (const auto &t : sw_timers_) {
+                    if (t.deadline < earliest) earliest = t.deadline;
+                }
+                if (earliest <= std::chrono::steady_clock::now()) continue;
+                inbox_->cv.wait_until(lock, earliest, [&]() {
+                    return !inbox_->queue.empty() || inbox_->stopping ||
+                           stopping_.load(std::memory_order_acquire);
+                });
+            }
+            continue;
+        }
 
         {
             std::lock_guard<std::mutex> lock(inbox_->mu);
@@ -761,7 +794,7 @@ void Reactor::shared_thread_main() {
             }
         }
 
-        std::vector<struct curl_waitfd> extra_fds;
+        extra_fds.clear();
         extra_fds.reserve(raw_sockets_.size());
         for (const auto &[sock, w] : raw_sockets_) {
             const uint32_t m = w.combined_mask();
@@ -949,6 +982,7 @@ void Reactor::release_kept_easy(CURL *easy, bool cleanup_easy) {
             }
         }
         if (alive) {
+            inbox_->cv.notify_one();
 #if LIBCURL_VERSION_NUM >= 0x074400
             if (multi_ != nullptr) curl_multi_wakeup(multi_);
 #endif

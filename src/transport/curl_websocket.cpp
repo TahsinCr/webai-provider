@@ -147,12 +147,22 @@ async::Task<wp_status_t> raw_recv_more_async(
             if (sock == WP_INVALID_SOCKET) {
                 sock = get_active_socket(easy);
             }
+            if (sock == WP_INVALID_SOCKET) {
+                co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket socket is unavailable");
+            }
+            const auto wait_start = std::chrono::steady_clock::now();
             uint32_t ready = co_await reactor.wait_socket(sock, WP_POLL_READ, deadline, cancel);
             if (ready == 0) {
                 if (cancel && cancel->is_cancelled()) {
                     co_return wp::core::set_error(err, WP_ERR_CANCELLED, "WebSocket receive cancelled");
                 }
                 co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket receive timed out");
+            }
+            if ((ready & WP_POLL_ERROR) != 0 && (ready & WP_POLL_READ) == 0) {
+                co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket connection closed");
+            }
+            if (std::chrono::steady_clock::now() - wait_start < std::chrono::milliseconds(1)) {
+                (void)co_await reactor.sleep_for(std::chrono::milliseconds(1), cancel);
             }
             continue;
         }
@@ -694,12 +704,20 @@ async::Task<wp_status_t> ws_send_async(
         CURLcode rc = curl_ws_send(ws->easy, ptr, total - offset, &sent, 0, curl_flags);
         if (rc == CURLE_AGAIN) {
             if (sock == WP_INVALID_SOCKET) sock = get_active_socket(ws->easy);
+            if (sock == WP_INVALID_SOCKET) {
+                ws->closed = true;
+                co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket socket is unavailable");
+            }
             uint32_t ready = co_await reactor->wait_socket(sock, WP_POLL_WRITE, deadline, cancel);
             if (ready == 0) {
                 if (cancel && cancel->is_cancelled()) {
                     co_return wp::core::set_error(err, WP_ERR_CANCELLED, "WebSocket send cancelled");
                 }
                 co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket send timed out");
+            }
+            if ((ready & WP_POLL_ERROR) != 0 && (ready & WP_POLL_WRITE) == 0) {
+                ws->closed = true;
+                co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket connection closed");
             }
             continue;
         }
@@ -751,6 +769,7 @@ async::Task<wp_status_t> ws_recv_async(
     std::vector<uint8_t> accum;
     uint32_t mapped_flags = 0;
     uint8_t chunk[8192];
+    unsigned fast_again_spins = 0;
 
     for (;;) {
         if (cancel && cancel->is_cancelled()) {
@@ -765,6 +784,11 @@ async::Task<wp_status_t> ws_recv_async(
                 co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket receive timed out");
             }
             if (sock == WP_INVALID_SOCKET) sock = get_active_socket(ws->easy);
+            if (sock == WP_INVALID_SOCKET) {
+                ws->closed = true;
+                co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket socket is unavailable");
+            }
+            const auto wait_start = std::chrono::steady_clock::now();
             uint32_t ready = co_await reactor->wait_socket(sock, WP_POLL_READ, deadline, cancel);
             if (ready == 0) {
                 if (cancel && cancel->is_cancelled()) {
@@ -772,8 +796,27 @@ async::Task<wp_status_t> ws_recv_async(
                 }
                 co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket receive timed out");
             }
+            if ((ready & WP_POLL_ERROR) != 0 && (ready & WP_POLL_READ) == 0) {
+                ws->closed = true;
+                co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket connection closed");
+            }
+            if (std::chrono::steady_clock::now() - wait_start < std::chrono::milliseconds(1)) {
+                ++fast_again_spins;
+                if (fast_again_spins >= 8) {
+                    if (fast_again_spins >= 32 && (ready & WP_POLL_ERROR) != 0) {
+                        ws->closed = true;
+                        co_return wp::core::set_error(
+                            err, WP_ERR_STREAM, "WebSocket connection stalled or closed"
+                        );
+                    }
+                    (void)co_await reactor->sleep_for(std::chrono::milliseconds(5), cancel);
+                }
+            } else {
+                fast_again_spins = 0;
+            }
             continue;
         }
+        fast_again_spins = 0;
         if (rc == CURLE_GOT_NOTHING) {
             ws->closed = true;
             co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket connection closed by peer");

@@ -361,17 +361,25 @@ protected:
     }
 
     static async::Task<void> ws_recv_loop_task(std::shared_ptr<WsSpeechBase> self) {
+        int consecutive_fast_timeouts = 0;
         while (!self->done_.load(std::memory_order_acquire) &&
                !self->cancelled_.load(std::memory_order_acquire) &&
                !self->bg_cancel_->is_cancelled()) {
             ErrorGuard eg;
+            const auto t0 = std::chrono::steady_clock::now();
             if (!(co_await self->recv_one_async(3000, &eg.e))) {
                 if (self->bg_cancel_->is_cancelled() ||
                     self->done_.load(std::memory_order_acquire) ||
                     self->cancelled_.load(std::memory_order_acquire)) {
                     break;
                 }
-                if (!is_ws_timeout(eg.e.status, eg.e)) {
+                const bool fast_timeout =
+                    is_ws_timeout(eg.e.status, eg.e) &&
+                    (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(50));
+                if (fast_timeout && ++consecutive_fast_timeouts < 3) {
+                    continue;
+                }
+                if (!is_ws_timeout(eg.e.status, eg.e) || consecutive_fast_timeouts >= 3) {
                     std::string msg = eg.e.message ? eg.e.message : "WebSocket receive failed";
                     self->record_bg_error(
                         eg.e.status != WP_OK ? eg.e.status : WP_ERR_STREAM,
@@ -383,6 +391,9 @@ protected:
                     self->signal_done();
                     break;
                 }
+                consecutive_fast_timeouts = 0;
+            } else {
+                consecutive_fast_timeouts = 0;
             }
         }
         self->bg_exited_->cancel();

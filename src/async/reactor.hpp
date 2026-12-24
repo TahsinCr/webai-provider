@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -54,7 +55,9 @@ struct SoftwareTimer {
 
 struct ReactorInbox {
     std::mutex mu;
+    std::condition_variable cv;
     bool alive = true;
+    bool stopping = false;
     CURLM *multi = nullptr;
     bool has_vtable = false;
     wp_reactor_vtable_t vtable{};
