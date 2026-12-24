@@ -63,13 +63,27 @@ jobs:
       - name: Publish webai-provider crate
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          VER="${RELEASE_TAG#v}"
+          CODE="$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: webai-provider-ci" "https://crates.io/api/v1/crates/webai-provider/${VER}")"
+          if [ "$CODE" = "200" ]; then
+            echo "webai-provider@${VER} already published on crates.io; skipping."
+            exit 0
+          fi
           cargo publish --manifest-path dist/crates/webai-provider/Cargo.toml --allow-dirty
 
       - name: Publish webai-provider-browser-auth crate
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          VER="${RELEASE_TAG#v}"
+          CODE="$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: webai-provider-ci" "https://crates.io/api/v1/crates/webai-provider-browser-auth/${VER}")"
+          if [ "$CODE" = "200" ]; then
+            echo "webai-provider-browser-auth@${VER} already published on crates.io; skipping."
+            exit 0
+          fi
           for attempt in 1 2 3 4 5; do
             if cargo publish --manifest-path dist/crates/webai-provider-browser-auth/Cargo.toml --allow-dirty; then
               exit 0
