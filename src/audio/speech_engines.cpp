@@ -1451,7 +1451,9 @@ public:
         pushed_bytes_ += bytes.size();
         auto frame = encode_s3_audio_chunk(bytes.data(), bytes.size());
         if (!uplink_started_.load(std::memory_order_acquire)) {
-            co_return co_await send_uplink_batch_async({std::move(frame)}, err);
+            std::vector<std::vector<std::uint8_t>> single;
+            single.push_back(std::move(frame));
+            co_return co_await send_uplink_batch_async(std::move(single), err);
         }
         std::shared_ptr<concurrency::CancelTokenState> wake;
         {
@@ -1483,7 +1485,9 @@ public:
                     );
                 }
             } else {
-                (void)co_await send_uplink_batch_async({std::move(eod)}, nullptr);
+                std::vector<std::vector<std::uint8_t>> single;
+                single.push_back(std::move(eod));
+                (void)co_await send_uplink_batch_async(std::move(single), nullptr);
             }
         }
         co_await await_done_signal(r, std::chrono::milliseconds(effective_timeout_ms(cfg_)));

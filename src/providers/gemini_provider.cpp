@@ -878,15 +878,25 @@ static bool extract_latest_gemini_meta(
     if (!yyjson_is_arr(turns) || yyjson_arr_size(turns) == 0) return false;
     yyjson_val *latest = yyjson_arr_get(turns, 0);
     yyjson_val *t0 = yyjson_is_arr(latest) ? yyjson_arr_get(latest, 0) : nullptr;
-    auto rid = yyjson_is_arr(t0) ? json::JsonDoc::as_str(yyjson_arr_get(t0, 1)) : std::nullopt;
+    std::string rid;
+    if (yyjson_is_arr(t0)) {
+        if (auto s = json::JsonDoc::as_str(yyjson_arr_get(t0, 1)); s.has_value()) {
+            rid.assign(*s);
+        }
+    }
+    if (rid.empty()) return false;
     yyjson_val *t3 = yyjson_is_arr(latest) ? yyjson_arr_get(latest, 3) : nullptr;
     yyjson_val *t30 = yyjson_is_arr(t3) ? yyjson_arr_get(t3, 0) : nullptr;
     yyjson_val *t300 = yyjson_is_arr(t30) ? yyjson_arr_get(t30, 0) : nullptr;
-    auto rcid = yyjson_is_arr(t300) ? json::JsonDoc::as_str(yyjson_arr_get(t300, 0)) : std::nullopt;
-    if (!rid.has_value() || rid->empty()) return false;
+    std::string rcid;
+    if (yyjson_is_arr(t300)) {
+        if (auto s = json::JsonDoc::as_str(yyjson_arr_get(t300, 0)); s.has_value()) {
+            rcid.assign(*s);
+        }
+    }
     out_meta[0] = std::string(chat_id);
-    out_meta[1] = std::string(*rid);
-    out_meta[2] = rcid.has_value() ? std::string(*rcid) : std::string{};
+    out_meta[1] = std::move(rid);
+    out_meta[2] = std::move(rcid);
     return true;
 }
 
