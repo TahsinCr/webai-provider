@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(webaiprovider
-    VERSION 3.3.0
+    VERSION 3.3.1
     DESCRIPTION "Multi-language native core and C ABI for webai-provider"
     LANGUAGES C CXX
 )
@@ -278,7 +278,7 @@ if(WP_BUILD_ADDONS)
             wp::crypto
         )
         if(WIN32)
-            target_link_libraries(webaiprovider_browser_auth_static PUBLIC crypt32)
+            target_link_libraries(webaiprovider_browser_auth_static PUBLIC crypt32 advapi32 ws2_32)
         endif()
     endif()
 
@@ -302,7 +302,7 @@ if(WP_BUILD_ADDONS)
             wp::crypto
         )
         if(WIN32)
-            target_link_libraries(webaiprovider_browser_auth_shared PRIVATE crypt32)
+            target_link_libraries(webaiprovider_browser_auth_shared PRIVATE crypt32 advapi32 ws2_32)
         endif()
         if(WP_ENABLE_SANITIZERS AND NOT MSVC)
             target_link_options(webaiprovider_browser_auth_shared PRIVATE -fsanitize=address,undefined)

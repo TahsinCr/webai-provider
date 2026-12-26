@@ -20,7 +20,7 @@ fn assert_send_sync<T: Send + Sync>() {}
 #[test]
 fn abi_version_decoders_lz4_and_static_send_sync() {
     assert_eq!(abi_version(), 0x30000);
-    assert_eq!(version_string(), "3.3.0");
+    assert_eq!(version_string(), "3.3.1");
     let lim = webaiprovider::audio_limits_for_provider(ProviderType::ChatGPT).unwrap();
     assert_eq!(lim.max_bytes, Some(4 * 1024 * 1024));
     assert_eq!(lim.max_buffer_bytes, Some(4 * 1024 * 1024));

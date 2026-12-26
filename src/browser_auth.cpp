@@ -48,7 +48,9 @@
 
 #if defined(_WIN32)
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <winreg.h>
 #include <wincrypt.h>
 #endif
 
@@ -101,6 +103,136 @@ bool read_file_bounded(const fs::path &p, size_t max_bytes, std::string &out) {
     return true;
 }
 
+#if defined(_WIN32)
+std::wstring utf8_to_wide(std::string_view s) {
+    if (s.empty()) return {};
+    int needed = MultiByteToWideChar(
+        CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0
+    );
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::string wide_to_utf8(std::wstring_view ws) {
+    if (ws.empty()) return {};
+    int needed = WideCharToMultiByte(
+        CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr
+    );
+    if (needed <= 0) return {};
+    std::string out(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), out.data(), needed, nullptr, nullptr
+    );
+    return out;
+}
+
+fs::path path_from_utf8(std::string_view s) {
+    return fs::path(utf8_to_wide(s));
+}
+
+std::string path_to_utf8(const fs::path &p) {
+    return wide_to_utf8(p.wstring());
+}
+
+std::optional<std::string> get_env_utf8(const char *name) {
+    std::wstring wname = utf8_to_wide(name);
+    if (wname.empty()) return std::nullopt;
+    const wchar_t *val = _wgetenv(wname.c_str());
+    if (!val || val[0] == L'\0') return std::nullopt;
+    return wide_to_utf8(val);
+}
+
+bool win_copy_file_shared(const fs::path &src, const fs::path &dst, DWORD &out_err) {
+    out_err = 0;
+    HANDLE h_in = CreateFileW(
+        src.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr
+    );
+    if (h_in == INVALID_HANDLE_VALUE) {
+        out_err = GetLastError();
+        return false;
+    }
+    HANDLE h_out = CreateFileW(
+        dst.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr
+    );
+    if (h_out == INVALID_HANDLE_VALUE) {
+        out_err = GetLastError();
+        CloseHandle(h_in);
+        return false;
+    }
+    std::array<char, 65536> buf{};
+    DWORD n_read = 0;
+    bool ok = true;
+    bool eof = false;
+    for (;;) {
+        if (!ReadFile(h_in, buf.data(), static_cast<DWORD>(buf.size()), &n_read, nullptr)) {
+            out_err = GetLastError();
+            ok = false;
+            break;
+        }
+        if (n_read == 0) {
+            eof = true;
+            break;
+        }
+        DWORD total_written = 0;
+        while (total_written < n_read) {
+            DWORD n_written = 0;
+            if (!WriteFile(
+                    h_out,
+                    buf.data() + total_written,
+                    n_read - total_written,
+                    &n_written,
+                    nullptr
+                )) {
+                out_err = GetLastError();
+                ok = false;
+                break;
+            }
+            total_written += n_written;
+        }
+        if (!ok) break;
+    }
+    if (ok && !eof) {
+        out_err = GetLastError();
+        ok = false;
+    }
+    CloseHandle(h_out);
+    CloseHandle(h_in);
+    if (!ok) {
+        std::error_code ec;
+        fs::remove(dst, ec);
+    }
+    return ok;
+}
+#else
+fs::path path_from_utf8(std::string_view s) {
+    return fs::path(std::string(s));
+}
+
+std::string path_to_utf8(const fs::path &p) {
+    return p.string();
+}
+
+std::optional<std::string> get_env_utf8(const char *name) {
+    const char *val = std::getenv(name);
+    if (!val || val[0] == '\0') return std::nullopt;
+    return std::string(val);
+}
+#endif
+
 struct BrowserSpec {
     const char *id;
     const char *family;  // "chromium" or "firefox"
@@ -124,20 +256,19 @@ constexpr BrowserSpec kBrowserSpecs[] = {
 };
 
 fs::path home_root() {
-    if (const char *override_home = std::getenv("WP_BROWSER_AUTH_HOME");
-        override_home && override_home[0] != '\0') {
-        return fs::path(override_home);
+    if (auto override_home = get_env_utf8("WP_BROWSER_AUTH_HOME")) {
+        return path_from_utf8(*override_home);
     }
 #if defined(_WIN32)
-    if (const char *local = std::getenv("LOCALAPPDATA"); local && local[0] != '\0') {
-        return fs::path(local);
+    if (auto local = get_env_utf8("LOCALAPPDATA")) {
+        return path_from_utf8(*local);
     }
-    if (const char *home = std::getenv("USERPROFILE"); home && home[0] != '\0') {
-        return fs::path(home) / "AppData/Local";
+    if (auto home = get_env_utf8("USERPROFILE")) {
+        return path_from_utf8(*home) / "AppData/Local";
     }
 #else
-    if (const char *home = std::getenv("HOME"); home && home[0] != '\0') {
-        return fs::path(home);
+    if (auto home = get_env_utf8("HOME")) {
+        return path_from_utf8(*home);
     }
 #endif
     return fs::current_path();
@@ -146,22 +277,20 @@ fs::path home_root() {
 fs::path browser_root_dir(const BrowserSpec &spec) {
     fs::path root = home_root();
 #if defined(_WIN32)
-    if (std::strcmp(spec.family, "firefox") == 0) {
-        if (const char *roaming = std::getenv("APPDATA");
-            roaming && roaming[0] != '\0' && std::getenv("WP_BROWSER_AUTH_HOME") == nullptr) {
-            return fs::path(roaming) / spec.win_rel;
+    if (std::strcmp(spec.family, "firefox") == 0 && !get_env_utf8("WP_BROWSER_AUTH_HOME")) {
+        if (auto roaming = get_env_utf8("APPDATA")) {
+            return path_from_utf8(*roaming) / spec.win_rel;
         }
     }
     return root / spec.win_rel;
 #elif defined(__APPLE__)
     return root / spec.darwin_rel;
 #else
-    if (std::strcmp(spec.family, "chromium") == 0) {
-        if (const char *xdg = std::getenv("XDG_CONFIG_HOME");
-            xdg && xdg[0] != '\0' && std::getenv("WP_BROWSER_AUTH_HOME") == nullptr) {
+    if (std::strcmp(spec.family, "chromium") == 0 && !get_env_utf8("WP_BROWSER_AUTH_HOME")) {
+        if (auto xdg = get_env_utf8("XDG_CONFIG_HOME")) {
             std::string_view rel(spec.linux_rel);
             if (rel.starts_with(".config/")) rel.remove_prefix(8);
-            return fs::path(xdg) / rel;
+            return path_from_utf8(*xdg) / rel;
         }
     }
     return root / spec.linux_rel;
@@ -183,7 +312,7 @@ void discover_chromium_profiles(const BrowserSpec &spec, std::vector<DiscoveredP
     if (!fs::is_directory(base, ec)) return;
 
     fs::path local_state = base / "Local State";
-    std::string key_file = fs::is_regular_file(local_state, ec) ? local_state.string() : std::string();
+    std::string key_file = fs::is_regular_file(local_state, ec) ? path_to_utf8(local_state) : std::string();
 
     std::vector<std::pair<std::string, std::string>> entries;
     std::string ls_raw;
@@ -211,7 +340,7 @@ void discover_chromium_profiles(const BrowserSpec &spec, std::vector<DiscoveredP
     if (entries.empty()) {
         for (const auto &entry : fs::directory_iterator(base, ec)) {
             if (!entry.is_directory(ec)) continue;
-            std::string dir_name = entry.path().filename().string();
+            std::string dir_name = path_to_utf8(entry.path().filename());
             if (dir_name == "Default" || dir_name.starts_with("Profile ")) {
                 entries.emplace_back(dir_name, dir_name);
             }
@@ -219,8 +348,9 @@ void discover_chromium_profiles(const BrowserSpec &spec, std::vector<DiscoveredP
     }
 
     for (const auto &[dir_name, disp] : entries) {
-        fs::path p1 = base / dir_name / "Network" / "Cookies";
-        fs::path p2 = base / dir_name / "Cookies";
+        fs::path prof_dir = base / path_from_utf8(dir_name);
+        fs::path p1 = prof_dir / "Network" / "Cookies";
+        fs::path p2 = prof_dir / "Cookies";
         fs::path cookies_p = fs::is_regular_file(p1, ec) ? p1 : p2;
         if (!fs::is_regular_file(cookies_p, ec)) continue;
         out.push_back(DiscoveredProfile{
@@ -228,7 +358,7 @@ void discover_chromium_profiles(const BrowserSpec &spec, std::vector<DiscoveredP
             spec.id,
             dir_name,
             disp,
-            cookies_p.string(),
+            path_to_utf8(cookies_p),
             key_file,
         });
     }
@@ -249,15 +379,16 @@ void discover_firefox_profiles(const BrowserSpec &spec, std::vector<DiscoveredPr
 
         auto flush_section = [&]() {
             if (!section.starts_with("Profile") || ppath.empty()) return;
-            fs::path resolved = is_rel ? (base / ppath) : fs::path(ppath);
+            fs::path resolved = is_rel ? (base / path_from_utf8(ppath)) : path_from_utf8(ppath);
             fs::path cookies_p = resolved / "cookies.sqlite";
             if (fs::is_regular_file(cookies_p, ec)) {
+                std::string dname = path_to_utf8(resolved.filename());
                 out.push_back(DiscoveredProfile{
                     spec.family,
                     spec.id,
-                    resolved.filename().string(),
-                    pname.empty() ? resolved.filename().string() : pname,
-                    cookies_p.string(),
+                    dname,
+                    pname.empty() ? dname : pname,
+                    path_to_utf8(cookies_p),
                     "",
                 });
             }
@@ -288,13 +419,13 @@ void discover_firefox_profiles(const BrowserSpec &spec, std::vector<DiscoveredPr
             if (!entry.is_directory(ec)) continue;
             fs::path cookies_p = entry.path() / "cookies.sqlite";
             if (fs::is_regular_file(cookies_p, ec)) {
-                std::string dname = entry.path().filename().string();
+                std::string dname = path_to_utf8(entry.path().filename());
                 out.push_back(DiscoveredProfile{
                     spec.family,
                     spec.id,
                     dname,
                     dname,
-                    cookies_p.string(),
+                    path_to_utf8(cookies_p),
                     "",
                 });
             }
@@ -350,20 +481,55 @@ std::optional<fs::path> snapshot_sqlite_db(const fs::path &src_db, TempDirGuard 
         set_error(err, WP_ERR_PROFILE_PERMISSION, "Failed to create secure cookie snapshot directory");
         return std::nullopt;
     }
+#if !defined(_WIN32)
     fs::permissions(tmp_dir, fs::perms::owner_all, fs::perm_options::replace, ec);
+#endif
     guard_out.set_path(tmp_dir);
 
     fs::path dst_db = tmp_dir / "cookies.sqlite";
+#if defined(_WIN32)
+    DWORD win_err = 0;
+    if (!win_copy_file_shared(src_db, dst_db, win_err)) {
+        if (win_err == ERROR_SHARING_VIOLATION || win_err == ERROR_LOCK_VIOLATION) {
+            set_error(
+                err,
+                WP_ERR_PROFILE_PERMISSION,
+                "Browser cookie database is locked (used by another process). Close the browser completely or use /auth login."
+            );
+        } else {
+            set_error(
+                err,
+                WP_ERR_PROFILE_PERMISSION,
+                "Failed to snapshot browser cookie database (winerr=" + std::to_string(win_err) + ")"
+            );
+        }
+        return std::nullopt;
+    }
+    for (const char *suffix : {"-wal", "-shm"}) {
+        fs::path side = src_db;
+        side += suffix;
+        if (fs::is_regular_file(side, ec)) {
+            fs::path dst_side = dst_db;
+            dst_side += suffix;
+            DWORD side_err = 0;
+            (void)win_copy_file_shared(side, dst_side, side_err);
+        }
+    }
+#else
     if (!fs::copy_file(src_db, dst_db, fs::copy_options::overwrite_existing, ec)) {
         set_error(err, WP_ERR_PROFILE_PERMISSION, "Failed to snapshot browser cookie database");
         return std::nullopt;
     }
     for (const char *suffix : {"-wal", "-shm"}) {
-        fs::path side = src_db.string() + suffix;
+        fs::path side = src_db;
+        side += suffix;
         if (fs::is_regular_file(side, ec)) {
-            fs::copy_file(side, dst_db.string() + suffix, fs::copy_options::overwrite_existing, ec);
+            fs::path dst_side = dst_db;
+            dst_side += suffix;
+            fs::copy_file(side, dst_side, fs::copy_options::overwrite_existing, ec);
         }
     }
+#endif
     return dst_db;
 }
 
@@ -423,7 +589,7 @@ bool cookie_host_matches(
 }
 
 std::string infer_browser_name_from_paths(const fs::path &db_path, const fs::path &key_path) {
-    std::string combined = ascii_lower(db_path.string() + " " + key_path.string());
+    std::string combined = ascii_lower(path_to_utf8(db_path) + " " + path_to_utf8(key_path));
     if (combined.find("brave-origin") != std::string::npos ||
         combined.find("brave") != std::string::npos) {
         return "brave";
@@ -833,7 +999,7 @@ wp_status_t extract_from_firefox_db(
     if (!snap) return err ? err->status : WP_ERR_PROFILE_NOT_FOUND;
 
     sqlite3 *db = nullptr;
-    if (sqlite3_open_v2(snap->string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+    if (sqlite3_open_v2(path_to_utf8(*snap).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         if (db) sqlite3_close(db);
         return set_error(err, WP_ERR_PROFILE_DATABASE, "Unable to open Firefox cookie database");
     }
@@ -885,7 +1051,7 @@ wp_status_t extract_from_chromium_db(
     if (!snap) return err ? err->status : WP_ERR_PROFILE_NOT_FOUND;
 
     sqlite3 *db = nullptr;
-    if (sqlite3_open_v2(snap->string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+    if (sqlite3_open_v2(path_to_utf8(*snap).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         if (db) sqlite3_close(db);
         return set_error(err, WP_ERR_PROFILE_DATABASE, "Unable to open Chromium cookie database");
     }
@@ -1199,9 +1365,9 @@ wp_status_t wp_browser_extract_cookies_from_profile(
     std::string_view bdom = policy_domain(pol);
     std::string_view thost = policy_target_host(pol);
     std::string fam = ascii_lower(std::string_view(family.data, family.len));
-    fs::path db_p(std::string(cookies_path.data, cookies_path.len));
+    fs::path db_p = path_from_utf8(std::string_view(cookies_path.data, cookies_path.len));
     fs::path key_p = (key_file_path.data && key_file_path.len > 0)
-                         ? fs::path(std::string(key_file_path.data, key_file_path.len))
+                         ? path_from_utf8(std::string_view(key_file_path.data, key_file_path.len))
                          : fs::path();
 
     std::vector<DecodedCookie> cookies;
@@ -1268,8 +1434,12 @@ wp_status_t wp_browser_extract_cookies(
 
     std::string fam(chosen->family.data ? chosen->family.data : "", chosen->family.len);
     std::string browser(chosen->browser.data ? chosen->browser.data : "", chosen->browser.len);
-    fs::path db_p(chosen->cookies_path.data ? chosen->cookies_path.data : "");
-    fs::path key_p(chosen->key_file_path.data ? chosen->key_file_path.data : "");
+    fs::path db_p = path_from_utf8(
+        std::string_view(chosen->cookies_path.data ? chosen->cookies_path.data : "", chosen->cookies_path.len)
+    );
+    fs::path key_p = path_from_utf8(
+        std::string_view(chosen->key_file_path.data ? chosen->key_file_path.data : "", chosen->key_file_path.len)
+    );
     wp_browser_profile_list_free(&plist);
 
     std::vector<DecodedCookie> cookies;
@@ -1479,15 +1649,227 @@ uint16_t pick_free_loopback_port() {
     ::close(fd);
     return port;
 #else
-    return 9222;
+    static std::once_flag wsa_once;
+    std::call_once(wsa_once, []() {
+        WSADATA wsa{};
+        (void)WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+    SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == INVALID_SOCKET) return 0;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (::bind(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+        ::closesocket(fd);
+        return 0;
+    }
+    int len = sizeof(addr);
+    uint16_t port = 0;
+    if (::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len) == 0) {
+        port = ntohs(addr.sin_port);
+    }
+    ::closesocket(fd);
+    return port;
 #endif
 }
 
+#if defined(_WIN32)
+bool is_regular_win_file(const fs::path &p) {
+    std::error_code ec;
+    return fs::is_regular_file(p, ec);
+}
+
+std::optional<std::string> query_win_app_path(const std::wstring &exe_name) {
+    const std::wstring subkey =
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exe_name;
+    const HKEY roots[] = {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    const REGSAM views[] = {KEY_READ | KEY_WOW64_64KEY, KEY_READ | KEY_WOW64_32KEY};
+    for (HKEY root : roots) {
+        for (REGSAM view : views) {
+            HKEY hkey = nullptr;
+            if (RegOpenKeyExW(root, subkey.c_str(), 0, view, &hkey) != ERROR_SUCCESS) {
+                continue;
+            }
+            DWORD type = 0;
+            DWORD size = 0;
+            if (RegQueryValueExW(hkey, nullptr, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ) && size >= sizeof(wchar_t)) {
+                std::wstring buf(size / sizeof(wchar_t) + 1, L'\0');
+                DWORD bytes = static_cast<DWORD>(buf.size() * sizeof(wchar_t));
+                if (RegQueryValueExW(
+                        hkey,
+                        nullptr,
+                        nullptr,
+                        &type,
+                        reinterpret_cast<LPBYTE>(buf.data()),
+                        &bytes
+                    ) == ERROR_SUCCESS) {
+                    if (auto nul = buf.find(L'\0'); nul != std::wstring::npos) {
+                        buf.resize(nul);
+                    }
+                    if (type == REG_EXPAND_SZ && !buf.empty()) {
+                        DWORD need = ExpandEnvironmentStringsW(buf.c_str(), nullptr, 0);
+                        if (need > 0) {
+                            std::wstring expanded(need, L'\0');
+                            DWORD got = ExpandEnvironmentStringsW(
+                                buf.c_str(), expanded.data(), need
+                            );
+                            if (got > 0 && got <= need) {
+                                expanded.resize(got - 1);
+                                buf = std::move(expanded);
+                            }
+                        }
+                    }
+                    // Strip wrapping quotes if present
+                    if (buf.size() >= 2 && buf.front() == L'"' && buf.back() == L'"') {
+                        buf = buf.substr(1, buf.size() - 2);
+                    }
+                    fs::path p(buf);
+                    if (!buf.empty() && is_regular_win_file(p)) {
+                        RegCloseKey(hkey);
+                        return path_to_utf8(p);
+                    }
+                }
+            }
+            RegCloseKey(hkey);
+        }
+    }
+    return std::nullopt;
+}
+#endif
+
 std::string find_chromium_executable(std::string_view selector) {
-    if (const char *env_bin = std::getenv("WP_BROWSER_BIN"); env_bin && env_bin[0] != '\0') {
-        if (fs::exists(env_bin)) return std::string(env_bin);
+    if (auto env_bin = get_env_utf8("WP_BROWSER_BIN")) {
+        fs::path p = path_from_utf8(*env_bin);
+        std::error_code ec;
+        if (fs::exists(p, ec)) return path_to_utf8(p);
     }
     std::string sel = ascii_lower(selector);
+#if defined(_WIN32)
+    struct WinBrowserTarget {
+        const char *id;
+        const wchar_t *exe;
+        const wchar_t *rel_paths[3];
+    };
+    static constexpr WinBrowserTarget kWinTargets[] = {
+        {
+            "chrome",
+            L"chrome.exe",
+            {L"Google\\Chrome\\Application\\chrome.exe", nullptr, nullptr},
+        },
+        {
+            "edge",
+            L"msedge.exe",
+            {L"Microsoft\\Edge\\Application\\msedge.exe", nullptr, nullptr},
+        },
+        {
+            "brave",
+            L"brave.exe",
+            {L"BraveSoftware\\Brave-Browser\\Application\\brave.exe", nullptr, nullptr},
+        },
+        {
+            "brave-origin",
+            L"brave.exe",
+            {L"BraveSoftware\\Brave-Origin\\Application\\brave.exe", nullptr, nullptr},
+        },
+        {
+            "chromium",
+            L"chrome.exe",
+            {L"Chromium\\Application\\chrome.exe", nullptr, nullptr},
+        },
+        {
+            "vivaldi",
+            L"vivaldi.exe",
+            {L"Vivaldi\\Application\\vivaldi.exe", nullptr, nullptr},
+        },
+        {
+            "opera",
+            L"opera.exe",
+            {
+                L"Programs\\Opera\\opera.exe",
+                L"Programs\\Opera GX\\opera.exe",
+                L"Opera\\opera.exe",
+            },
+        },
+    };
+
+    auto target_matches = [&](const WinBrowserTarget &t) -> bool {
+        if (sel.empty()) return true;
+        if (sel == t.id) return true;
+        if (std::strcmp(t.id, "edge") == 0 && (sel == "msedge" || sel == "microsoft-edge")) {
+            return true;
+        }
+        if (std::strcmp(t.id, "chrome") == 0 && sel == "google-chrome") {
+            return true;
+        }
+        if (std::strcmp(t.id, "brave") == 0 && sel == "brave-browser") {
+            return true;
+        }
+        return false;
+    };
+
+    // Build list of base install directories from environment variables + sensible defaults.
+    std::vector<fs::path> base_dirs;
+    auto push_env_dir = [&](const char *name) {
+        if (auto v = get_env_utf8(name)) {
+            base_dirs.push_back(path_from_utf8(*v));
+        }
+    };
+    push_env_dir("ProgramFiles");
+    push_env_dir("ProgramFiles(x86)");
+    push_env_dir("ProgramW6432");
+    push_env_dir("LOCALAPPDATA");
+    if (base_dirs.empty()) {
+        base_dirs.emplace_back(L"C:\\Program Files");
+        base_dirs.emplace_back(L"C:\\Program Files (x86)");
+    }
+
+    // 1. Standard install directories (system-wide and per-user).
+    for (const auto &t : kWinTargets) {
+        if (!target_matches(t)) continue;
+        for (const wchar_t *rel : t.rel_paths) {
+            if (!rel) continue;
+            for (const auto &base : base_dirs) {
+                fs::path cand = base / rel;
+                if (is_regular_win_file(cand)) return path_to_utf8(cand);
+            }
+        }
+    }
+
+    // 2. Windows Registry App Paths (handles custom install drives/folders).
+    for (const auto &t : kWinTargets) {
+        if (!target_matches(t)) continue;
+        if (std::strcmp(t.id, "chromium") == 0 && sel.empty()) continue;
+        if (auto reg_path = query_win_app_path(t.exe)) {
+            if (sel != "brave-origin" ||
+                ascii_lower(*reg_path).find("brave-origin") != std::string::npos) {
+                return *reg_path;
+            }
+        }
+    }
+
+    // 3. PATH lookup.
+    if (auto path_env = get_env_utf8("PATH")) {
+        std::stringstream ss(*path_env);
+        std::string dir;
+        while (std::getline(ss, dir, ';')) {
+            if (dir.empty()) continue;
+            fs::path d = path_from_utf8(dir);
+            for (const auto &t : kWinTargets) {
+                if (!target_matches(t)) continue;
+                fs::path cand = d / t.exe;
+                if (is_regular_win_file(cand)) return path_to_utf8(cand);
+            }
+            if (!sel.empty()) {
+                std::string exe_name = sel.ends_with(".exe") ? sel : (sel + ".exe");
+                fs::path cand = d / path_from_utf8(exe_name);
+                if (is_regular_win_file(cand)) return path_to_utf8(cand);
+            }
+        }
+    }
+    return {};
+#else
     std::vector<std::string> candidates;
     if (!sel.empty()) {
         if (sel == "chrome") {
@@ -1506,7 +1888,6 @@ std::string find_chromium_executable(std::string_view selector) {
         };
     }
 
-#if !defined(_WIN32)
     if (const char *path_env = std::getenv("PATH")) {
         std::stringstream ss(path_env);
         std::string dir;
@@ -1521,7 +1902,6 @@ std::string find_chromium_executable(std::string_view selector) {
             }
         }
     }
-#endif
 #if defined(__APPLE__)
     const char *mac_paths[] = {
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -1532,18 +1912,9 @@ std::string find_chromium_executable(std::string_view selector) {
     for (const char *mp : mac_paths) {
         if (fs::exists(mp)) return std::string(mp);
     }
-#elif defined(_WIN32)
-    const char *win_paths[] = {
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-    };
-    for (const char *wp : win_paths) {
-        if (fs::exists(wp)) return std::string(wp);
-    }
 #endif
     return {};
+#endif
 }
 
 bool cookie_list_has_required(
@@ -1612,10 +1983,9 @@ wp_status_t wp_browser_login_interactive(
     fs::create_directories(tmp_dir, ec);
 
     std::string port_arg = "--remote-debugging-port=" + std::to_string(port);
-    std::string data_dir_arg = "--user-data-dir=" + tmp_dir.string();
-    std::string prof_arg = (profile_id.data && profile_id.len > 0)
-                               ? ("--profile-directory=" +
-                                  std::string(profile_id.data, profile_id.len))
+    std::string tmp_dir_utf8 = path_to_utf8(tmp_dir);
+    std::string prof_val = (profile_id.data && profile_id.len > 0)
+                               ? std::string(profile_id.data, profile_id.len)
                                : std::string();
     std::string target_url(pol.origin.data ? pol.origin.data : "https://chatgpt.com", pol.origin.len);
     std::string cdp_url = "http://127.0.0.1:" + std::to_string(port);
@@ -1624,6 +1994,8 @@ wp_status_t wp_browser_login_interactive(
     );
 
 #if !defined(_WIN32)
+    std::string data_dir_arg = "--user-data-dir=" + tmp_dir_utf8;
+    std::string prof_arg = prof_val.empty() ? std::string() : ("--profile-directory=" + prof_val);
     pid_t pid = ::fork();
     if (pid < 0) {
         fs::remove_all(tmp_dir, ec);
@@ -1662,16 +2034,19 @@ wp_status_t wp_browser_login_interactive(
         fs::remove_all(tmp_dir, ec);
     };
 #else
-    std::string cmd = "\"" + exe + "\" " + port_arg + " \"" + data_dir_arg +
+    std::string cmd = "\"" + exe + "\" " + port_arg + " --user-data-dir=\"" + tmp_dir_utf8 +
                       "\" --no-first-run --no-default-browser-check";
-    if (!prof_arg.empty()) cmd += " \"" + prof_arg + "\"";
+    if (!prof_val.empty()) cmd += " --profile-directory=\"" + prof_val + "\"";
     if (headless != 0) cmd += " --headless=new";
     cmd += " \"" + target_url + "\"";
 
-    STARTUPINFOA si{};
+    std::wstring wcmd = utf8_to_wide(cmd);
+    STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    if (!CreateProcessW(
+            nullptr, wcmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi
+        )) {
         fs::remove_all(tmp_dir, ec);
         return set_error(err, WP_ERR_PROFILE, "Failed to launch browser login process");
     }

@@ -4,6 +4,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-27
+
+### Fixed
+
+- Fixed Windows Chromium executable discovery in `browser_auth.cpp` (`WP_BROWSER_BIN`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `LOCALAPPDATA`, Registry `App Paths` across 64/32-bit `HKCU`/`HKLM`, and `PATH`) covering Chrome, Edge (including `Program Files (x86)`), Brave, Brave Origin, Chromium, Vivaldi, and Opera while respecting the requested browser selector.
+- Fixed Windows cookie database snapshotting by reading via `CreateFileW` with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` and returning explicit lock guidance (`used by another process`) when Chromium holds an exclusive lock on `Cookies`.
+- Fixed Windows UTF-8/UTF-16 path handling (`_wgetenv`, `MultiByteToWideChar`/`WideCharToMultiByte`, UTF-8 paths passed to `sqlite3_open_v2`, `CreateProcessW` for interactive login) and replaced hardcoded CDP port `9222` with Winsock dynamic loopback port allocation.
+- Linked `advapi32` (and `ws2_32` in CMake browser-auth targets) on Windows in `CMakeLists.txt` and `bindings/rust/browser-auth/build.rs`.
+
 ## [3.3.0] - 2026-12-24
 
 ### Added

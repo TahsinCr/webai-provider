@@ -143,5 +143,6 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Security");
     } else if target_os == "windows" {
         println!("cargo:rustc-link-lib=dylib=crypt32");
+        println!("cargo:rustc-link-lib=dylib=advapi32");
     }
 }
