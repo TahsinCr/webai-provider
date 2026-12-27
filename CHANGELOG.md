@@ -4,6 +4,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-27
+
+### Fixed
+
+- Fixed `wp_browser_login_interactive` hanging after login when a provider uses chunked session cookies (such as ChatGPT's `__Secure-next-auth.session-token.0`/`.1` or Claude's chunked `sessionKey`) or alternative cookie names (`__Secure-authjs.session-token`, Grok's `sso-rw`) by validating polled cookies against `wp_cookie_policy_validate` instead of exact single-cookie matching.
+- Added a brief post-login cookie settle re-poll in `wp_browser_login_interactive` so companion cookies (`cf_clearance`, `oai-did`, `lastActiveOrg`, `sso-rw`, Gemini `__Secure-1PSIDTS`/`OSID`) land before gracefully closing the temporary browser via CDP `Browser.close`.
+- Hardened interactive CDP login across Windows/macOS/Linux: added `--remote-allow-origins=*`, increased per-poll CDP timeout to 2000ms, preferred `type == "page"` targets in `/json/list` fallback, and added automatic `Network.getAllCookies` fallback when `Storage.getCookies` returns a CDP error.
+- Enabled `webaiprovider_browser_auth` addon build and CDP/chunked-cookie unit tests on Windows CI runners.
+
 ## [3.3.1] - 2026-12-27
 
 ### Fixed

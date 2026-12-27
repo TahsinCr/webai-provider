@@ -73,8 +73,8 @@ jobs:
             & "$vcpkg\vcpkg.exe" install curl:x64-windows-static-md lz4:x64-windows-static-md openssl:x64-windows-static-md sqlite3:x64-windows-static-md
           }
           $wpCore = "$env:RUNNER_TEMP\wp_core"
-          cmake -S . -B "$wpCore" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$vcpkg\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=OFF -DWP_ALLOW_FETCH_DEPS=ON
-          cmake --build "$wpCore" --config Release --target webaiprovider_static --parallel
+          cmake -S . -B "$wpCore" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$vcpkg\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DWP_BUILD_TESTS=OFF -DWP_BUILD_BENCHMARKS=OFF -DWP_BUILD_SHARED=OFF -DWP_BUILD_ADDONS=ON -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --build "$wpCore" --config Release --target webaiprovider_static webaiprovider_browser_auth_static --parallel
           $coreDir = "$wpCore\Release".Replace("\", "/")
           $incDir = "$inst\include".Replace("\", "/")
           $libDir = "$inst\lib".Replace("\", "/")
@@ -88,6 +88,13 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -u -X faulthandler bindings/python/tests/run_tests.py
+      - name: Build and test browser-auth Python addon (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --no-build-isolation --no-deps ./bindings/python/browser-auth
+          $env:PYTHONPATH = "$PWD\bindings\python"
+          python -u -X faulthandler -m unittest bindings/python/tests/test_browser_auth_addon.py -v
 
   native:
     name: Native C/C++, Rust, Node.js, and CPython Bridges

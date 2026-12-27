@@ -431,6 +431,108 @@ void test_interactive_login_guards() {
         ) == WP_ERR_PROFILE_DEPENDENCY
     );
 
+    // 4. End-to-end interactive login with chunked ChatGPT session cookies (.0 + .1)
+    //    via a stub WP_BROWSER_BIN script that serves a loopback CDP endpoint.
+    const fs::path stub_dir = fs::temp_directory_path() / "wp_login_chunked_test";
+    fs::remove_all(stub_dir);
+    fs::create_directories(stub_dir);
+    const fs::path stub_bin = stub_dir / "fake_browser.py";
+    {
+        std::ofstream f(stub_bin);
+        f << R"(#!/usr/bin/env python3
+import base64, hashlib, json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+port = 0
+for a in sys.argv[1:]:
+    if a.startswith("--remote-debugging-port="):
+        port = int(a.split("=", 1)[1])
+
+MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+polls = {"n": 0}
+
+def ws_frame(payload: bytes) -> bytes:
+    n = len(payload)
+    if n < 126:
+        return bytes([0x81, n]) + payload
+    return bytes([0x81, 126, (n >> 8) & 0xFF, n & 0xFF]) + payload
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *args): pass
+    def do_GET(self):
+        if self.path == "/json/version":
+            body = json.dumps({"webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/devtools/browser/1"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        acc = base64.b64encode(hashlib.sha1((key + MAGIC).encode()).digest()).decode()
+        self.wfile.write(
+            f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n".encode()
+        )
+        self.wfile.flush()
+        raw = self.connection.recv(2048)
+        if b"Browser.close" in raw:
+            self.server._stop = True
+            return
+        polls["n"] += 1
+        cookies = []
+        if polls["n"] >= 2:
+            cookies = [
+                {"name": "__Secure-next-auth.session-token.0", "value": "chunk0-tok", "domain": ".chatgpt.com", "path": "/", "expires": 1893456000, "secure": True},
+                {"name": "__Secure-next-auth.session-token.1", "value": "chunk1-tok", "domain": ".chatgpt.com", "path": "/", "expires": 1893456000, "secure": True},
+                {"name": "oai-did", "value": "did-123", "domain": ".chatgpt.com", "path": "/", "expires": 1893456000, "secure": True},
+            ]
+        msg = json.dumps({"id": 1, "result": {"cookies": cookies}}).encode()
+        self.connection.sendall(ws_frame(msg))
+        try:
+            self.connection.recv(256)
+        except OSError:
+            pass
+
+srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+srv.timeout = 0.2
+srv._stop = False
+while not srv._stop:
+    srv.handle_request()
+)";
+    }
+    fs::permissions(
+        stub_bin,
+        fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+        fs::perm_options::replace
+    );
+
+    const char *prev_bin = std::getenv("WP_BROWSER_BIN");
+    std::string saved_bin = prev_bin ? std::string(prev_bin) : std::string();
+    setenv("WP_BROWSER_BIN", stub_bin.c_str(), 1);
+    wp_browser_cookie_list_t chunked_out{};
+    wp_status_t st = wp_browser_login_interactive(
+        rt, WP_PROVIDER_CHATGPT, {nullptr, 0}, {nullptr, 0}, 8000, 1, nullptr, nullptr,
+        &chunked_out, &err
+    );
+    if (prev_bin) setenv("WP_BROWSER_BIN", saved_bin.c_str(), 1);
+    else unsetenv("WP_BROWSER_BIN");
+    fs::remove_all(stub_dir);
+
+    assert(st == WP_OK);
+    assert(chunked_out.count == 3);
+    bool saw0 = false, saw1 = false, saw_did = false;
+    for (size_t i = 0; i < chunked_out.count; ++i) {
+        std::string_view n(chunked_out.items[i].name.data, chunked_out.items[i].name.len);
+        std::string_view v(chunked_out.items[i].value.data, chunked_out.items[i].value.len);
+        if (n == "__Secure-next-auth.session-token.0" && v == "chunk0-tok") saw0 = true;
+        if (n == "__Secure-next-auth.session-token.1" && v == "chunk1-tok") saw1 = true;
+        if (n == "oai-did" && v == "did-123") saw_did = true;
+    }
+    assert(saw0 && saw1 && saw_did);
+    wp_browser_cookie_list_free(&chunked_out);
+
     wp_runtime_destroy(rt);
     wp_error_reset(&err);
 }

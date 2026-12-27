@@ -1523,11 +1523,20 @@ wp_status_t wp_browser_cdp_extract_cookies(
             if (auto w = JsonDoc::as_str(doc->ptr("/webSocketDebuggerUrl")); w && !w->empty()) {
                 ws.emplace(*w);
             } else if (yyjson_is_arr(doc->root())) {
-                yyjson_val *first = yyjson_arr_get_first(doc->root());
-                if (auto w2 = JsonDoc::as_str(yyjson_obj_get(first, "webSocketDebuggerUrl"));
-                    w2 && !w2->empty()) {
-                    ws.emplace(*w2);
+                std::optional<std::string> fallback;
+                size_t idx = 0, max = 0;
+                yyjson_val *item = nullptr;
+                yyjson_arr_foreach(doc->root(), idx, max, item) {
+                    auto w2 = JsonDoc::as_str(yyjson_obj_get(item, "webSocketDebuggerUrl"));
+                    if (!w2 || w2->empty()) continue;
+                    auto t = JsonDoc::as_str(yyjson_obj_get(item, "type"));
+                    if (t && *t == "page") {
+                        ws.emplace(*w2);
+                        break;
+                    }
+                    if (!fallback) fallback.emplace(*w2);
                 }
+                if (!ws && fallback) ws = std::move(fallback);
             }
         }
         wp_http_response_free(&resp);
@@ -1566,36 +1575,43 @@ wp_status_t wp_browser_cdp_extract_cookies(
     );
     if (rc != WP_OK) return rc;
 
-    static constexpr const char kReq[] = R"({"id":1,"method":"Storage.getCookies","params":{}})";
-    rc = wp_ws_send(
-        ws, wp_bytes_view_t{reinterpret_cast<const uint8_t *>(kReq), sizeof(kReq) - 1}, WP_WS_TEXT, err
-    );
-    if (rc != WP_OK) {
-        wp_ws_destroy(ws);
-        return rc;
-    }
-
     std::vector<DecodedCookie> cookies;
-    uint32_t wait_ms = timeout_ms > 0 ? timeout_ms : 5000u;
-    for (;;) {
-        wp_owned_bytes_t frame{};
-        uint32_t flags = 0;
-        rc = wp_ws_recv(ws, wait_ms, cancel_token, &frame, &flags, err);
-        if (rc != WP_OK) {
+    auto extract_cookies_from_ws = [&](int64_t req_id, std::string_view req_json, bool &had_error) -> wp_status_t {
+        had_error = false;
+        wp_status_t src = wp_ws_send(
+            ws,
+            wp_bytes_view_t{reinterpret_cast<const uint8_t *>(req_json.data()), req_json.size()},
+            WP_WS_TEXT,
+            err
+        );
+        if (src != WP_OK) return src;
+
+        uint32_t wait_ms = timeout_ms > 0 ? timeout_ms : 5000u;
+        for (;;) {
+            wp_owned_bytes_t frame{};
+            uint32_t flags = 0;
+            wp_status_t rrc = wp_ws_recv(ws, wait_ms, cancel_token, &frame, &flags, err);
+            if (rrc != WP_OK) {
+                wp_owned_bytes_free(&frame);
+                return rrc;
+            }
+            std::string_view payload(reinterpret_cast<const char *>(frame.data), frame.len);
+            auto doc = JsonDoc::parse(payload, nullptr);
             wp_owned_bytes_free(&frame);
-            wp_ws_destroy(ws);
-            return rc;
-        }
-        std::string_view payload(reinterpret_cast<const char *>(frame.data), frame.len);
-        auto doc = JsonDoc::parse(payload, nullptr);
-        wp_owned_bytes_free(&frame);
-        if (!doc) continue;
+            if (!doc) continue;
 
-        auto id_val = JsonDoc::as_i64(yyjson_obj_get(doc->root(), "id"));
-        if (id_val != 1) continue;
+            auto id_val = JsonDoc::as_i64(yyjson_obj_get(doc->root(), "id"));
+            if (id_val != req_id) continue;
 
-        yyjson_val *arr = doc->ptr("/result/cookies");
-        if (yyjson_is_arr(arr)) {
+            if (yyjson_obj_get(doc->root(), "error") != nullptr) {
+                had_error = true;
+                return WP_OK;
+            }
+            yyjson_val *arr = doc->ptr("/result/cookies");
+            if (!yyjson_is_arr(arr)) {
+                had_error = true;
+                return WP_OK;
+            }
             size_t idx = 0, max = 0;
             yyjson_val *item = nullptr;
             yyjson_arr_foreach(arr, idx, max, item) {
@@ -1616,8 +1632,27 @@ wp_status_t wp_browser_cdp_extract_cookies(
                 c.secure = JsonDoc::as_bool(yyjson_obj_get(item, "secure")) == true;
                 upsert_decoded_cookie(cookies, std::move(c));
             }
+            return WP_OK;
         }
-        break;
+    };
+
+    bool cdp_err = false;
+    static constexpr std::string_view kStorageReq =
+        R"({"id":1,"method":"Storage.getCookies","params":{}})";
+    rc = extract_cookies_from_ws(1, kStorageReq, cdp_err);
+    if (rc != WP_OK) {
+        wp_ws_destroy(ws);
+        return rc;
+    }
+    if (cdp_err) {
+        static constexpr std::string_view kNetworkReq =
+            R"({"id":2,"method":"Network.getAllCookies","params":{}})";
+        bool net_err = false;
+        rc = extract_cookies_from_ws(2, kNetworkReq, net_err);
+        if (rc != WP_OK) {
+            wp_ws_destroy(ws);
+            return rc;
+        }
     }
 
     wp_ws_close(ws, nullptr);
@@ -1917,19 +1952,130 @@ std::string find_chromium_executable(std::string_view selector) {
 #endif
 }
 
-bool cookie_list_has_required(
-    const wp_browser_cookie_list_t &list, std::string_view required
+bool cookie_list_has_name(
+    const wp_browser_cookie_list_t &list, std::string_view target
 ) {
-    if (list.count == 0 || !list.items) return false;
-    if (required.empty()) return true;
+    if (list.count == 0 || !list.items || target.empty()) return false;
     for (size_t i = 0; i < list.count; ++i) {
         if (list.items[i].name.data &&
-            std::string_view(list.items[i].name.data, list.items[i].name.len) == required &&
+            std::string_view(list.items[i].name.data, list.items[i].name.len) == target &&
             list.items[i].value.len > 0) {
             return true;
         }
     }
     return false;
+}
+
+bool cookie_list_satisfies_policy(
+    wp_provider_type_t provider, const wp_browser_cookie_list_t &list
+) {
+    if (list.count == 0 || !list.items) return false;
+    std::vector<wp_kv_t> kvs;
+    kvs.reserve(list.count);
+    for (size_t i = 0; i < list.count; ++i) {
+        if (!list.items[i].name.data || list.items[i].name.len == 0 ||
+            !list.items[i].value.data || list.items[i].value.len == 0) {
+            continue;
+        }
+        kvs.push_back(wp_kv_t{
+            wp_str_view_t{list.items[i].name.data, list.items[i].name.len},
+            wp_str_view_t{list.items[i].value.data, list.items[i].value.len},
+        });
+    }
+    if (kvs.empty()) return false;
+    wp_error_t ignored{};
+    wp_error_init(&ignored);
+    wp_status_t st = wp_cookie_policy_validate(
+        provider, wp_kv_list_t{kvs.data(), kvs.size()}, &ignored
+    );
+    wp_error_reset(&ignored);
+    return st == WP_OK;
+}
+
+bool cookie_list_has_companions(
+    wp_provider_type_t provider, const wp_browser_cookie_list_t &list
+) {
+    switch (provider) {
+        case WP_PROVIDER_GROK:
+            return cookie_list_has_name(list, "sso") && cookie_list_has_name(list, "sso-rw");
+        case WP_PROVIDER_GEMINI:
+            return cookie_list_has_name(list, "__Secure-1PSIDTS") ||
+                   cookie_list_has_name(list, "OSID") ||
+                   cookie_list_has_name(list, "__Secure-OSID");
+        default:
+            return true;
+    }
+}
+
+void cdp_try_close_browser(
+    struct wp_runtime *runtime,
+    const std::string &cdp_origin,
+    struct wp_cancel_token *cancel_token
+) {
+    wp_transport_config_t cfg{};
+    wp_transport_config_init(&cfg);
+    cfg.allow_private_ips = 1;
+    cfg.verify_tls = 0;
+    cfg.trust_env_proxy = 0;
+    cfg.connect_timeout_ms = 400;
+    cfg.read_timeout_ms = 400;
+
+    wp_transport_t *tr = nullptr;
+    wp_error_t lerr{};
+    wp_error_init(&lerr);
+    if (wp_transport_create(
+            runtime, wp_str_view_t{cdp_origin.data(), cdp_origin.size()}, &cfg, nullptr, &tr, &lerr
+        ) != WP_OK) {
+        wp_error_reset(&lerr);
+        return;
+    }
+    wp_http_request_t req{};
+    wp_http_request_init(&req);
+    req.method = wp_str_view_t{"GET", 3};
+    req.url = wp_str_view_t{"/json/version", 13};
+    req.check_status = 1;
+    wp_http_response_t resp{};
+    std::optional<std::string> ws_url;
+    if (wp_transport_send(tr, &req, cancel_token, &resp, nullptr, &lerr) == WP_OK) {
+        std::string_view body(reinterpret_cast<const char *>(resp.body.data), resp.body.len);
+        if (auto doc = JsonDoc::parse(body, nullptr)) {
+            if (auto w = JsonDoc::as_str(doc->ptr("/webSocketDebuggerUrl")); w && !w->empty()) {
+                ws_url.emplace(*w);
+            }
+        }
+    }
+    wp_http_response_free(&resp);
+    wp_transport_destroy(tr);
+    wp_error_reset(&lerr);
+
+    if (!ws_url || !ws_url->starts_with("ws://")) return;
+    std::string fake_http = "http://" + ws_url->substr(5);
+    std::string o2, p2;
+    if (!parse_loopback_http_origin(fake_http, o2, p2)) return;
+
+    wp_ws_t *ws = nullptr;
+    if (wp_ws_connect(
+            runtime,
+            wp_str_view_t{ws_url->data(), ws_url->size()},
+            wp_kv_list_t{nullptr, 0},
+            &cfg,
+            cancel_token,
+            &ws,
+            &lerr
+        ) == WP_OK &&
+        ws) {
+        static constexpr const char kCloseReq[] =
+            R"({"id":1,"method":"Browser.close","params":{}})";
+        (void)wp_ws_send(
+            ws,
+            wp_bytes_view_t{reinterpret_cast<const uint8_t *>(kCloseReq), sizeof(kCloseReq) - 1},
+            WP_WS_TEXT,
+            &lerr
+        );
+        wp_ws_close(ws, nullptr);
+        wp_ws_destroy(ws);
+    }
+    wp_error_reset(&lerr);
 }
 
 }  // namespace
@@ -1989,9 +2135,6 @@ wp_status_t wp_browser_login_interactive(
                                : std::string();
     std::string target_url(pol.origin.data ? pol.origin.data : "https://chatgpt.com", pol.origin.len);
     std::string cdp_url = "http://127.0.0.1:" + std::to_string(port);
-    std::string_view req_cookie(
-        pol.required_cookie.data ? pol.required_cookie.data : "", pol.required_cookie.len
-    );
 
 #if !defined(_WIN32)
     std::string data_dir_arg = "--user-data-dir=" + tmp_dir_utf8;
@@ -2005,6 +2148,7 @@ wp_status_t wp_browser_login_interactive(
         std::vector<std::string> args = {
             exe,
             port_arg,
+            "--remote-allow-origins=*",
             data_dir_arg,
             "--no-first-run",
             "--no-default-browser-check",
@@ -2022,19 +2166,37 @@ wp_status_t wp_browser_login_interactive(
     }
 
     auto cleanup_child = [&]() {
-        ::kill(pid, SIGTERM);
+        cdp_try_close_browser(runtime, cdp_url, nullptr);
+        bool exited = false;
         for (int i = 0; i < 10; ++i) {
             int st = 0;
-            if (::waitpid(pid, &st, WNOHANG) != 0) break;
+            if (::waitpid(pid, &st, WNOHANG) != 0) {
+                exited = true;
+                break;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        ::kill(pid, SIGKILL);
-        int st = 0;
-        ::waitpid(pid, &st, 0);
+        if (!exited) {
+            ::kill(pid, SIGTERM);
+            for (int i = 0; i < 10; ++i) {
+                int st = 0;
+                if (::waitpid(pid, &st, WNOHANG) != 0) {
+                    exited = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
+        if (!exited) {
+            ::kill(pid, SIGKILL);
+            int st = 0;
+            ::waitpid(pid, &st, 0);
+        }
         fs::remove_all(tmp_dir, ec);
     };
 #else
-    std::string cmd = "\"" + exe + "\" " + port_arg + " --user-data-dir=\"" + tmp_dir_utf8 +
+    std::string cmd = "\"" + exe + "\" " + port_arg +
+                      " --remote-allow-origins=* --user-data-dir=\"" + tmp_dir_utf8 +
                       "\" --no-first-run --no-default-browser-check";
     if (!prof_val.empty()) cmd += " --profile-directory=\"" + prof_val + "\"";
     if (headless != 0) cmd += " --headless=new";
@@ -2051,8 +2213,11 @@ wp_status_t wp_browser_login_interactive(
         return set_error(err, WP_ERR_PROFILE, "Failed to launch browser login process");
     }
     auto cleanup_child = [&]() {
-        TerminateProcess(pi.hProcess, 0);
-        WaitForSingleObject(pi.hProcess, 2000);
+        cdp_try_close_browser(runtime, cdp_url, nullptr);
+        if (WaitForSingleObject(pi.hProcess, 1500) != WAIT_OBJECT_0) {
+            TerminateProcess(pi.hProcess, 0);
+            WaitForSingleObject(pi.hProcess, 2000);
+        }
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         fs::remove_all(tmp_dir, ec);
@@ -2086,6 +2251,12 @@ wp_status_t wp_browser_login_interactive(
             );
         }
 #endif
+        const auto now = std::chrono::steady_clock::now();
+        const auto rem =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        const uint32_t poll_timeout_ms =
+            static_cast<uint32_t>(std::clamp<int64_t>(rem, 250, 2000));
+
         wp_browser_cookie_list_t polled{};
         wp_error_t lerr{};
         wp_error_init(&lerr);
@@ -2093,14 +2264,59 @@ wp_status_t wp_browser_login_interactive(
             runtime,
             provider,
             wp_str_view_t{cdp_url.data(), cdp_url.size()},
-            500,
+            poll_timeout_ms,
             cancel_token,
             allocator,
             &polled,
             &lerr
         );
         wp_error_reset(&lerr);
-        if (crc == WP_OK && cookie_list_has_required(polled, req_cookie)) {
+        if (crc == WP_OK && cookie_list_satisfies_policy(provider, polled)) {
+            // Allow companion cookies (chunked tokens, cf_clearance, sso-rw, Gemini OSID/1PSIDTS)
+            // a brief settle window to finish landing before closing the browser.
+            uint32_t settle_budget_ms = 500u;
+            if (!cookie_list_has_companions(provider, polled)) {
+                settle_budget_ms = (provider == WP_PROVIDER_GEMINI) ? 2500u : 1500u;
+            }
+            const auto settle_deadline = std::min(
+                deadline,
+                std::chrono::steady_clock::now() + std::chrono::milliseconds(settle_budget_ms)
+            );
+            while (std::chrono::steady_clock::now() < settle_deadline) {
+                if (cancel_token && wp_cancel_token_is_cancelled(cancel_token) != 0) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                wp_browser_cookie_list_t refreshed{};
+                wp_error_t rerr{};
+                wp_error_init(&rerr);
+                wp_status_t rrc = wp_browser_cdp_extract_cookies(
+                    runtime,
+                    provider,
+                    wp_str_view_t{cdp_url.data(), cdp_url.size()},
+                    1000,
+                    cancel_token,
+                    allocator,
+                    &refreshed,
+                    &rerr
+                );
+                wp_error_reset(&rerr);
+                if (rrc == WP_OK && cookie_list_satisfies_policy(provider, refreshed)) {
+                    const bool gained_companions =
+                        !cookie_list_has_companions(provider, polled) &&
+                        cookie_list_has_companions(provider, refreshed);
+                    if (gained_companions || refreshed.count >= polled.count) {
+                        wp_browser_cookie_list_free(&polled);
+                        polled = refreshed;
+                    } else {
+                        wp_browser_cookie_list_free(&refreshed);
+                    }
+                    if (cookie_list_has_companions(provider, polled)) {
+                        break;
+                    }
+                } else {
+                    wp_browser_cookie_list_free(&refreshed);
+                    break;
+                }
+            }
             *out_cookies = polled;
             cleanup_child();
             return WP_OK;
