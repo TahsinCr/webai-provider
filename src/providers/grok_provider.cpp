@@ -18,6 +18,7 @@ constexpr std::string_view kToolClose = "</xai:tool_usage_card>";
 constexpr std::string_view kRenderOpen = "<grok:render";
 constexpr std::string_view kRenderClose = "</grok:render>";
 constexpr size_t kMaxMarkerLen = 22;  // len("</xai:tool_usage_card>")
+constexpr std::string_view kLocaleBody = R"({"locale":"en"})";
 
 bool starts_with_marker_prefix(std::string_view tail) noexcept {
     static constexpr std::string_view kMarkers[] = {
@@ -321,7 +322,6 @@ async::Task<wp_status_t> GrokProviderEngine::list_models_async(
         }
     }
 
-    static constexpr std::string_view kLocaleBody = R"({"locale":"en"})";
     auto modes_doc = co_await http_send_json_async(
         transport_.handle, "POST", "/rest/modes", default_headers(false), cookies_,
         std::string(kLocaleBody), true, nullptr, err
@@ -1136,6 +1136,13 @@ async::Task<wp_status_t> GrokProviderEngine::upload_project_attachment_async(
         err
     );
     if (rc != WP_OK) co_return rc;
+    if (auto doc = json::JsonDoc::parse(resp.text(), nullptr);
+        doc.has_value() && yyjson_is_obj(doc->root())) {
+        if (yyjson_val *file_obj = yyjson_obj_get(doc->root(), "file"); yyjson_is_obj(file_obj)) {
+            out_json = json::JsonDoc::stringify(file_obj);
+            co_return WP_OK;
+        }
+    }
     out_json.assign(resp.text());
     co_return WP_OK;
 }
@@ -1254,8 +1261,17 @@ async::Task<wp_status_t> GrokProviderEngine::download_resource_async(
 async::Task<wp_status_t> GrokProviderEngine::verify_account_async(std::string &out_json, wp_error_t *err) {
     HttpRespGuard resp;
     wp_status_t rc = co_await http_send_raw_async(
-        transport_.handle, "GET", "/rest/app-chat/models", default_headers(), cookies_, {}, true,
-        nullptr, resp, nullptr, err
+        transport_.handle,
+        "POST",
+        "/rest/modes",
+        default_headers(false),
+        cookies_,
+        std::string(kLocaleBody),
+        true,
+        nullptr,
+        resp,
+        nullptr,
+        err
     );
     if (rc != WP_OK) co_return rc;
     out_json.assign(resp.text());
