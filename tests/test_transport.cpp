@@ -608,7 +608,29 @@ void test_http_501_maps_to_unsupported() {
     );
     assert(st == WP_ERR_UNSUPPORTED_OPERATION);
     assert(err.http_status == 501);
+    assert(err.message_submitted == WP_TRISTATE_FALSE);
     wp_error_reset(&err);
+}
+
+void test_http_status_message_submitted_tristate() {
+    const std::uint32_t unsent[] = {400, 401, 403, 404, 405, 413, 422, 429, 501};
+    for (std::uint32_t code : unsent) {
+        wp_error_t err{};
+        wp_error_init(&err);
+        wp_status_t st = wp::core::transport::check_http_status(code, {}, "test", nullptr, &err);
+        assert(st != WP_OK);
+        assert(err.message_submitted == WP_TRISTATE_FALSE);
+        wp_error_reset(&err);
+    }
+    const std::uint32_t unknown[] = {302, 500, 503};
+    for (std::uint32_t code : unknown) {
+        wp_error_t err{};
+        wp_error_init(&err);
+        wp_status_t st = wp::core::transport::check_http_status(code, {}, "test", nullptr, &err);
+        assert(st != WP_OK);
+        assert(err.message_submitted == WP_TRISTATE_UNKNOWN);
+        wp_error_reset(&err);
+    }
 }
 
 }  // namespace
@@ -620,6 +642,7 @@ int main() {
     test_websocket_retry_after_and_lz4(srv);
     test_custom_transport_vtable();
     test_http_501_maps_to_unsupported();
+    test_http_status_message_submitted_tristate();
     std::cout << "All native HTTP/2, WebSocket, yyjson, lz4, and policy tests passed." << std::endl;
     return 0;
 }

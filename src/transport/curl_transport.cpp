@@ -148,6 +148,7 @@ struct TransferState {
     bool aborted_by_callback = false;
     wp_status_t policy_status = WP_OK;
     std::string policy_message;
+    wp_tristate_t policy_message_submitted = WP_TRISTATE_UNKNOWN;
     std::uint32_t status_code = 0;
     std::int64_t rate_limit_retry_ms = -1;
 
@@ -181,6 +182,7 @@ size_t header_callback(char *buffer, size_t size, size_t nitems, void *userdata)
                 ) != WP_OK) {
                 st->aborted_by_policy = true;
                 st->policy_status = local_err.status;
+                st->policy_message_submitted = local_err.message_submitted;
                 if (local_err.message) {
                     st->policy_message.assign(local_err.message, local_err.message_len);
                 }
@@ -200,6 +202,7 @@ size_t header_callback(char *buffer, size_t size, size_t nitems, void *userdata)
             if (rc != WP_OK) {
                 st->aborted_by_policy = true;
                 st->policy_status = rc;
+                st->policy_message_submitted = local_err.message_submitted;
                 if (local_err.message) {
                     st->policy_message.assign(local_err.message, local_err.message_len);
                 }
@@ -620,25 +623,14 @@ async::Task<wp_status_t> execute_curl_transfer_async(
         }
 
         if (st.aborted_by_policy) {
-            if (st.policy_status == WP_ERR_RATE_LIMITED) {
-                co_return set_error(
-                    err,
-                    WP_ERR_RATE_LIMITED,
-                    st.policy_message,
-                    st.provider_name,
-                    st.status_code,
-                    st.rate_limit_retry_ms,
-                    WP_TRISTATE_FALSE
-                );
-            }
             co_return set_error(
                 err,
                 st.policy_status,
                 st.policy_message,
                 st.provider_name,
                 st.status_code,
-                -1,
-                st.policy_status == WP_ERR_PROMPT_TOO_LONG ? WP_TRISTATE_FALSE : WP_TRISTATE_UNKNOWN
+                st.policy_status == WP_ERR_RATE_LIMITED ? st.rate_limit_retry_ms : -1,
+                st.policy_message_submitted
             );
         }
 

@@ -529,7 +529,9 @@ wp_status_t check_http_status(
             WP_ERR_ACCOUNT_PAUSED,
             "Provider session expired or redirected; verify the account",
             provider_name,
-            status_code
+            status_code,
+            -1,
+            status_code == 401 ? WP_TRISTATE_FALSE : WP_TRISTATE_UNKNOWN
         );
     }
     if (status_code == 403) {
@@ -538,7 +540,9 @@ wp_status_t check_http_status(
             WP_ERR_PROVIDER,
             "Provider denied access (HTTP 403); the request was not retried",
             provider_name,
-            status_code
+            status_code,
+            -1,
+            WP_TRISTATE_FALSE
         );
     }
     if (status_code == 404) {
@@ -547,7 +551,9 @@ wp_status_t check_http_status(
             WP_ERR_REMOTE_NOT_FOUND,
             "Remote record was not found",
             provider_name,
-            status_code
+            status_code,
+            -1,
+            WP_TRISTATE_FALSE
         );
     }
     if (status_code == 501) {
@@ -591,7 +597,11 @@ wp_status_t check_http_status(
         );
     }
     std::string msg = "Provider request failed (HTTP " + std::to_string(status_code) + ")";
-    return set_error(err, WP_ERR_PROVIDER, msg, provider_name, status_code);
+    wp_tristate_t submitted =
+        (status_code == 400 || status_code == 405 || status_code == 422)
+            ? WP_TRISTATE_FALSE
+            : WP_TRISTATE_UNKNOWN;
+    return set_error(err, WP_ERR_PROVIDER, msg, provider_name, status_code, -1, submitted);
 }
 
 wp_status_t check_declared_content_length(
