@@ -4,6 +4,16 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.3] - 2026-12-30
+
+### Fixed
+
+- Preserved `message_submitted` (`WP_TRISTATE_FALSE` / `WP_TRISTATE_UNKNOWN`) across `check_http_status` (`400`, `401`, `403`, `404`, `405`, `413`, `422`, `429`, `501` → `WP_TRISTATE_FALSE`; `302`, `500`, `503` → `WP_TRISTATE_UNKNOWN`) and propagated `st.policy_message_submitted` through both policy-abort branches in `curl_transport.cpp` (consolidating the duplicated `set_error` call).
+- Updated `GrokProviderEngine::verify_account_async` to call `POST /rest/modes` (`{"locale":"en"}`) instead of the removed `GET /rest/app-chat/models` endpoint (404), and shared the `kLocaleBody` constant between `list_models_async` and `verify_account_async`.
+- Unwrapped Grok `/rest/workspaces/{id}/files/upload` responses from `{"file": {...}}` in `upload_project_attachment_async` so all language bindings receive consistent flat attachment JSON (`id`/`assetId`, `name`, `mimeType`).
+- Capped ChatGPT `list_chats_async` and `list_project_chats_async` page limits at `50` to avoid live `HTTP 422` rejections when callers request `limit=100`.
+- Added offline regression tests covering HTTP `message_submitted` tristate classification (`tests/test_transport.cpp`), Grok `verify_account()`, Grok `upload_attachment` unwrapping, and ChatGPT `list_chats` limit clamping (`tests/test_providers.cpp`).
+
 ## [3.3.2] - 2026-12-27
 
 ### Fixed
