@@ -297,6 +297,7 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
             return {200, "application/json", R"({"status":"success"})"};
         }
         if (req.method == "GET" && req.path.starts_with("/backend-api/gizmos/proj-1/conversations")) {
+            assert(req.path.find("limit=100") == std::string::npos);
             return {200, "application/json", R"({"items":[{"id":"gpt-c1","title":"Proj Chat"}]})"};
         }
         if (req.method == "POST" && req.path == "/backend-api/ecosystem/call_mcp") {
@@ -436,7 +437,7 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(cli.audio().limits_json().value().find("\"limit_kinds\"") != std::string::npos);
     assert(cli.verify_account().value().find("tok-gpt") != std::string::npos);
     assert(cli.chats().prepare("gpt-c1").value().find("gpt-c1") != std::string::npos);
-    assert(cli.projects().list_chats("proj-1").value().find("Proj Chat") != std::string::npos);
+    assert(cli.projects().list_chats("proj-1", 100).value().find("Proj Chat") != std::string::npos);
     assert(cli.projects().options().value().find("instructions") != std::string::npos);
 
     // Typed blocking ask() via OperationEngine
@@ -1027,6 +1028,13 @@ void test_grok_provider(const wp::Runtime &rt) {
             assert(req.body.find("customPersonality") != std::string::npos);
             return {200, "application/json", R"({"workspaceId":"ws-1","name":"Renamed Grok WS","customPersonality":"Be brief"})"};
         }
+        if (req.method == "POST" && req.path == "/rest/workspaces/ws-1/files/upload") {
+            return {
+                200,
+                "application/json",
+                R"({"file":{"path":"/notes.txt","name":"notes.txt","mimeType":"text/plain","assetId":"ast-1"}})"
+            };
+        }
         if (req.method == "POST" && req.path == "/rest/app-chat/conversations/new") {
             std::lock_guard<std::mutex> lk(mode_mu);
             if (stream_mode == "rate_limit") {
@@ -1074,7 +1082,23 @@ void test_grok_provider(const wp::Runtime &rt) {
     assert(!cli.has_capability(WP_CAP_CHAT_BRANCH));
     assert(cli.open().has_value());
 
+    assert(cli.verify_account().value().find("defaultModeId") != std::string::npos);
     assert(cli.models().list_json(false).value().find("grok-3") != std::string::npos);
+    {
+        const std::string g_att = "grok-att";
+        auto uploaded = cli.projects()
+                            .upload_attachment(
+                                "ws-1",
+                                "notes.txt",
+                                "text/plain",
+                                std::span<const std::uint8_t>(
+                                    reinterpret_cast<const std::uint8_t *>(g_att.data()), g_att.size()
+                                )
+                            )
+                            .value();
+        assert(uploaded.find("\"assetId\":\"ast-1\"") != std::string::npos);
+        assert(uploaded.find("\"file\":") == std::string::npos);
+    }
     assert(cli.chats().list_page().value().raw_json.find("grk-1") != std::string::npos);
     assert(cli.chats().get("grk-1").value().raw_json().find("Grok Chat") != std::string::npos);
     assert(cli.chats().rename("grk-1", "Renamed Grok").has_value());

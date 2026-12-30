@@ -449,7 +449,7 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_chats_async(
     std::string &out_json,
     wp_error_t *err
 ) {
-    std::uint32_t lim = limit == 0 ? 50u : limit;
+    std::uint32_t lim = limit == 0 ? 50u : std::min(limit, 50u);
     std::string offset = cursor.empty() ? "0" : std::move(cursor);
     std::string path =
         "/backend-api/conversations?offset=" + url_encode(offset) +
@@ -1978,9 +1978,10 @@ async::Task<wp_status_t> ChatGPTProviderEngine::list_project_chats_async(
     std::string &out_json,
     wp_error_t *err
 ) {
+    std::uint32_t lim = limit == 0 ? 50u : std::min(limit, 50u);
     std::string path = "/backend-api/gizmos/" + url_encode(project_id) + "/conversations?cursor=" +
                        url_encode(cursor) + "&limit=" +
-                       std::to_string(limit > 0 ? limit : 50u);
+                       std::to_string(lim);
     HttpRespGuard resp;
     wp_status_t rc = co_await http_send_raw_async(
         transport_.handle, "GET", std::move(path), auth_headers(), cookies_, {}, true, nullptr, resp, nullptr,
