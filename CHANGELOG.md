@@ -4,6 +4,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Fixed
+
+- Flatten nested `gizmo.memory_scope` and `gizmo.gizmo.memory_scope` fields to top-level `memory_scope` in `normalize_page_json(..., is_projects=true)` (`src/providers/common.cpp`), so project-list responses preserve `project_only` / `global` memory scope consistently across all bindings.
+- Update the ChatGPT `snorlax/sidebar` mock in `tests/test_providers.cpp` to verify nested `gizmo.gizmo.memory_scope` flattening.
+
 ## [3.3.3] - 2026-12-30
 
 ### Fixed

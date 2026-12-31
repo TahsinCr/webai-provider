@@ -784,6 +784,12 @@ std::string normalize_page_json(std::string_view raw, bool is_projects) {
                 );
                 if (!pid.empty()) jb.obj_add_str(obj, "project_id", pid);
             }
+            if (is_projects && !yyjson_obj_get(entry, "memory_scope")) {
+                std::string_view ms;
+                if (g2) ms = pick_obj_str(g2, {"memory_scope"});
+                if (ms.empty() && g1) ms = pick_obj_str(g1, {"memory_scope"});
+                if (!ms.empty()) jb.obj_add_str(obj, "memory_scope", ms);
+            }
             jb.arr_append(out_items, obj);
         }
     }

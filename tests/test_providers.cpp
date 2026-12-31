@@ -243,7 +243,7 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
             return {200, "application/json", R"({"success":true})"};
         }
         if (req.method == "GET" && req.path.starts_with("/backend-api/gizmos/snorlax/sidebar")) {
-            return {200, "application/json", R"({"items":[{"id":"proj-1","title":"Workspace"}]})"};
+            return {200, "application/json", R"({"items":[{"gizmo":{"gizmo":{"id":"proj-1","display":{"name":"Workspace"},"memory_scope":"project_only"}}}]})"};
         }
         if (req.method == "POST" && req.path == "/backend-api/projects") {
             if (req.body.find("\"name\":\"Private Project\"") != std::string::npos) {
@@ -404,7 +404,10 @@ void test_chatgpt_provider(const wp::Runtime &rt) {
     assert(cli.chats().rename("gpt-c1", "Renamed").has_value());
     assert(cli.chats().remove("gpt-c1").has_value());
     assert(cli.chats().branch("gpt-c1", "msg-99").value().raw_json().find("msg-99") != std::string::npos);
-    assert(cli.projects().list_page().value().raw_json.find("proj-1") != std::string::npos);
+    const std::string proj_page_raw = cli.projects().list_page().value().raw_json;
+    assert(proj_page_raw.find("\"id\":\"proj-1\"") != std::string::npos);
+    assert(proj_page_raw.find("\"name\":\"Workspace\"") != std::string::npos);
+    assert(proj_page_raw.find("\"memory_scope\":\"project_only\"") != std::string::npos);
     assert(cli.projects().create("Created Project", "Be concise").value().id() == "proj-new");
     assert(cli.projects().create("Private Project", "Secret", false).value().id() == "proj-priv");
     assert(cli.projects().get("proj-new").value().name() == "Created Project");
