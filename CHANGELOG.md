@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.4] - 2026-12-31
+
 ### Fixed
 
 - Flatten nested `gizmo.memory_scope` and `gizmo.gizmo.memory_scope` fields to top-level `memory_scope` in `normalize_page_json(..., is_projects=true)` (`src/providers/common.cpp`), so project-list responses preserve `project_only` / `global` memory scope consistently across all bindings.
