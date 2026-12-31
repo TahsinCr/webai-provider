@@ -127,6 +127,16 @@ public:
         uint8_t *out_eof,
         wp_error_t *err
     );
+    wp_status_t wait_events(
+        uint64_t from_seq,
+        uint32_t max_events,
+        int64_t timeout_ms,
+        wp_cancel_token_t *waiter_cancel,
+        wp_owned_str_t *out_events_json,
+        uint64_t *out_next_seq,
+        uint8_t *out_eof,
+        wp_error_t *err
+    );
     wp_status_t ack_events(uint64_t observer_id, uint64_t acked_seq);
 
     wp_status_t wait_stage(

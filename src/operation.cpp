@@ -771,6 +771,103 @@ wp_status_t OperationEngine::poll_events(
     return WP_OK;
 }
 
+wp_status_t OperationEngine::wait_events(
+    uint64_t from_seq,
+    uint32_t max_events,
+    int64_t timeout_ms,
+    wp_cancel_token_t *waiter_cancel,
+    wp_owned_str_t *out_events_json,
+    uint64_t *out_next_seq,
+    uint8_t *out_eof,
+    wp_error_t *err
+) {
+    if (out_events_json == nullptr) {
+        return set_error(err, WP_ERR_INVALID_ARG, "out_events_json must not be null");
+    }
+    wp_owned_str_free(out_events_json);
+    if (out_next_seq != nullptr) *out_next_seq = from_seq;
+    if (out_eof != nullptr) *out_eof = 0;
+
+    if (waiter_cancel != nullptr && wp_cancel_token_is_cancelled(waiter_cancel) != 0) {
+        return set_error(err, WP_ERR_CANCELLED, "Event waiter cancelled");
+    }
+
+    uint64_t waiter_sub = 0;
+    struct WaiterSubGuard {
+        std::shared_ptr<concurrency::CancelTokenState> token;
+        uint64_t id = 0;
+        ~WaiterSubGuard() {
+            if (token && id != 0) token->unsubscribe(id);
+        }
+    } sub_guard;
+
+    if (waiter_cancel != nullptr && waiter_cancel->state) {
+        sub_guard.token = waiter_cancel->state;
+        std::weak_ptr<OperationEngine> weak = weak_from_this();
+        waiter_sub = sub_guard.token->subscribe([weak]() {
+            if (auto self = weak.lock()) {
+                std::lock_guard<std::mutex> lock(self->mu_);
+                self->cv_.notify_all();
+            }
+        });
+        sub_guard.id = waiter_sub;
+    }
+
+    std::vector<StoredStreamEvent> batch;
+    uint64_t next_seq = from_seq;
+    bool eof = false;
+    bool cancelled = false;
+
+    {
+        std::unique_lock<std::mutex> lock(mu_);
+        const size_t cap = (max_events == 0) ? 256u : static_cast<size_t>(max_events);
+        auto has_data_or_done = [&]() {
+            const uint64_t latest = next_seq_ - 1;
+            return latest > from_seq ||
+                   is_terminal_op_state(state_) ||
+                   (sub_guard.token && sub_guard.token->is_cancelled());
+        };
+
+        if (!has_data_or_done() && timeout_ms != 0) {
+            if (timeout_ms < 0) {
+                cv_.wait(lock, has_data_or_done);
+            } else {
+                const auto deadline =
+                    std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+                cv_.wait_until(lock, deadline, has_data_or_done);
+            }
+        }
+
+        for (const auto &ev : events_) {
+            if (ev.seq > from_seq) {
+                batch.push_back(ev);
+                next_seq = ev.seq;
+                if (batch.size() >= cap) break;
+            }
+        }
+        const uint64_t latest = next_seq_ - 1;
+        eof = is_terminal_op_state(state_) && (next_seq >= latest);
+        cancelled = sub_guard.token && sub_guard.token->is_cancelled() && batch.empty() && !eof;
+    }
+
+    if (cancelled) {
+        return set_error(err, WP_ERR_CANCELLED, "Event waiter cancelled");
+    }
+
+    json::JsonBuilder jb;
+    write_events_array_json(batch, jb);
+    auto dumped = jb.dump();
+    if (!dumped) {
+        return set_error(err, WP_ERR_OUT_OF_MEMORY, "Failed to serialize operation events");
+    }
+    wp_status_t rc = Allocator::system().make_owned_str(*dumped, out_events_json, err);
+    if (rc != WP_OK) return rc;
+
+    if (out_next_seq != nullptr) *out_next_seq = next_seq;
+    if (out_eof != nullptr) *out_eof = eof ? 1 : 0;
+    return WP_OK;
+}
+
 wp_status_t OperationEngine::ack_events(uint64_t observer_id, uint64_t acked_seq) {
     std::shared_ptr<transport::BackpressureController> bp_to_resume;
     bool paused_now = false;
@@ -1382,6 +1479,25 @@ wp_status_t wp_operation_poll_events(
     }
     return op->engine->poll_events(
         from_seq, max_events, out_events_json, out_next_seq, out_eof, err
+    );
+}
+
+wp_status_t wp_operation_wait_events(
+    wp_operation_t *op,
+    uint64_t from_seq,
+    uint32_t max_events,
+    int64_t timeout_ms,
+    wp_cancel_token_t *waiter_cancel,
+    wp_owned_str_t *out_events_json,
+    uint64_t *out_next_seq,
+    uint8_t *out_eof,
+    wp_error_t *err
+) {
+    if (op == nullptr || !op->engine) {
+        return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Invalid operation handle");
+    }
+    return op->engine->wait_events(
+        from_seq, max_events, timeout_ms, waiter_cancel, out_events_json, out_next_seq, out_eof, err
     );
 }
 

@@ -967,6 +967,17 @@ extern "C" {
         out_eof: *mut u8,
         err: *mut wp_error_t,
     ) -> wp_status_t;
+    pub fn wp_operation_wait_events(
+        op: *mut wp_operation_t,
+        from_seq: u64,
+        max_events: u32,
+        timeout_ms: i64,
+        waiter_cancel: *mut wp_cancel_token_t,
+        out_events_json: *mut wp_owned_str_t,
+        out_next_seq: *mut u64,
+        out_eof: *mut u8,
+        err: *mut wp_error_t,
+    ) -> wp_status_t;
     pub fn wp_operation_ack_events(
         op: *mut wp_operation_t,
         observer_id: u64,

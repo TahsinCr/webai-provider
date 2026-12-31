@@ -113,6 +113,18 @@ WP_API wp_status_t wp_operation_poll_events(
     wp_error_t *err
 );
 
+WP_API wp_status_t wp_operation_wait_events(
+    wp_operation_t *op,
+    uint64_t from_seq,
+    uint32_t max_events,
+    int64_t timeout_ms,
+    struct wp_cancel_token *waiter_cancel,
+    wp_owned_str_t *out_events_json,
+    uint64_t *out_next_seq,
+    uint8_t *out_eof,
+    wp_error_t *err
+);
+
 WP_API wp_status_t wp_operation_ack_events(
     wp_operation_t *op,
     uint64_t observer_id,

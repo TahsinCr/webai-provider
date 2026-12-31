@@ -292,6 +292,64 @@ void test_snapshot_response_and_midflight_destroy() {
     wp_error_reset(&err);
 }
 
+void test_wait_events_wakes_immediately_and_honors_cancel() {
+    wp_error_t err{};
+    wp_error_init(&err);
+
+    wp_chat_send_options_t sopts{};
+    wp_chat_send_options_init(&sopts);
+    sopts.prompt = sv("wait events");
+
+    wp_operation_t *op = nullptr;
+    assert(wp_operation_create(nullptr, &sopts, nullptr, &op, &err) == WP_OK);
+    assert(wp_operation_start(op, nullptr, &err) == WP_OK);
+
+    std::thread producer([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        wp_stream_event_t ev{};
+        ev.struct_size = sizeof(ev);
+        ev.kind = WP_EVENT_OUTPUT_DELTA;
+        ev.text = sv("wake");
+        wp_error_t perr{};
+        wp_error_init(&perr);
+        assert(wp_operation_push_event(op, &ev, nullptr, &perr) == WP_OK);
+        wp_error_reset(&perr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        wp_operation_finish(op, WP_OK, nullptr, nullptr);
+    });
+
+    wp_owned_str_t batch{};
+    uint64_t next = 0;
+    uint8_t eof = 0;
+    assert(wp_operation_wait_events(op, 0, 16, 2000, nullptr, &batch, &next, &eof, &err) == WP_OK);
+    assert(next == 1);
+    assert(std::string_view(batch.data, batch.len).find("wake") != std::string_view::npos);
+    wp_owned_str_free(&batch);
+
+    // Next wait returns EOF immediately once producer calls finish().
+    assert(wp_operation_wait_events(op, next, 16, 2000, nullptr, &batch, &next, &eof, &err) == WP_OK);
+    assert(eof == 1);
+    wp_owned_str_free(&batch);
+    producer.join();
+
+    // Cancelled waiter on open operation returns WP_ERR_CANCELLED without cancelling op.
+    wp_operation_destroy(op);
+    assert(wp_operation_create(nullptr, &sopts, nullptr, &op, &err) == WP_OK);
+    assert(wp_operation_start(op, nullptr, &err) == WP_OK);
+    wp_cancel_token_t *wcancel = nullptr;
+    assert(wp_cancel_token_create(nullptr, &wcancel, &err) == WP_OK);
+    std::thread wc([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        wp_cancel_token_cancel(wcancel);
+    });
+    assert(wp_operation_wait_events(op, 0, 16, 2000, wcancel, &batch, &next, &eof, &err) == WP_ERR_CANCELLED);
+    assert(wp_operation_state(op) == WP_OP_SENDING);
+    wc.join();
+    wp_cancel_token_destroy(wcancel);
+    wp_operation_destroy(op);
+    wp_error_reset(&err);
+}
+
 }  // namespace
 
 int main() {
@@ -299,6 +357,7 @@ int main() {
     test_observers_replay_and_backpressure();
     test_wait_stage_isolation_and_reentrant_notify();
     test_snapshot_response_and_midflight_destroy();
+    test_wait_events_wakes_immediately_and_honors_cancel();
     std::cout << "All OperationEngine tests passed.\n";
     return 0;
 }

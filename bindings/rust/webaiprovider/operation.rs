@@ -123,6 +123,41 @@ impl OperationHandle {
         Ok((events, next_seq, eof != 0))
     }
 
+    fn wait_events(
+        &self,
+        from_seq: u64,
+        max_events: u32,
+        timeout_ms: i64,
+        waiter_cancel: Option<&CancelToken>,
+    ) -> Result<(Vec<StreamEvent>, u64, bool)> {
+        let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
+        let mut next_seq: u64 = from_seq;
+        let mut eof: u8 = 0;
+        let mut err = ErrorGuard::new();
+        let rc = unsafe {
+            sys::wp_operation_wait_events(
+                self.0.raw,
+                from_seq,
+                max_events,
+                timeout_ms,
+                waiter_cancel
+                    .map(|c| c.raw())
+                    .unwrap_or(std::ptr::null_mut()),
+                &mut out,
+                &mut next_seq,
+                &mut eof,
+                err.as_mut_ptr(),
+            )
+        };
+        if rc != sys::WP_OK {
+            unsafe { sys::wp_owned_str_free(&mut out) };
+            return Err(err.into_error(rc));
+        }
+        let raw_json = owned_str_to_string(out);
+        let events = parse_events_json(&raw_json);
+        Ok((events, next_seq, eof != 0))
+    }
+
     fn snapshot_response(&self) -> Result<Response> {
         let mut out = unsafe { MaybeUninit::<sys::wp_owned_str_t>::zeroed().assume_init() };
         let mut err = ErrorGuard::new();
@@ -251,6 +286,17 @@ impl MessageOperation {
         max_events: u32,
     ) -> Result<(Vec<StreamEvent>, u64, bool)> {
         self.handle.poll_events(from_seq, max_events)
+    }
+
+    pub fn wait_events(
+        &self,
+        from_seq: u64,
+        max_events: u32,
+        timeout_ms: i64,
+        waiter_cancel: Option<&CancelToken>,
+    ) -> Result<(Vec<StreamEvent>, u64, bool)> {
+        self.handle
+            .wait_events(from_seq, max_events, timeout_ms, waiter_cancel)
     }
 
     pub fn ack_events(&self, observer_id: u64, seq: u64) -> Result<()> {

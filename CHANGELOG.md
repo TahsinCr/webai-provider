@@ -4,6 +4,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- Added blocking condition-variable-backed `wp_operation_wait_events()` (`include/webaiprovider/operation.h`, `src/operation.cpp`) and Rust `Operation::wait_events()` (`bindings/rust/webaiprovider/operation.rs`) with timeout and isolated waiter cancel-token support so streaming consumers wake immediately instead of polling with `sleep`.
+
 ## [3.3.4] - 2026-12-31
 
 ### Fixed
