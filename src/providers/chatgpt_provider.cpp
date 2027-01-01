@@ -1967,6 +1967,17 @@ async::Task<wp_status_t> ChatGPTProviderEngine::verify_account_async(std::string
         resp, nullptr, err
     );
     if (rc != WP_OK) co_return rc;
+    auto doc = json::JsonDoc::parse(resp.text());
+    auto token = doc.has_value() ? json::JsonDoc::as_str(doc->ptr("/accessToken")) : std::nullopt;
+    if (!token.has_value() || token->empty()) {
+        co_return set_error(
+            err, WP_ERR_ACCOUNT_PAUSED, "ChatGPT session could not be verified", "chatgpt"
+        );
+    }
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        access_token_.assign(*token);
+    }
     out_json.assign(resp.text());
     co_return WP_OK;
 }

@@ -178,6 +178,33 @@ bool contains_ci(std::string_view hay, std::string_view needle) noexcept {
     return false;
 }
 
+bool extends_utterance_ci(std::string_view prev, std::string_view next) noexcept {
+    auto strip_tail = [](std::string_view s) {
+        while (!s.empty()) {
+            unsigned char c = static_cast<unsigned char>(s.back());
+            if (std::isspace(c) || c == ',' || c == '.' || c == '!' || c == '?') {
+                s.remove_suffix(1);
+            } else {
+                break;
+            }
+        }
+        return s;
+    };
+    prev = strip_tail(prev);
+    next = strip_tail(next);
+    if (prev.empty() || next.size() < prev.size()) return false;
+    for (std::size_t i = 0; i < prev.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(prev[i])) !=
+            std::tolower(static_cast<unsigned char>(next[i]))) {
+            return false;
+        }
+    }
+    return next.size() == prev.size() ||
+           std::isspace(static_cast<unsigned char>(next[prev.size()])) ||
+           next[prev.size()] == ',' || next[prev.size()] == '.' ||
+           next[prev.size()] == '!' || next[prev.size()] == '?';
+}
+
 std::string build_result_json(
     std::string_view provider,
     std::string_view text,
@@ -1020,7 +1047,13 @@ private:
             {
                 std::lock_guard<std::mutex> lk(state_mu_);
                 if (!t.empty()) {
-                    finalized_.push_back(t);
+                    if (utterance_active_ && !finalized_.empty() &&
+                        extends_utterance_ci(finalized_.back(), t)) {
+                        finalized_.back() = t;
+                    } else {
+                        finalized_.push_back(t);
+                        utterance_active_ = true;
+                    }
                     interim_.clear();
                 }
                 cur = current_text_locked();
@@ -1034,10 +1067,16 @@ private:
             {
                 std::lock_guard<std::mutex> lk(state_mu_);
                 if (!interim_.empty()) {
-                    finalized_.push_back(interim_);
+                    if (utterance_active_ && !finalized_.empty() &&
+                        extends_utterance_ci(finalized_.back(), interim_)) {
+                        finalized_.back() = interim_;
+                    } else {
+                        finalized_.push_back(interim_);
+                    }
                     interim_.clear();
                     committed = true;
                 }
+                utterance_active_ = false;
                 cur = current_text_locked();
             }
             if (committed) {
@@ -1079,6 +1118,7 @@ private:
 
     std::vector<std::string> finalized_;
     std::string interim_;
+    bool utterance_active_ = false;
 };
 
 // -----------------------------------------------------------------------------
@@ -1245,10 +1285,18 @@ private:
                 if (!is_final) {
                     interim_ = txt;
                 } else if (!speech_final) {
-                    chunk_ = join_trimmed(chunk_, txt);
+                    if (!chunk_.empty() && extends_utterance_ci(chunk_, txt)) {
+                        chunk_ = txt;
+                    } else {
+                        chunk_ = join_trimmed(chunk_, txt);
+                    }
                     interim_.clear();
                 } else {
-                    finalized_ = join_trimmed(finalized_, chunk_, txt);
+                    if (!chunk_.empty() && extends_utterance_ci(chunk_, txt)) {
+                        finalized_ = join_trimmed(finalized_, txt);
+                    } else {
+                        finalized_ = join_trimmed(finalized_, chunk_, txt);
+                    }
                     chunk_.clear();
                     interim_.clear();
                     ev_kind = WP_TRANSCRIBE_FINAL;
@@ -1832,6 +1880,7 @@ private:
     std::atomic<bool> uplink_end_queued_{false};
     std::vector<std::string> finalized_;
     std::string interim_;
+    bool utterance_active_ = false;
 };
 
 // Outer sync adapter holding a Shared reactor exclusively for blocking wp_audio_open_stream users

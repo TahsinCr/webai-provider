@@ -260,7 +260,10 @@ async::Task<wp_status_t> raw_ws_handshake_async(
     std::string_view status_line =
         (line_end == std::string_view::npos) ? hdr_sv : hdr_sv.substr(0, line_end);
     if (status_line.find(" 101 ") == std::string_view::npos && !status_line.ends_with(" 101")) {
-        co_return wp::core::set_error(err, WP_ERR_STREAM, "WebSocket upgrade rejected by peer");
+        co_return wp::core::set_error(
+            err, WP_ERR_STREAM,
+            "WebSocket upgrade rejected by peer (" + std::string(status_line) + ")"
+        );
     }
 
     bool accept_ok = false;
@@ -558,6 +561,16 @@ async::Task<wp_status_t> ws_connect_async(
         curl_easy_setopt(easy, CURLOPT_CONNECT_ONLY, 2L);
     }
 
+    // RFC 6455 upgrades run over a dedicated HTTP/1.1 connection. Forcing HTTP/1.1 and a fresh
+    // socket prevents libcurl (notably older builds with nghttp2 and without native WebSocket
+    // support) from negotiating ALPN h2 or reusing a pooled HTTP/2 connection from the shared
+    // CURLM reactor — which otherwise causes curl_easy_send() to dispatch into http2_send()
+    // with a null stream and crash with SIGSEGV. Note: do NOT set CURLOPT_FORBID_REUSE here;
+    // libcurl requires the connect-only connection to remain in the handle cache for
+    // curl_easy_send()/curl_easy_recv().
+    curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
+    curl_easy_setopt(easy, CURLOPT_FRESH_CONNECT, 1L);
+
     curl_easy_setopt(easy, CURLOPT_URL, url_str.c_str());
     curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(cfg.connect_timeout_ms));
@@ -594,11 +607,17 @@ async::Task<wp_status_t> ws_connect_async(
     if (resolve_slist != nullptr) curl_slist_free_all(resolve_slist);
 
     if (rc != CURLE_OK) {
+        long http_code = 0;
+        (void)curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &http_code);
         curl_easy_cleanup(easy);
         if (cancel && cancel->is_cancelled()) {
             co_return wp::core::set_error(err, WP_ERR_CANCELLED, "WebSocket handshake cancelled");
         }
-        co_return wp::core::set_error(err, WP_ERR_STREAM, curl_easy_strerror(rc));
+        std::string msg = curl_easy_strerror(rc);
+        if (http_code > 0) {
+            msg += " (HTTP " + std::to_string(http_code) + ")";
+        }
+        co_return wp::core::set_error(err, WP_ERR_STREAM, msg);
     }
 
     std::vector<uint8_t> initial_rx;

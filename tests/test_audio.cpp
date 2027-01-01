@@ -598,6 +598,56 @@ void test_client_audio_limits_parity_and_grok_speech_final() {
     assert(gsess->finish(gres, &err) == WP_OK);
     assert(gres.find("first part second part") != std::string::npos);
     wp_error_reset(&err);
+
+    // Grok duplicate is_final=true + speech_final=true with identical/cumulative text
+    // must not duplicate the utterance.
+    LoopbackWsServer grok_dup_srv([](int fd, const std::string &req) {
+        upgrade_ws(fd, req);
+        send_ws_text(fd, R"({"type":"transcript.created"})");
+        send_ws_text(fd, R"({"type":"transcript.partial","text":"Hello world, audio test","is_final":true,"speech_final":false})");
+        send_ws_text(fd, R"({"type":"transcript.partial","text":"Hello world, audio test","is_final":true,"speech_final":true})");
+        send_ws_text(fd, R"({"type":"transcript.done","text":""})");
+        uint8_t op = 0;
+        std::string msg;
+        while (read_client_ws_frame(fd, op, msg)) {
+            if (op == 8 || msg.find("audio.done") != std::string::npos) break;
+        }
+    });
+    gauth.origin = grok_dup_srv.origin();
+    auto gsess2 = create_speech_session(gauth, &acfg, nullptr, nullptr, nullptr, &err);
+    assert(gsess2 != nullptr);
+    std::string gres2;
+    assert(gsess2->finish(gres2, &err) == WP_OK);
+    assert(gres2.find("\"text\":\"Hello world, audio test\"") != std::string::npos);
+    wp_error_reset(&err);
+
+    // Claude progressive TranscriptText revisions within one utterance replace the prior prefix,
+    // while a new utterance after TranscriptEndpoint appends cleanly.
+    LoopbackWsServer claude_prog_srv([](int fd, const std::string &req) {
+        upgrade_ws(fd, req);
+        send_ws_text(fd, R"({"type":"TranscriptText","text":"Hello"})");
+        send_ws_text(fd, R"({"type":"TranscriptText","text":"Hello World,"})");
+        send_ws_text(fd, R"({"type":"TranscriptText","text":"Hello World, audio test."})");
+        send_ws_text(fd, R"({"type":"TranscriptEndpoint"})");
+        send_ws_text(fd, R"({"type":"TranscriptText","text":"Second line."})");
+        send_ws_text(fd, R"({"type":"TranscriptStreamEnd","outcome":"completed"})");
+        uint8_t op = 0;
+        std::string msg;
+        while (read_client_ws_frame(fd, op, msg)) {
+            if (op == 8 || msg.find("CloseStream") != std::string::npos) break;
+        }
+    });
+    SpeechAuthContext cauth{};
+    cauth.provider = WP_PROVIDER_CLAUDE;
+    cauth.origin = claude_prog_srv.origin();
+    wp_transport_config_init(&cauth.transport_cfg);
+    cauth.transport_cfg.allow_private_ips = 1;
+    auto csess = create_speech_session(cauth, &acfg, nullptr, nullptr, nullptr, &err);
+    assert(csess != nullptr);
+    std::string cres;
+    assert(csess->finish(cres, &err) == WP_OK);
+    assert(cres.find("\"text\":\"Hello World, audio test. Second line.\"") != std::string::npos);
+    wp_error_reset(&err);
 }
 
 void test_gemini_uplink_batching_cap() {
