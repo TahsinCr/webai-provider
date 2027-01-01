@@ -621,15 +621,23 @@ void test_client_audio_limits_parity_and_grok_speech_final() {
     assert(gres2.find("\"text\":\"Hello world, audio test\"") != std::string::npos);
     wp_error_reset(&err);
 
-    // Claude progressive TranscriptText revisions within one utterance replace the prior prefix,
-    // while a new utterance after TranscriptEndpoint appends cleanly.
+    // Claude progressive TranscriptText revisions within one utterance replace the prior prefix
+    // (including UTF-8 Turkish/Cyrillic case changes), while non-prefix words and a new utterance
+    // after TranscriptEndpoint append cleanly.
     LoopbackWsServer claude_prog_srv([](int fd, const std::string &req) {
         upgrade_ws(fd, req);
         send_ws_text(fd, R"({"type":"TranscriptText","text":"Hello"})");
         send_ws_text(fd, R"({"type":"TranscriptText","text":"Hello World,"})");
         send_ws_text(fd, R"({"type":"TranscriptText","text":"Hello World, audio test."})");
         send_ws_text(fd, R"({"type":"TranscriptEndpoint"})");
-        send_ws_text(fd, R"({"type":"TranscriptText","text":"Second line."})");
+        send_ws_text(fd, "{\"type\":\"TranscriptText\",\"text\":\"istanbul \\u015fehrinde\"}");
+        send_ws_text(fd, "{\"type\":\"TranscriptText\",\"text\":\"\\u0130stanbul \\u015fehrinde, g\\u00fczel.\"}");
+        send_ws_text(fd, R"({"type":"TranscriptEndpoint"})");
+        send_ws_text(fd, "{\"type\":\"TranscriptText\",\"text\":\"\\u043f\\u0440\\u0438\\u0432\\u0435\\u0442\"}");
+        send_ws_text(fd, "{\"type\":\"TranscriptText\",\"text\":\"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442, \\u043c\\u0438\\u0440!\"}");
+        send_ws_text(fd, R"({"type":"TranscriptEndpoint"})");
+        send_ws_text(fd, R"({"type":"TranscriptText","text":"car"})");
+        send_ws_text(fd, R"({"type":"TranscriptText","text":"carpet"})");
         send_ws_text(fd, R"({"type":"TranscriptStreamEnd","outcome":"completed"})");
         uint8_t op = 0;
         std::string msg;
@@ -646,7 +654,12 @@ void test_client_audio_limits_parity_and_grok_speech_final() {
     assert(csess != nullptr);
     std::string cres;
     assert(csess->finish(cres, &err) == WP_OK);
-    assert(cres.find("\"text\":\"Hello World, audio test. Second line.\"") != std::string::npos);
+    const std::string expected_claude =
+        "\"text\":\"Hello World, audio test. "
+        "\xC4\xB0stanbul \xC5\x9F" "ehrinde, g\xC3\xBCzel. "
+        "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82, \xD0\xBC\xD0\xB8\xD1\x80! "
+        "car carpet\"";
+    assert(cres.find(expected_claude) != std::string::npos);
     wp_error_reset(&err);
 }
 

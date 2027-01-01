@@ -10,7 +10,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 - Force HTTP/1.1 (`CURLOPT_HTTP_VERSION = CURL_HTTP_VERSION_1_1`) and a fresh connection (`CURLOPT_FRESH_CONNECT = 1L`) for WebSocket handles in `src/transport/curl_websocket.cpp`, fixing a `SIGSEGV` crash inside `http2_send` when older `libcurl` builds with `nghttp2` and without native WebSocket support (e.g. `manylinux_2_28` `libcurl 7.61.1`) negotiate ALPN `h2` or reuse pooled HTTP/2 sockets on `CURLOPT_CONNECT_ONLY = 1L` handles; also include the HTTP status code on handshake errors.
 - Require a non-empty `accessToken` and refresh `access_token_` in `ChatGPTProviderEngine::verify_account_async` (`src/providers/chatgpt_provider.cpp`) so expired `/api/auth/session` `{}` responses are properly reported as `WP_ERR_ACCOUNT_PAUSED`.
-- Deduplicate progressive cumulative `TranscriptText` revisions within an active utterance in `ClaudeSpeechSession` and identical `is_final` + `speech_final` utterances in `GrokSpeechSession` (`src/audio/speech_engines.cpp`), with unit tests in `tests/test_audio.cpp`.
+- Deduplicate progressive cumulative `TranscriptText` revisions within an active utterance in `ClaudeSpeechSession` and identical `is_final` + `speech_final` utterances in `GrokSpeechSession` (`src/audio/speech_engines.cpp`) with UTF-8 Unicode case-folding (Latin, Turkish `İ/ı`, Cyrillic, Greek) and unit tests in `tests/test_audio.cpp`, and remove an unused `utterance_active_` member from `GeminiSpeechSession`.
 
 ## [3.3.5] - 2027-01-01
 

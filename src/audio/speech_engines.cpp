@@ -178,31 +178,93 @@ bool contains_ci(std::string_view hay, std::string_view needle) noexcept {
     return false;
 }
 
+std::uint32_t next_utf8_cp(std::string_view s, std::size_t &pos) noexcept {
+    const auto b0 = static_cast<unsigned char>(s[pos]);
+    if (b0 < 0x80) {
+        ++pos;
+        return b0;
+    }
+    if ((b0 & 0xE0) == 0xC0 && pos + 1 < s.size()) {
+        const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+        if ((b1 & 0xC0) == 0x80) {
+            pos += 2;
+            return ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu);
+        }
+    } else if ((b0 & 0xF0) == 0xE0 && pos + 2 < s.size()) {
+        const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+        const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            pos += 3;
+            return ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+        }
+    } else if ((b0 & 0xF8) == 0xF0 && pos + 3 < s.size()) {
+        const auto b1 = static_cast<unsigned char>(s[pos + 1]);
+        const auto b2 = static_cast<unsigned char>(s[pos + 2]);
+        const auto b3 = static_cast<unsigned char>(s[pos + 3]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+            pos += 4;
+            return ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) |
+                   ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+        }
+    }
+    ++pos;
+    return b0;
+}
+
+std::uint32_t fold_case_cp(std::uint32_t cp) noexcept {
+    if (cp >= 'A' && cp <= 'Z') return cp + 0x20u;
+    if (cp == 0x0130u || cp == 0x0131u) return 'i'; // Turkish dotted I / dotless i
+    if ((cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00DEu)) return cp + 0x20u;
+    if (cp == 0x0178u) return 0x00FFu; // Latin capital Y with diaeresis
+    if ((cp >= 0x0100u && cp <= 0x012Eu && (cp & 1u) == 0u) ||
+        (cp >= 0x0132u && cp <= 0x0136u && (cp & 1u) == 0u) ||
+        (cp >= 0x014Au && cp <= 0x0176u && (cp & 1u) == 0u)) {
+        return cp + 1u;
+    }
+    if ((cp >= 0x0139u && cp <= 0x0147u && (cp & 1u) == 1u) ||
+        (cp >= 0x0179u && cp <= 0x017Du && (cp & 1u) == 1u)) {
+        return cp + 1u;
+    }
+    if (cp >= 0x0410u && cp <= 0x042Fu) return cp + 0x20u; // Cyrillic U+0410..U+042F
+    if (cp >= 0x0400u && cp <= 0x040Fu) return cp + 0x50u; // Cyrillic U+0400..U+040F
+    if ((cp >= 0x0391u && cp <= 0x03A1u) || (cp >= 0x03A3u && cp <= 0x03ABu)) return cp + 0x20u;
+    return cp;
+}
+
+bool is_utterance_delim(unsigned char c) noexcept {
+    return std::isspace(c) || c == ',' || c == '.' || c == '!' || c == '?' || c == ':' || c == ';';
+}
+
 bool extends_utterance_ci(std::string_view prev, std::string_view next) noexcept {
     auto strip_tail = [](std::string_view s) {
-        while (!s.empty()) {
-            unsigned char c = static_cast<unsigned char>(s.back());
-            if (std::isspace(c) || c == ',' || c == '.' || c == '!' || c == '?') {
-                s.remove_suffix(1);
-            } else {
-                break;
-            }
+        while (!s.empty() && is_utterance_delim(static_cast<unsigned char>(s.back()))) {
+            s.remove_suffix(1);
         }
         return s;
     };
     prev = strip_tail(prev);
     next = strip_tail(next);
-    if (prev.empty() || next.size() < prev.size()) return false;
-    for (std::size_t i = 0; i < prev.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(prev[i])) !=
-            std::tolower(static_cast<unsigned char>(next[i]))) {
-            return false;
+    if (prev.empty() || next.empty()) return false;
+    std::size_t ppos = 0;
+    std::size_t npos = 0;
+    while (ppos < prev.size()) {
+        if (npos >= next.size()) return false;
+        std::uint32_t pc = fold_case_cp(next_utf8_cp(prev, ppos));
+        std::uint32_t nc = fold_case_cp(next_utf8_cp(next, npos));
+        // Skip combining dot above (U+0307) produced by NFD decompositions of dotted I.
+        while (ppos < prev.size()) {
+            std::size_t peek = ppos;
+            if (next_utf8_cp(prev, peek) == 0x0307u) ppos = peek;
+            else break;
         }
+        while (npos < next.size()) {
+            std::size_t peek = npos;
+            if (next_utf8_cp(next, peek) == 0x0307u) npos = peek;
+            else break;
+        }
+        if (pc != nc) return false;
     }
-    return next.size() == prev.size() ||
-           std::isspace(static_cast<unsigned char>(next[prev.size()])) ||
-           next[prev.size()] == ',' || next[prev.size()] == '.' ||
-           next[prev.size()] == '!' || next[prev.size()] == '?';
+    return npos == next.size() || is_utterance_delim(static_cast<unsigned char>(next[npos]));
 }
 
 std::string build_result_json(
@@ -1880,7 +1942,6 @@ private:
     std::atomic<bool> uplink_end_queued_{false};
     std::vector<std::string> finalized_;
     std::string interim_;
-    bool utterance_active_ = false;
 };
 
 // Outer sync adapter holding a Shared reactor exclusively for blocking wp_audio_open_stream users
