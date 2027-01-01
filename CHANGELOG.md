@@ -4,6 +4,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.3.6] - 2027-01-01
+
 ### Fixed
 
 - Force HTTP/1.1 (`CURLOPT_HTTP_VERSION = CURL_HTTP_VERSION_1_1`) and a fresh connection (`CURLOPT_FRESH_CONNECT = 1L`) for WebSocket handles in `src/transport/curl_websocket.cpp`, fixing a `SIGSEGV` crash inside `http2_send` when older `libcurl` builds with `nghttp2` and without native WebSocket support (e.g. `manylinux_2_28` `libcurl 7.61.1`) negotiate ALPN `h2` or reuse pooled HTTP/2 sockets on `CURLOPT_CONNECT_ONLY = 1L` handles; also include the HTTP status code on handshake errors.
