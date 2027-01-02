@@ -7,6 +7,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Fixed
 
 - Reject stale ChatGPT `/api/auth/session` HTTP 200 responses that include an `"error"` field (such as `"RefreshAccessTokenError"`) or an already-expired JWT `exp` claim in both `ChatGPTProviderEngine::open_async` and `verify_account_async` (`src/providers/chatgpt_provider.cpp`), returning `WP_ERR_ACCOUNT_PAUSED` immediately instead of silently proceeding with an expired token that fails every `/backend-api/*` call with HTTP 401; added regression tests in `tests/test_providers.cpp`.
+- Iterate across detected browser profiles in `wp_browser_extract_cookies` (`src/browser_auth.cpp`) when no explicit `profile_id` is given, preferring the first profile whose extracted cookies satisfy the provider cookie policy instead of stopping at the first empty profile.
+- Build modern OpenSSL 3.5 + nghttp2 1.65 + libcurl 8.13 (with HTTP/2 and native WebSockets) in `tools/build_manylinux_curl.sh` for `manylinux_2_28` Linux wheel builds instead of AlmaLinux 8's 2018 `libcurl 7.61.1` / `OpenSSL 1.1.1k`, preventing Cloudflare TLS fingerprint 403 rejections and enabling `curl_ws_*` on Linux wheels.
 - Auto-reconfigure `build/release` via `cmake --preset release` in `run_live_tests.sh` when `WP_BUILD_SHARED` or `WP_BUILD_LIVE_TOOLS` was previously cached as `OFF`.
 
 ## [3.3.7] - 2027-01-02
