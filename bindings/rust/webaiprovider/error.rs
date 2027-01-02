@@ -126,6 +126,7 @@ pub struct ErrorGuard(sys::wp_error_t);
 
 impl ErrorGuard {
     pub fn new() -> Self {
+        crate::require_core_abi();
         let mut raw = MaybeUninit::<sys::wp_error_t>::zeroed();
         unsafe {
             sys::wp_error_init(raw.as_mut_ptr());

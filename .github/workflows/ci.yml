@@ -114,9 +114,10 @@ jobs:
           cmake --preset debug-asan -DWP_ALLOW_FETCH_DEPS=ON
           cmake --build --preset debug-asan
           ctest --preset debug-asan --output-on-failure
-          cmake --preset release -DWP_ALLOW_FETCH_DEPS=ON
+          cmake --preset release -DWP_ALLOW_FETCH_DEPS=ON -DWP_BUILD_SHARED=ON
           cmake --build --preset release
           ctest --preset release --output-on-failure
+          python tests/check_core_abi.py build/release/libwebaiprovider.so
       - name: Build and test Rust SDK and browser-auth crate
         run: WP_CORE_LIB_DIR="$PWD/build/release" cargo test --workspace
       - name: Build and test Node.js SDK and browser-auth addon

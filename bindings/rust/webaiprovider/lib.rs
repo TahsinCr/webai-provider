@@ -182,6 +182,19 @@ pub struct CookiePolicyInfo {
     pub allow_chunks: bool,
 }
 
+// An externally supplied static archive may have been built from different headers.
+fn require_core_abi() {
+    static CHECK: std::sync::Once = std::sync::Once::new();
+    CHECK.call_once(|| {
+        let loaded = abi_version();
+        assert_eq!(
+            loaded >> 16,
+            3,
+            "incompatible WebAI Provider core ABI {loaded:#x}"
+        );
+    });
+}
+
 pub fn abi_version() -> u32 {
     unsafe { sys::wp_abi_version() }
 }

@@ -3,7 +3,7 @@
 extern "C" {
 
 uint32_t wp_abi_version(void) {
-    return (WP_ABI_VERSION_MAJOR << 16) | (WP_ABI_VERSION_MINOR << 8) | WP_ABI_VERSION_PATCH;
+    return WP_ABI_VERSION;
 }
 
 const char *wp_version_string(void) {

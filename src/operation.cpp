@@ -24,6 +24,19 @@ bool is_terminal_op_state(wp_operation_state_t st) noexcept {
     return st == WP_OP_COMPLETED || st == WP_OP_FAILED || st == WP_OP_CANCELLED;
 }
 
+// Events are appended in sequence order and pruned only from the front.
+std::vector<StoredStreamEvent> event_batch(
+    const std::deque<StoredStreamEvent> &events, uint64_t after, uint32_t limit
+) {
+    const auto first = std::upper_bound(
+        events.begin(), events.end(), after,
+        [](uint64_t seq, const StoredStreamEvent &event) { return seq < event.seq; }
+    );
+    const size_t available = static_cast<size_t>(events.end() - first);
+    const size_t count = std::min<size_t>(available, limit == 0 ? 256u : limit);
+    return {first, first + static_cast<std::ptrdiff_t>(count)};
+}
+
 void write_events_array_json(const std::vector<StoredStreamEvent> &rows, json::JsonBuilder &jb) {
     auto *arr = jb.make_root_arr();
     for (const auto &ev : rows) {
@@ -204,7 +217,7 @@ wp_status_t OperationEngine::create(
     wp_operation_options_t effective_op{};
     wp_operation_options_init(&effective_op);
     if (op_opts != nullptr) {
-        if (op_opts->struct_size != sizeof(wp_operation_options_t)) {
+        if (op_opts->struct_size < sizeof(wp_operation_options_t)) {
             return set_error(err, WP_ERR_ABI_MISMATCH, "wp_operation_options_t struct_size mismatch");
         }
         effective_op = *op_opts;
@@ -286,9 +299,10 @@ void OperationEngine::set_owner_handle(wp_operation_t *op) {
 }
 
 void OperationEngine::clear_owner_handle() {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::unique_lock<std::mutex> lock(mu_);
     owner_handle_ = nullptr;
     subscribers_.clear();
+    wait_for_notify(lock, 0);
 }
 
 void OperationEngine::attach_backpressure(std::shared_ptr<transport::BackpressureController> bp) {
@@ -603,7 +617,6 @@ void OperationEngine::finish(
         std::lock_guard<std::mutex> lock(mu_);
         if (timing != nullptr && timing->struct_size == sizeof(wp_timing_snapshot_t)) {
             timing_ = *timing;
-            has_timing_ = true;
         }
         if (is_terminal_op_state(state_)) {
             return;
@@ -698,7 +711,7 @@ wp_status_t OperationEngine::copy_timing(wp_timing_snapshot_t *out_timing) const
     std::lock_guard<std::mutex> lock(mu_);
     *out_timing = timing_;
     out_timing->struct_size = sizeof(wp_timing_snapshot_t);
-    return has_timing_ ? WP_OK : WP_OK;
+    return WP_OK;
 }
 
 wp_status_t OperationEngine::register_observer(uint64_t *out_observer_id, wp_error_t *err) {
@@ -745,14 +758,8 @@ wp_status_t OperationEngine::poll_events(
 
     {
         std::lock_guard<std::mutex> lock(mu_);
-        const size_t cap = (max_events == 0) ? 256u : static_cast<size_t>(max_events);
-        for (const auto &ev : events_) {
-            if (ev.seq > from_seq) {
-                batch.push_back(ev);
-                next_seq = ev.seq;
-                if (batch.size() >= cap) break;
-            }
-        }
+        batch = event_batch(events_, from_seq, max_events);
+        if (!batch.empty()) next_seq = batch.back().seq;
         const uint64_t latest = next_seq_ - 1;
         eof = is_terminal_op_state(state_) && (next_seq >= latest);
     }
@@ -820,7 +827,6 @@ wp_status_t OperationEngine::wait_events(
 
     {
         std::unique_lock<std::mutex> lock(mu_);
-        const size_t cap = (max_events == 0) ? 256u : static_cast<size_t>(max_events);
         auto has_data_or_done = [&]() {
             const uint64_t latest = next_seq_ - 1;
             return latest > from_seq ||
@@ -838,13 +844,8 @@ wp_status_t OperationEngine::wait_events(
             }
         }
 
-        for (const auto &ev : events_) {
-            if (ev.seq > from_seq) {
-                batch.push_back(ev);
-                next_seq = ev.seq;
-                if (batch.size() >= cap) break;
-            }
-        }
+        batch = event_batch(events_, from_seq, max_events);
+        if (!batch.empty()) next_seq = batch.back().seq;
         const uint64_t latest = next_seq_ - 1;
         eof = is_terminal_op_state(state_) && (next_seq >= latest);
         cancelled = sub_guard.token && sub_guard.token->is_cancelled() && batch.empty() && !eof;
@@ -973,9 +974,19 @@ void OperationEngine::unsubscribe_notify(uint64_t sub_id) {
         ),
         subscribers_.end()
     );
-    if (notify_in_flight_ > 0 && notify_thread_ != std::this_thread::get_id()) {
-        notify_cv_.wait(lock, [this]() { return notify_in_flight_ == 0; });
-    }
+    wait_for_notify(lock, sub_id);
+}
+
+void OperationEngine::wait_for_notify(std::unique_lock<std::mutex> &lock, uint64_t id) {
+    // A reentrant callback cannot wait for its own stack to unwind.
+    notify_cv_.wait(lock, [this, id]() {
+        for (auto *call = active_notify_; call; call = call->next) {
+            if ((id == 0 || id == call->id) && call->thread != std::this_thread::get_id()) {
+                return false;
+            }
+        }
+        return true;
+    });
 }
 
 wp_status_t OperationEngine::snapshot_response(
@@ -1247,10 +1258,6 @@ void OperationEngine::collect_subscribers_locked(
     out_state = state_;
     out_seq = next_seq_ - 1;
     out_subs = subscribers_;
-    if (out_handle != nullptr && !out_subs.empty()) {
-        ++notify_in_flight_;
-        notify_thread_ = std::this_thread::get_id();
-    }
 }
 
 void OperationEngine::dispatch_subscribers(
@@ -1260,23 +1267,32 @@ void OperationEngine::dispatch_subscribers(
     const std::vector<NotifySub> &subs
 ) const {
     if (handle == nullptr || subs.empty()) return;
-    struct NotifyGuard {
-        const OperationEngine *self;
-        ~NotifyGuard() {
-            std::lock_guard<std::mutex> lock(self->mu_);
-            if (self->notify_in_flight_ > 0) {
-                --self->notify_in_flight_;
-                if (self->notify_in_flight_ == 0) {
-                    self->notify_thread_ = std::thread::id{};
-                    self->notify_cv_.notify_all();
-                }
-            }
-        }
-    } guard{this};
+    const auto keep_alive = shared_from_this();
     for (const auto &s : subs) {
-        if (s.cb != nullptr) {
-            s.cb(handle, st, seq, s.userdata);
-        }
+        // Recheck the snapshot before borrowing userdata. A previous callback
+        // may have removed another subscriber or destroyed the owner.
+        std::unique_lock<std::mutex> lock(mu_);
+        if (!owner_handle_) return;
+        const auto current = std::lower_bound(
+            subscribers_.begin(), subscribers_.end(), s.id,
+            [](const NotifySub &sub, uint64_t id) { return sub.id < id; }
+        );
+        if (current == subscribers_.end() || current->id != s.id) continue;
+        ActiveNotify call{s.id, std::this_thread::get_id(), active_notify_};
+        active_notify_ = &call;
+        lock.unlock();
+        struct NotifyGuard {
+            const OperationEngine *self;
+            ActiveNotify *call;
+            ~NotifyGuard() {
+                std::lock_guard<std::mutex> guard(self->mu_);
+                auto **link = &self->active_notify_;
+                while (*link != call) link = &(*link)->next;
+                *link = call->next;
+                self->notify_cv_.notify_all();
+            }
+        } guard{this, &call};
+        s.cb(handle, st, seq, s.userdata);
     }
 }
 
@@ -1392,14 +1408,16 @@ wp_status_t wp_operation_start(
     if (op == nullptr || !op->engine) {
         return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Invalid operation handle");
     }
-    return op->engine->start(reactor, err);
+    const auto engine = op->engine;
+    return engine->start(reactor, err);
 }
 
 wp_status_t wp_operation_run_blocking(wp_operation_t *op, wp_error_t *err) {
     if (op == nullptr || !op->engine) {
         return wp::core::set_error(err, WP_ERR_INVALID_ARG, "Invalid operation handle");
     }
-    return op->engine->run_blocking(err);
+    const auto engine = op->engine;
+    return engine->run_blocking(err);
 }
 
 wp_status_t wp_operation_push_event(

@@ -61,6 +61,7 @@ impl Runtime {
     }
 
     pub fn with_worker_threads(worker_threads: u32) -> Result<Self> {
+        crate::require_core_abi();
         let mut opts = MaybeUninit::<sys::wp_runtime_options_t>::zeroed();
         let mut o = unsafe {
             sys::wp_runtime_options_init(opts.as_mut_ptr());

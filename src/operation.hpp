@@ -223,8 +223,13 @@ private:
 
     uint64_t next_sub_id_ = 1;
     std::vector<NotifySub> subscribers_;
-    mutable size_t notify_in_flight_ = 0;
-    mutable std::thread::id notify_thread_{};
+    struct ActiveNotify {
+        uint64_t id;
+        std::thread::id thread;
+        ActiveNotify *next;
+    };
+    mutable ActiveNotify *active_notify_ = nullptr;
+    void wait_for_notify(std::unique_lock<std::mutex> &lock, uint64_t id);
     mutable std::condition_variable notify_cv_;
 
     std::vector<AssembledPart> parts_;
@@ -236,7 +241,6 @@ private:
     OwnedErrorSnapshot error_;
     bool has_error_ = false;
     wp_timing_snapshot_t timing_{};
-    bool has_timing_ = false;
 };
 
 }  // namespace wp::core

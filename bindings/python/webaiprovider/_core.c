@@ -3418,10 +3418,6 @@ static PyObject *PyClient_chats_send_stream(PyClientObject *self, PyObject *args
 /* --- Operation type --- */
 
 typedef struct {
-    PyObject *cb;
-} PyOpNotifyCtx;
-
-typedef struct {
     PyObject_HEAD
     wp_operation_t *handle;
     PyObject *client_ref;
@@ -3439,56 +3435,23 @@ static void py_op_notify_trampoline(
     void *userdata
 ) {
     (void)op;
-    PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)userdata;
-    if (!nctx || !nctx->cb || !Py_IsInitialized()) return;
+    if (!userdata || !Py_IsInitialized()) return;
     PyGILState_STATE gstate = PyGILState_Ensure();
-    PyObject *st_obj = PyLong_FromLong((long)state);
-    PyObject *seq_obj = PyLong_FromUnsignedLongLong((unsigned long long)latest_seq);
-    if (st_obj && seq_obj) {
-        PyObject *res = PyObject_CallFunctionObjArgs(nctx->cb, st_obj, seq_obj, NULL);
-        Py_XDECREF(res);
-        if (!res) PyErr_Clear();
-    }
-    Py_XDECREF(st_obj);
-    Py_XDECREF(seq_obj);
+    // The dictionary owns the callable until unsubscribe drains native calls.
+    // Hold a local reference across callbacks that unsubscribe themselves.
+    PyObject *cb = (PyObject *)userdata;
+    Py_INCREF(cb);
+    PyObject *res = PyObject_CallFunction(cb, "iK", (int)state, (unsigned long long)latest_seq);
+    if (!res) PyErr_Clear();
+    Py_XDECREF(res);
+    Py_DECREF(cb);
     PyGILState_Release(gstate);
 }
 
-static void py_op_clear_notifiers(PyOperationObject *self) {
-    if (!self->notify_cbs) return;
-    PyObject *keys = PyDict_Keys(self->notify_cbs);
-    if (!keys) {
-        PyErr_Clear();
-        PyDict_Clear(self->notify_cbs);
-        return;
-    }
-    Py_ssize_t n = PyList_GET_SIZE(keys);
-    for (Py_ssize_t i = 0; i < n; ++i) {
-        PyObject *key = PyList_GET_ITEM(keys, i);
-        PyObject *val = PyDict_GetItem(self->notify_cbs, key);
-        if (!val) continue;
-        Py_INCREF(val);
-        uint64_t sub_id = (uint64_t)PyLong_AsUnsignedLongLong(key);
-        PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)PyCapsule_GetPointer(val, "wp_op_notify");
-        if (self->handle && sub_id != 0) {
-            wp_operation_t *h = self->handle;
-            Py_BEGIN_ALLOW_THREADS
-            wp_operation_unsubscribe_notify(h, sub_id);
-            Py_END_ALLOW_THREADS
-        }
-        if (nctx) {
-            Py_XDECREF(nctx->cb);
-            free(nctx);
-            PyCapsule_SetPointer(val, NULL);
-        }
-        Py_DECREF(val);
-    }
-    Py_DECREF(keys);
-    PyDict_Clear(self->notify_cbs);
-}
-
-static void PyOperation_dealloc(PyOperationObject *self) {
-    py_op_clear_notifiers(self);
+static void py_op_release_handle(PyOperationObject *self) {
+    // Detach both together. Native destruction drains notifications without the GIL.
+    PyObject *callbacks = self->notify_cbs;
+    self->notify_cbs = NULL;
     if (self->handle) {
         wp_operation_t *h = self->handle;
         self->handle = NULL;
@@ -3496,7 +3459,11 @@ static void PyOperation_dealloc(PyOperationObject *self) {
         wp_operation_destroy(h);
         Py_END_ALLOW_THREADS
     }
-    Py_CLEAR(self->notify_cbs);
+    Py_XDECREF(callbacks);
+}
+
+static void PyOperation_dealloc(PyOperationObject *self) {
+    py_op_release_handle(self);
     Py_CLEAR(self->cancel_ref);
     Py_CLEAR(self->client_ref);
     Py_TYPE(self)->tp_free((PyObject *)self);
@@ -3679,15 +3646,7 @@ static int PyOperation_init(PyOperationObject *self, PyObject *args, PyObject *k
     Py_ssize_t att_count = 0;
     if (parse_attachments_seq(attachments_obj, &att_arr, &att_pins, &att_count) < 0) return -1;
 
-    py_op_clear_notifiers(self);
-    if (self->handle) {
-        wp_operation_t *h = self->handle;
-        self->handle = NULL;
-        Py_BEGIN_ALLOW_THREADS
-        wp_operation_destroy(h);
-        Py_END_ALLOW_THREADS
-    }
-    Py_CLEAR(self->notify_cbs);
+    py_op_release_handle(self);
     Py_CLEAR(self->cancel_ref);
     Py_CLEAR(self->client_ref);
 
@@ -3879,35 +3838,24 @@ static PyObject *PyOperation_subscribe_notify(PyOperationObject *self, PyObject 
         PyErr_SetString(PyExc_RuntimeError, "Operation is closed");
         return NULL;
     }
-    PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)calloc(1, sizeof(PyOpNotifyCtx));
-    if (!nctx) return PyErr_NoMemory();
-    Py_INCREF(cb);
-    nctx->cb = cb;
-
     uint64_t sub_id = 0;
     wp_error_t err;
     wp_error_init(&err);
     wp_status_t rc = wp_operation_subscribe_notify(
-        self->handle, py_op_notify_trampoline, nctx, &sub_id, &err
+        self->handle, py_op_notify_trampoline, cb, &sub_id, &err
     );
-    if (rc != WP_OK) {
-        Py_DECREF(cb);
-        free(nctx);
-        return raise_wp_error(rc, &err);
-    }
+    if (rc != WP_OK) return raise_wp_error(rc, &err);
     wp_error_reset(&err);
 
     PyObject *key = PyLong_FromUnsignedLongLong((unsigned long long)sub_id);
-    PyObject *cap = PyCapsule_New(nctx, "wp_op_notify", NULL);
-    if (!key || !cap || PyDict_SetItem(self->notify_cbs, key, cap) < 0) {
-        wp_operation_unsubscribe_notify(self->handle, sub_id);
-        Py_DECREF(cb);
-        free(nctx);
+    if (!key || PyDict_SetItem(self->notify_cbs, key, cb) < 0) {
+        wp_operation_t *h = self->handle;
+        Py_BEGIN_ALLOW_THREADS
+        wp_operation_unsubscribe_notify(h, sub_id);
+        Py_END_ALLOW_THREADS
         Py_XDECREF(key);
-        Py_XDECREF(cap);
         return NULL;
     }
-    Py_DECREF(cap);
     return key;
 }
 
@@ -3916,25 +3864,21 @@ static PyObject *PyOperation_unsubscribe_notify(PyOperationObject *self, PyObjec
     if (!PyArg_ParseTuple(args, "K", &sub_id)) return NULL;
     PyObject *key = PyLong_FromUnsignedLongLong(sub_id);
     if (!key) return NULL;
-    if (self->notify_cbs) {
-        PyObject *cap = PyDict_GetItem(self->notify_cbs, key);
-        if (cap) {
-            Py_INCREF(cap);
-            PyOpNotifyCtx *nctx = (PyOpNotifyCtx *)PyCapsule_GetPointer(cap, "wp_op_notify");
-            if (self->handle) {
-                wp_operation_t *h = self->handle;
-                Py_BEGIN_ALLOW_THREADS
-                wp_operation_unsubscribe_notify(h, (uint64_t)sub_id);
-                Py_END_ALLOW_THREADS
-            }
-            if (nctx) {
-                Py_XDECREF(nctx->cb);
-                free(nctx);
-                PyCapsule_SetPointer(cap, NULL);
-            }
-            Py_DECREF(cap);
-            PyDict_DelItem(self->notify_cbs, key);
+    PyObject *cb = self->notify_cbs ? PyDict_GetItem(self->notify_cbs, key) : NULL;
+    if (cb) {
+        Py_INCREF(cb);
+        if (PyDict_DelItem(self->notify_cbs, key) < 0) {
+            Py_DECREF(cb);
+            Py_DECREF(key);
+            return NULL;
         }
+        if (self->handle) {
+            wp_operation_t *h = self->handle;
+            Py_BEGIN_ALLOW_THREADS
+            wp_operation_unsubscribe_notify(h, (uint64_t)sub_id);
+            Py_END_ALLOW_THREADS
+        }
+        Py_DECREF(cb);
     }
     Py_DECREF(key);
     Py_RETURN_NONE;
@@ -4002,14 +3946,7 @@ static PyObject *PyOperation_timing(PyOperationObject *self, PyObject *args) {
 
 static PyObject *PyOperation_close(PyOperationObject *self, PyObject *args) {
     (void)args;
-    py_op_clear_notifiers(self);
-    if (self->handle) {
-        wp_operation_t *h = self->handle;
-        self->handle = NULL;
-        Py_BEGIN_ALLOW_THREADS
-        wp_operation_destroy(h);
-        Py_END_ALLOW_THREADS
-    }
+    py_op_release_handle(self);
     Py_RETURN_NONE;
 }
 
@@ -5228,6 +5165,12 @@ static int add_constants(PyObject *mod) {
 }
 
 PyMODINIT_FUNC PyInit__core(void) {
+    const uint32_t loaded = wp_abi_version();
+    if (!wp_abi_is_compatible(loaded)) {
+        PyErr_Format(PyExc_ImportError, "Incompatible WebAI Provider core ABI %u (expected %u)",
+                     (unsigned)loaded, (unsigned)WP_ABI_VERSION);
+        return NULL;
+    }
     if (PyType_Ready(&PySseDecoderType) < 0) return NULL;
     if (PyType_Ready(&PyJspbDecoderType) < 0) return NULL;
     if (PyType_Ready(&PyCancelTokenType) < 0) return NULL;

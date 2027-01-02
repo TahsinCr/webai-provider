@@ -142,6 +142,10 @@ void test_observers_replay_and_backpressure() {
 
         assert(wp_operation_poll_events(op, next, 10, &batch, &next, &eof, &err) == WP_OK);
         assert(next == 5 && eof == 1);
+        assert(wp_operation_wait_events(op, 4, 1, 0, nullptr, &batch, &next, &eof, &err) == WP_OK);
+        assert(next == 5 && eof == 1 && std::strstr(batch.data, "tok-5"));
+        assert(wp_operation_poll_events(op, UINT64_MAX, 0, &batch, &next, &eof, &err) == WP_OK);
+        assert(next == UINT64_MAX && eof == 1 && std::strcmp(batch.data, "[]") == 0);
         wp_owned_str_free(&batch);
     }
 
@@ -185,6 +189,7 @@ void test_wait_stage_isolation_and_reentrant_notify() {
     // Reentrant subscriber calling poll_events + unsubscribe inside callback.
     struct NotifyCtx {
         uint64_t sub_id = 0;
+        uint64_t later_id = 0;
         std::atomic<int> calls{0};
     } nctx;
 
@@ -193,6 +198,7 @@ void test_wait_stage_isolation_and_reentrant_notify() {
                [](wp_operation_t *h, wp_operation_state_t st, uint64_t latest, void *ud) {
                    auto *c = static_cast<NotifyCtx *>(ud);
                    ++c->calls;
+                   if (st == WP_OP_SENDING) wp_operation_unsubscribe_notify(h, c->later_id);
                    if (st == WP_OP_STREAMING) {
                        wp_owned_str_t evs{};
                        uint64_t nxt = 0;
@@ -211,6 +217,14 @@ void test_wait_stage_isolation_and_reentrant_notify() {
                &err
            ) == WP_OK);
 
+    // The first callback removes this entry while it is still in the dispatch snapshot.
+    assert(wp_operation_subscribe_notify(
+               op,
+               [](wp_operation_t *, wp_operation_state_t, uint64_t, void *) {
+                   assert(false && "callback invoked after unsubscribe");
+               },
+               nullptr, &nctx.later_id, &err
+           ) == WP_OK);
     assert(wp_operation_start(op, nullptr, &err) == WP_OK);
     wp_stream_event_t ev{};
     ev.struct_size = sizeof(ev);

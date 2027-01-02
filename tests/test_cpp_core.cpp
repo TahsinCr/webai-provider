@@ -831,6 +831,12 @@ void test_timing_and_cookie_fingerprints() {
 }  // namespace
 
 int main() {
+    wp_error_t short_err{};
+    short_err.struct_size = sizeof(uint32_t);
+    short_err.http_status = 123;
+    assert(wp_runtime_create(nullptr, nullptr, &short_err) == WP_ERR_ABI_MISMATCH);
+    wp_error_reset(&short_err);
+    assert(short_err.http_status == 123);
     test_cpp_raii_wrapper();
     test_state_machines();
     test_single_flight_and_partial_waiter_cancellation();

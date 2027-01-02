@@ -82,7 +82,10 @@ static wp_str_view_t sv(const char *s) {
 }
 
 static void test_abi_and_allocator(void) {
-    assert(wp_abi_version() == ((3u << 16) | (0u << 8) | 0u));
+    assert(wp_abi_version() == WP_ABI_VERSION);
+    assert(wp_abi_is_compatible(WP_ABI_VERSION + 0x100u));
+    assert(!wp_abi_is_compatible(2u << 16));
+    assert(!wp_abi_is_compatible(4u << 16));
     assert(strcmp(wp_version_string(), WP_VERSION_STRING) == 0);
     assert(strcmp(wp_status_code_name(WP_ERR_RATE_LIMITED), "rate_limited") == 0);
     assert(strcmp(wp_status_code_name(WP_ERR_CHAT_RATE_LIMIT), "chat_rate_limit") == 0);
@@ -126,6 +129,39 @@ static void test_abi_and_allocator(void) {
     assert(err.status == WP_ERR_ABI_MISMATCH);
     assert(strcmp(err.code, "abi_mismatch") == 0);
     wp_error_reset(&err);
+
+    struct { wp_runtime_options_t base; uint64_t tail; } extended = {0};
+    wp_runtime_options_init(&extended.base);
+    extended.base.struct_size = sizeof(extended);
+    extended.tail = UINT64_MAX;
+    assert(wp_runtime_create(&extended.base, &rt, &err) == WP_OK);
+    wp_runtime_destroy(rt);
+    assert(extended.tail == UINT64_MAX);
+
+    struct { wp_operation_options_t base; uint64_t tail; } op_options = {0};
+    wp_operation_options_init(&op_options.base);
+    wp_operation_t *op = NULL;
+    op_options.base.struct_size = sizeof(op_options);
+    assert(wp_operation_create(NULL, NULL, &op_options.base, &op, &err) == WP_OK);
+    wp_operation_destroy(op);
+    op_options.base.struct_size = sizeof(op_options.base) - 1;
+    assert(wp_operation_create(NULL, NULL, &op_options.base, &op, &err) == WP_ERR_ABI_MISMATCH);
+    assert(op == NULL);
+    wp_error_reset(&err);
+
+    struct { wp_sse_config_t base; uint64_t tail; } sse_options = {0};
+    wp_sse_config_init(&sse_options.base);
+    sse_options.base.struct_size = sizeof(sse_options);
+    wp_sse_decoder_t *sse = NULL;
+    assert(wp_sse_decoder_create(&sse_options.base, NULL, &sse, &err) == WP_OK);
+    wp_sse_decoder_destroy(sse);
+
+    struct { wp_jspb_config_t base; uint64_t tail; } jspb_options = {0};
+    wp_jspb_config_init(&jspb_options.base);
+    jspb_options.base.struct_size = sizeof(jspb_options);
+    wp_jspb_decoder_t *jspb = NULL;
+    assert(wp_jspb_decoder_create(&jspb_options.base, NULL, &jspb, &err) == WP_OK);
+    wp_jspb_decoder_destroy(jspb);
 
     wp_runtime_options_t opts;
     wp_runtime_options_init(&opts);
@@ -821,8 +857,12 @@ static void test_c99_async_abi_guards(void) {
     wp_error_reset(&err);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     test_abi_and_allocator();
+    if (argc == 2 && strcmp(argv[1], "--abi-only") == 0) {
+        puts("Core ABI and allocator tests passed.");
+        return 0;
+    }
     test_account_client_and_capabilities();
     test_frames_and_sentinel();
     test_abi_mismatch_enums_and_errors();

@@ -4521,6 +4521,11 @@ static napi_value js_sentinel_clear(napi_env env, napi_callback_info info) {
 }
 
 static napi_value init_module(napi_env env, napi_value exports) {
+    const uint32_t loaded = wp_abi_version();
+    if (!wp_abi_is_compatible(loaded)) {
+        napi_throw_error(env, "WP_ERR_ABI_MISMATCH", "Incompatible WebAI Provider core ABI");
+        return NULL;
+    }
     napi_property_descriptor props[] = {
         {"abiVersion", NULL, js_abi_version, NULL, NULL, NULL, napi_default, NULL},
         {"versionString", NULL, js_version_string, NULL, NULL, NULL, napi_default, NULL},

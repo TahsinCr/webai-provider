@@ -11,6 +11,7 @@ extern "C" {
 #define WP_ABI_VERSION_MAJOR 3u
 #define WP_ABI_VERSION_MINOR 0u
 #define WP_ABI_VERSION_PATCH 0u
+#define WP_ABI_VERSION ((WP_ABI_VERSION_MAJOR << 16) | (WP_ABI_VERSION_MINOR << 8) | WP_ABI_VERSION_PATCH)
 
 #define WP_VERSION_STRING "3.3.6"
 
@@ -88,6 +89,11 @@ typedef struct wp_allocator {
 
 /* Packed ABI version: (major << 16) | (minor << 8) | patch. */
 WP_API uint32_t wp_abi_version(void);
+
+/* Check the loaded core before passing records. Patch releases preserve the ABI. */
+static inline int wp_abi_is_compatible(uint32_t loaded) {
+    return (loaded >> 16) == WP_ABI_VERSION_MAJOR && (loaded >> 8) >= (WP_ABI_VERSION >> 8);
+}
 
 /* Null-terminated library semantic version string. */
 WP_API const char *wp_version_string(void);

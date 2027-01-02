@@ -25,7 +25,7 @@ wp_status_t wp_runtime_create(
     wp_runtime_options_t effective{};
     wp_runtime_options_init(&effective);
     if (opts != nullptr) {
-        if (opts->struct_size != sizeof(wp_runtime_options_t)) {
+        if (opts->struct_size < sizeof(wp_runtime_options_t)) {
             return wp::core::set_error(
                 err, WP_ERR_ABI_MISMATCH, "wp_runtime_options_t struct_size mismatch"
             );

@@ -151,7 +151,6 @@ fn main() {
         lib_dir.join(lib_name).display()
     );
 
-    println!("cargo:rerun-if-env-changed=WP_CORE_LIB_DIR");
     println!("cargo:rerun-if-env-changed=WP_EXTRA_LIB_DIRS");
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());

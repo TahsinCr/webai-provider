@@ -742,6 +742,13 @@ public:
     }
 
     static Result<Runtime> create(std::uint32_t worker_threads = 0, const wp_allocator_t *allocator = nullptr) {
+        if (!wp_abi_is_compatible(wp_abi_version())) {
+            Error error;
+            error.status = WP_ERR_ABI_MISMATCH;
+            error.code = "abi_mismatch";
+            error.message = "Incompatible WebAI Provider core ABI";
+            return error;
+        }
         wp_runtime_options_t opts{};
         wp_runtime_options_init(&opts);
         opts.worker_threads = worker_threads;

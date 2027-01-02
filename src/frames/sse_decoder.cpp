@@ -279,7 +279,7 @@ wp_status_t wp_sse_decoder_create(
     wp_sse_config_t effective{};
     wp_sse_config_init(&effective);
     if (cfg != nullptr) {
-        if (cfg->struct_size != sizeof(wp_sse_config_t)) {
+        if (cfg->struct_size < sizeof(wp_sse_config_t)) {
             return wp::core::set_error(err, WP_ERR_ABI_MISMATCH, "wp_sse_config_t struct_size mismatch");
         }
         effective = *cfg;

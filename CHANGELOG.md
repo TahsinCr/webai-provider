@@ -4,6 +4,17 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Changed
+
+- Keep product 3.3.6 and core ABI 3.0.0. Derive the core SONAME major from the public header, check the loaded ABI in SDK entry points, and verify Linux x86-64 exports and record layouts in CI.
+- Accept larger runtime, operation, SSE and JSPB option records with a complete ABI 3 prefix. Existing field offsets, array strides and by-value signatures are unchanged.
+- Use binary search to locate the next replay event for polling and waiting.
+
+### Fixed
+
+- Skip notification subscriptions removed during dispatch and drain active callbacks before reclaiming their userdata. Keep Python callables alive across reentrant unsubscribe and release them on close.
+- Avoid resetting or writing an error record whose declared nonzero size is smaller than the ABI 3 record.
+
 ## [3.3.6] - 2027-01-01
 
 ### Fixed

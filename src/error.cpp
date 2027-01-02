@@ -20,8 +20,8 @@ wp_status_t set_error(
     if (err == nullptr) {
         return status;
     }
-    if (err->struct_size == 0) {
-        err->struct_size = sizeof(wp_error_t);
+    if (err->struct_size != 0 && err->struct_size < sizeof(*err)) {
+        return WP_ERR_ABI_MISMATCH;
     }
     wp_error_reset(err);
 
@@ -71,7 +71,7 @@ void wp_error_init(wp_error_t *err) {
 }
 
 void wp_error_reset(wp_error_t *err) {
-    if (err == nullptr) return;
+    if (err == nullptr || (err->struct_size != 0 && err->struct_size < sizeof(*err))) return;
     if (err->message != nullptr) {
         if (err->free_fn_ != nullptr) {
             err->free_fn_(err->alloc_ctx_, err->message);
@@ -79,12 +79,9 @@ void wp_error_reset(wp_error_t *err) {
             std::free(err->message);
         }
     }
-    uint32_t preserved_size = err->struct_size == 0 ? sizeof(wp_error_t) : err->struct_size;
-    std::memset(err, 0, sizeof(*err));
-    err->struct_size = preserved_size;
-    err->retry_after_ms = -1;
-    err->message_submitted = WP_TRISTATE_UNKNOWN;
-    err->fatal = 1;
+    const uint32_t size = err->struct_size;
+    wp_error_init(err);
+    if (size != 0) err->struct_size = size;
 }
 
 const char *wp_status_code_name(wp_status_t status) {

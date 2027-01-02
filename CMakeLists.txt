@@ -118,11 +118,18 @@ if(WP_BUILD_STATIC)
 endif()
 
 if(WP_BUILD_SHARED)
+    set(wp_abi_header "${CMAKE_CURRENT_SOURCE_DIR}/include/webaiprovider/abi.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wp_abi_header}")
+    file(STRINGS "${wp_abi_header}" wp_major_line REGEX "^#define WP_ABI_VERSION_MAJOR [0-9]+u$")
+    string(REGEX MATCH "[0-9]+" wp_abi_major "${wp_major_line}")
+    if(wp_abi_major STREQUAL "")
+        message(FATAL_ERROR "Missing core ABI major in ${wp_abi_header}")
+    endif()
     add_library(webaiprovider_shared SHARED $<TARGET_OBJECTS:webaiprovider_obj>)
     set_target_properties(webaiprovider_shared PROPERTIES
         OUTPUT_NAME webaiprovider
         VERSION ${PROJECT_VERSION}
-        SOVERSION 3
+        SOVERSION "${wp_abi_major}"
     )
     target_include_directories(webaiprovider_shared
         PUBLIC

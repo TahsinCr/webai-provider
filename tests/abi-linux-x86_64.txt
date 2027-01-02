@@ -1,0 +1,226 @@
+wp_str_view_t 16 8 data=0 len=8
+wp_bytes_view_t 16 8 data=0 len=8
+wp_owned_str_t 32 8 data=0 len=8 alloc_ctx_=16 free_fn_=24
+wp_owned_bytes_t 32 8 data=0 len=8 alloc_ctx_=16 free_fn_=24
+wp_kv_t 32 8 key=0 value=16
+wp_kv_list_t 16 8 items=0 count=8
+wp_allocator_t 40 8 struct_size=0 ctx=8 alloc=16 realloc_fn=24 free_fn=32
+wp_error_t 168 8 struct_size=0 status=4 http_status=8 retry_after_ms=16 message_submitted=24 capability=28 fatal=32 code=33 provider=97 message=136 message_len=144 alloc_ctx_=152 free_fn_=160
+wp_attachment_input_t 64 8 path=0 name=16 mime_type=32 data=48 data_len=56
+wp_audio_config_t 40 8 struct_size=0 format=4 sample_rate_hz=8 channels=12 bits_per_sample=14 language_hint=16 timeout_ms=32
+wp_transcription_event_t 112 8 struct_size=0 kind=4 text=8 utterance_id=24 language=40 error_message=56 is_final=72 revision=80 audio_start_ms=88 audio_duration_ms=96 session_expires_at_ms=104
+wp_timing_snapshot_t 80 8 struct_size=0 dns_ms=8 tcp_connect_ms=16 tls_connect_ms=24 ready_ms=32 first_byte_ms=40 response_wait_ms=48 total_ms=56 connections_reused=64 connections_opened=72
+wp_cookie_policy_info_t 80 8 struct_size=0 provider=4 origin=8 host=24 browser_domain=40 required_cookie=56 allow_chunks=72
+wp_transport_config_t 72 8 struct_size=0 connect_timeout_ms=4 read_timeout_ms=8 max_response_bytes=16 max_stream_bytes=24 impersonate_profile=32 proxy_url=48 allow_ipv6=64 verify_tls=65 allow_private_ips=66 trust_env_proxy=67
+wp_sse_config_t 32 8 struct_size=0 max_event_bytes=8 max_data_lines=16 strict_utf8=24
+wp_sse_frame_t 72 8 data=0 event=16 id=32 has_id=48 retry_ms=56 has_retry=64
+wp_jspb_config_t 40 8 struct_size=0 prefix=8 max_frame_units=24 length_includes_separator=32
+wp_runtime_options_t 16 8 struct_size=0 worker_threads=4 allocator=8
+wp_account_options_t 64 8 struct_size=0 provider=4 id=8 name=24 cookies=40 is_active=56
+wp_client_options_t 104 8 struct_size=0 transport=8 custom_transport=80 origin_override=88
+wp_stream_event_t 72 8 struct_size=0 kind=4 operation_state=8 part_id=16 text=32 metadata_json=48 research_status=64
+wp_chat_send_options_t 152 8 struct_size=0 chat_id=8 prompt=24 model=40 effort=56 tool=72 tool_timeout_ms=76 temporary=80 cancel_token=88 action=96 target_message_id=104 attachments=120 attachment_count=128 project_id=136
+wp_reactor_vtable_t 48 8 struct_size=0 ctx=8 watch_socket=16 set_timer=24 wakeup=32 destroy_ctx=40
+wp_operation_options_t 24 8 struct_size=0 high_watermark=4 low_watermark=8 replay_enabled=12 cancel_token=16
+wp_project_create_options_t 8 4 struct_size=0 memory_share=4
+wp_owned_kv_list_t 40 8 items=0 count=8 backing_=16 alloc_ctx_=24 free_fn_=32
+wp_http_request_t 96 8 struct_size=0 method=8 url=24 headers=40 cookies=56 body=72 timeout_ms=88 check_status=92
+wp_http_response_t 80 8 struct_size=0 status_code=4 body=8 headers=40
+wp_http_head_t 24 8 struct_size=0 status_code=4 headers=8
+wp_transport_vtable_t 40 8 struct_size=0 ctx=8 request_buffered=16 request_stream=24 destroy_ctx=32
+wp_sentinel_pow_result_t 56 8 struct_size=0 solved=4 nonce=8 elapsed_ms=16 token=24
+wp_abi_version
+wp_account_create
+wp_account_destroy
+wp_account_id
+wp_account_name
+wp_account_options_init
+wp_account_provider
+wp_account_session_fingerprint
+wp_account_verify
+wp_account_verify_async
+wp_audio_config_init
+wp_audio_inspect
+wp_audio_limits
+wp_audio_limits_for_provider
+wp_audio_open_stream
+wp_audio_open_stream_async
+wp_audio_stream_cancel
+wp_audio_stream_cancel_async
+wp_audio_stream_destroy
+wp_audio_stream_finish
+wp_audio_stream_finish_async
+wp_audio_stream_push
+wp_audio_stream_push_async
+wp_audio_transcribe
+wp_audio_transcribe_async
+wp_audio_transcribe_stream
+wp_audio_transcribe_stream_async
+wp_audio_validate
+wp_audio_validate_for_provider
+wp_cancel_token_cancel
+wp_cancel_token_create
+wp_cancel_token_create_child
+wp_cancel_token_destroy
+wp_cancel_token_is_cancelled
+wp_capability_name
+wp_chat_send_options_init
+wp_chats_branch
+wp_chats_branch_async
+wp_chats_delete
+wp_chats_delete_async
+wp_chats_download_resource
+wp_chats_download_resource_async
+wp_chats_get
+wp_chats_get_async
+wp_chats_list_all_with_projects
+wp_chats_list_async
+wp_chats_list_page
+wp_chats_move_to_project
+wp_chats_move_to_project_async
+wp_chats_prepare
+wp_chats_prepare_async
+wp_chats_rename
+wp_chats_rename_async
+wp_chats_send_stream
+wp_client_attach_reactor
+wp_client_capabilities
+wp_client_close
+wp_client_close_async
+wp_client_create
+wp_client_destroy
+wp_client_has_capability
+wp_client_lifecycle_state
+wp_client_open
+wp_client_open_async
+wp_client_options_init
+wp_client_provider
+wp_client_reactor
+wp_cookie_policy_get
+wp_cookie_policy_validate
+wp_details_extract_artifacts
+wp_details_extract_file_references
+wp_details_extract_sources
+wp_error_init
+wp_error_reset
+wp_http_request_init
+wp_http_response_free
+wp_http_response_header
+wp_jspb_config_init
+wp_jspb_decoder_create
+wp_jspb_decoder_destroy
+wp_jspb_decoder_feed
+wp_lifecycle_state_name
+wp_lz4_compress
+wp_lz4_decompress
+wp_markdown_scan_links
+wp_models_list
+wp_models_list_async
+wp_models_resolve_selection
+wp_models_search
+wp_operation_ack_events
+wp_operation_begin_prepare
+wp_operation_cancel
+wp_operation_create
+wp_operation_destroy
+wp_operation_error
+wp_operation_fail_prepare
+wp_operation_finish
+wp_operation_is_done
+wp_operation_options_init
+wp_operation_poll_events
+wp_operation_push_event
+wp_operation_register_observer
+wp_operation_run_blocking
+wp_operation_set_send_options
+wp_operation_snapshot_response
+wp_operation_start
+wp_operation_state
+wp_operation_subscribe_notify
+wp_operation_timing
+wp_operation_unregister_observer
+wp_operation_unsubscribe_notify
+wp_operation_wait_events
+wp_operation_wait_stage
+wp_owned_bytes_free
+wp_owned_kv_list_free
+wp_owned_str_free
+wp_project_create_options_init
+wp_projects_attachments_delete
+wp_projects_attachments_delete_async
+wp_projects_attachments_list
+wp_projects_attachments_list_async
+wp_projects_attachments_upload
+wp_projects_attachments_upload_async
+wp_projects_create
+wp_projects_create_async
+wp_projects_create_with_options
+wp_projects_create_with_options_async
+wp_projects_delete
+wp_projects_delete_async
+wp_projects_get
+wp_projects_get_async
+wp_projects_list_async
+wp_projects_list_chats
+wp_projects_list_chats_async
+wp_projects_list_page
+wp_projects_options
+wp_projects_options_async
+wp_projects_update
+wp_projects_update_async
+wp_provider_type_name
+wp_provider_type_parse
+wp_query_items_json
+wp_reactor_create_external
+wp_reactor_create_shared
+wp_reactor_destroy
+wp_reactor_drain_wakeups
+wp_reactor_on_socket
+wp_reactor_on_timer
+wp_reactor_vtable_init
+wp_research_approve
+wp_research_approve_async
+wp_research_cancel
+wp_research_cancel_async
+wp_research_poll
+wp_research_poll_async
+wp_research_start
+wp_research_start_async
+wp_retry_after_parse
+wp_runtime_create
+wp_runtime_destroy
+wp_runtime_options_init
+wp_sentinel_fnv1a_utf8
+wp_sentinel_pow_result_free
+wp_sentinel_runtime_build_requirement_token
+wp_sentinel_runtime_clear
+wp_sentinel_runtime_create
+wp_sentinel_runtime_destroy
+wp_sentinel_runtime_prepare_turn
+wp_sentinel_runtime_solve_challenge
+wp_sentinel_solve_pow
+wp_sse_config_init
+wp_sse_decoder_create
+wp_sse_decoder_destroy
+wp_sse_decoder_feed
+wp_status_code_name
+wp_store_create_file
+wp_store_create_memory
+wp_store_delete
+wp_store_destroy
+wp_store_list_keys
+wp_store_load
+wp_store_save
+wp_transport_config_init
+wp_transport_create
+wp_transport_destroy
+wp_transport_origin
+wp_transport_record_rate_limit
+wp_transport_send
+wp_transport_stream
+wp_version_string
+wp_ws_close
+wp_ws_connect
+wp_ws_destroy
+wp_ws_recv
+wp_ws_send

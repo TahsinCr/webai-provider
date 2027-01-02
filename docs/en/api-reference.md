@@ -1,6 +1,6 @@
 [← Previous: 07 · Audio and Speech-to-Text](audio-and-transcription.md) · [Documentation Map](README.md) · [Next: 09 · Native Core Architecture →](native-core.md)
 
-# 08 · Multi-Language API Reference (v3.3.0)
+# 08 · Multi-Language API Reference (v3.3.6)
 
 Complete API reference organized by functional domain. Within every domain, interfaces are grouped consistently (**C (`C99 ABI` & `C++20`), Python (`webai-provider`), Rust (`webai-provider`), Node.js (`webai-provider`)**), followed by the optional **`browser-auth`** add-ons.
 
@@ -26,12 +26,23 @@ Complete API reference organized by functional domain. Within every domain, inte
 
 ### 1. C (`include/webaiprovider/abi.h` & `webaiprovider.h`)
 
-- **Versioning:** `WP_VERSION_STRING` (`"3.3.0"`), `WP_ABI_VERSION_MAJOR` / `MINOR` / `PATCH`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
+- **Versioning:** `WP_VERSION_STRING` (`"3.3.6"`), `WP_ABI_VERSION` (`0x30000`), `wp_abi_is_compatible(wp_abi_version())`, `wp_abi_version() -> uint32_t`, `wp_version_string() -> const char*`
 - **Views & Owned Buffers:** `wp_str_view_t`, `wp_bytes_view_t`, `wp_owned_str_t`, `wp_owned_bytes_t`, `wp_kv_t`, `wp_kv_list_t`, `wp_owned_kv_list_t`, `wp_owned_str_free()`, `wp_owned_bytes_free()`
 - **Allocator:** `wp_allocator_t` *(custom `alloc`, `realloc`, `free`, `userdata`)*
 - **Runtime:** `wp_runtime_options_t`, `wp_runtime_options_init(&opts)`, `wp_runtime_create(&opts, &rt, &err)`, `wp_runtime_destroy(rt)`
 - **Cancellation:** `wp_cancel_token_create(alloc, &tok, &err)`, `wp_cancel_token_create_child(parent, alloc, &child, &err)`, `wp_cancel_token_cancel(tok)`, `wp_cancel_token_is_cancelled(tok)`, `wp_cancel_token_destroy(tok)`
 - **C++20 RAII (`include/webaiprovider/webaiprovider.hpp`):** `wp::Runtime`, `wp::CancelToken`, `wp::Account`, `wp::Client`, `wp::SseDecoder`, `wp::JspbDecoder`, `wp::Result<T>`, `wp::Error`
+
+#### Core ABI contract
+
+Product releases and the native ABI advance independently. Before passing records, C callers should check `wp_abi_is_compatible(wp_abi_version())`. The loaded major must match and its minor must be at least the header minor. Patches preserve compatibility. The C++ runtime factory reports a mismatch, and the CPython and Node bridges reject an incompatible core at module initialization. Rust checks the linked archive once at runtime or error guard construction and panics on an incompatible major. Raw FFI users must check the version themselves.
+
+- Initialize options with the corresponding `*_init` function using full-size storage. Runtime, operation, SSE and JSPB creation accept a larger input record and read only the known prefix. Other size checks remain specific to each interface. Never pass a smaller allocation to an initializer.
+- Views, owned buffers, embedded records and array elements keep a fixed layout for this major. Adding a size field to a view or extending an attachment element would change calling conventions or array stride. Incompatible changes require a new ABI major and rebuilt bindings.
+- Zero-initialize owned outputs. Release them through their matching `wp_owned_*_free` function before discarding them. Keep allocator context alive through the last release. Use `wp_error_init` before first use and `wp_error_reset` after consuming an error.
+- Copy borrowed callback data before returning if needed later. Unsubscribe before releasing userdata. Unsubscribe drains callbacks on other threads and skips pending entries. A callback removing itself must keep its own data alive until it returns. Avoid circular waits between callbacks. Keep handles alive for outstanding API calls and serialize destruction with those calls.
+
+For an offline check on Linux x86-64, run `build/release/test_c_abi --abi-only` and `python3 tests/check_core_abi.py build/release/libwebaiprovider.so`. Review snapshot changes against the public headers before updating the expected file.
 
 ### 2. Python (`webai-provider`)
 

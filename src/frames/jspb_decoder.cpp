@@ -312,7 +312,7 @@ wp_status_t wp_jspb_decoder_create(
     wp_jspb_config_t effective{};
     wp_jspb_config_init(&effective);
     if (cfg != nullptr) {
-        if (cfg->struct_size != sizeof(wp_jspb_config_t)) {
+        if (cfg->struct_size < sizeof(wp_jspb_config_t)) {
             return wp::core::set_error(err, WP_ERR_ABI_MISMATCH, "wp_jspb_config_t struct_size mismatch");
         }
         effective = *cfg;

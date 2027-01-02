@@ -36,6 +36,33 @@ from webaiprovider.resources.message.protocol import MessageMetadata, ProviderTo
 
 @unittest.skipUnless(has_native_core(), "Compiled _core extension is not present")
 class NativeCoreExtensionTests(unittest.TestCase):
+    def test_operation_notification_lifetime(self) -> None:
+        import weakref
+
+        assert _core is not None
+        # Null native client selects the synthetic, manually driven operation.
+        op = _core.Operation(_core.Client.__new__(_core.Client), "synthetic")
+        calls = []
+
+        def first(state: int, seq: int) -> None:
+            calls.append(seq)
+            op.unsubscribe_notify(second_id)
+            op.unsubscribe_notify(first_id)
+
+        first_id = op.subscribe_notify(first)
+        second_id = op.subscribe_notify(lambda *_: calls.append(-1))
+        op.start()
+        op.cancel()
+        self.assertEqual(calls, [0])
+        op.unsubscribe_notify(first_id)
+        ref = weakref.ref(first)
+        op.subscribe_notify(first)
+        del first
+        self.assertIsNotNone(ref())
+        op.close()
+        op.close()
+        self.assertIsNone(ref())
+
     def test_abi_primitives_and_hot_path_bindings(self) -> None:
         assert _core is not None
         self.assertEqual(_core.abi_version(), 0x30000)
