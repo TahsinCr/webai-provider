@@ -4,6 +4,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject stale ChatGPT `/api/auth/session` HTTP 200 responses that include an `"error"` field (such as `"RefreshAccessTokenError"`) or an already-expired JWT `exp` claim in both `ChatGPTProviderEngine::open_async` and `verify_account_async` (`src/providers/chatgpt_provider.cpp`), returning `WP_ERR_ACCOUNT_PAUSED` immediately instead of silently proceeding with an expired token that fails every `/backend-api/*` call with HTTP 401; added regression tests in `tests/test_providers.cpp`.
+- Auto-reconfigure `build/release` via `cmake --preset release` in `run_live_tests.sh` when `WP_BUILD_SHARED` or `WP_BUILD_LIVE_TOOLS` was previously cached as `OFF`.
+
 ## [3.3.7] - 2027-01-02
 
 ### Changed

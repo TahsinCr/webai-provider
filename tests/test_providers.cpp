@@ -1453,12 +1453,74 @@ void test_chatgpt_models_cache_hit_and_chats_pagination(wp::Runtime &rt) {
     assert(cli.close().has_value());
 }
 
+void test_chatgpt_rejects_refresh_error_and_expired_jwt(wp::Runtime &rt) {
+    struct State {
+        std::string session_body;
+    } st;
+    wp_transport_vtable_t vtable{};
+    vtable.struct_size = sizeof(vtable);
+    vtable.ctx = &st;
+    vtable.request_buffered = [](void *ctx, const wp_http_request_t *, wp_http_response_t *out, wp_error_t *) -> wp_status_t {
+        auto *s = static_cast<State *>(ctx);
+        auto *buf = static_cast<uint8_t *>(std::malloc(s->session_body.size()));
+        std::memcpy(buf, s->session_body.data(), s->session_body.size());
+        out->status_code = 200;
+        out->body.data = buf;
+        out->body.len = s->session_body.size();
+        out->body.free_fn_ = [](void *, void *p) { std::free(p); };
+        return WP_OK;
+    };
+    wp_client_options_t copts{};
+    wp_client_options_init(&copts);
+    copts.custom_transport = &vtable;
+    auto acc = wp::Account::from_cookies(rt, WP_PROVIDER_CHATGPT, {{"__Secure-next-auth.session-token", "tok"}}).value();
+
+    // 1. RefreshAccessTokenError alongside stale accessToken must fail open() and verify_account().
+    {
+        st.session_body = R"({"accessToken":"stale-tok","error":"RefreshAccessTokenError"})";
+        auto cli = wp::ChatGPTWebAIProvider::create(rt, acc, &copts).value();
+        auto ores = cli.open();
+        assert(!ores.has_value());
+        assert(ores.error().status == WP_ERR_ACCOUNT_PAUSED);
+        assert(ores.error().message.find("RefreshAccessTokenError") != std::string::npos);
+
+        // Open with valid token first, then verify_account() after session rotates to RefreshAccessTokenError.
+        st.session_body = R"({"accessToken":"valid-tok"})";
+        assert(cli.open().has_value());
+        st.session_body = R"({"accessToken":"stale-tok","error":"RefreshAccessTokenError"})";
+        auto vres = cli.verify_account();
+        assert(!vres.has_value());
+        assert(vres.error().status == WP_ERR_ACCOUNT_PAUSED);
+        assert(vres.error().message.find("RefreshAccessTokenError") != std::string::npos);
+        assert(cli.close().has_value());
+    }
+
+    // 2. Expired JWT (exp=1) without explicit error field must also fail open() and verify_account().
+    // Header {"alg":"none"} = eyJhbGciOiJub25lIn0, Payload {"exp":1} = eyJleHAiOjF9
+    {
+        st.session_body = R"({"accessToken":"eyJhbGciOiJub25lIn0.eyJleHAiOjF9.sig"})";
+        auto cli = wp::ChatGPTWebAIProvider::create(rt, acc, &copts).value();
+        auto ores = cli.open();
+        assert(!ores.has_value());
+        assert(ores.error().status == WP_ERR_ACCOUNT_PAUSED);
+
+        st.session_body = R"({"accessToken":"valid-tok"})";
+        assert(cli.open().has_value());
+        st.session_body = R"({"accessToken":"eyJhbGciOiJub25lIn0.eyJleHAiOjF9.sig"})";
+        auto vres = cli.verify_account();
+        assert(!vres.has_value());
+        assert(vres.error().status == WP_ERR_ACCOUNT_PAUSED);
+        assert(cli.close().has_value());
+    }
+}
+
 }  // namespace
 
 int main() {
     auto rt = wp::Runtime::create().value();
     test_chatgpt_provider(rt);
     test_chatgpt_models_cache_hit_and_chats_pagination(rt);
+    test_chatgpt_rejects_refresh_error_and_expired_jwt(rt);
     test_claude_provider(rt);
     test_claude_retry_content_blocks_and_http_501(rt);
     test_gemini_provider(rt);

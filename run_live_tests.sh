@@ -154,7 +154,9 @@ if [ "$WITH_OFFLINE" -eq 1 ]; then
 fi
 
 BUILD_DIR="$ROOT_DIR/build/release"
-if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
+if [ ! -f "$BUILD_DIR/CMakeCache.txt" ] || \
+   grep -q '^WP_BUILD_SHARED:BOOL=OFF$' "$BUILD_DIR/CMakeCache.txt" || \
+   grep -q '^WP_BUILD_LIVE_TOOLS:BOOL=OFF$' "$BUILD_DIR/CMakeCache.txt"; then
     echo "==> Configuring CMake release build"
     cmake --preset release
 fi

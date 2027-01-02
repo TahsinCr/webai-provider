@@ -13,6 +13,81 @@ namespace wp::core::providers {
 
 namespace {
 
+bool decode_base64url(std::string_view input, std::string &out) {
+    out.clear();
+    out.reserve((input.size() * 3) / 4);
+    int val = 0;
+    int valb = -8;
+    for (unsigned char c : input) {
+        int d = -1;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '-' || c == '+') d = 62;
+        else if (c == '_' || c == '/') d = 63;
+        else if (c == '=') break;
+        else return false;
+        val = (val << 6) | d;
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<char>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return true;
+}
+
+bool jwt_is_expired(std::string_view token) {
+    const size_t dot1 = token.find('.');
+    if (dot1 == std::string_view::npos) return false;
+    const size_t dot2 = token.find('.', dot1 + 1);
+    if (dot2 == std::string_view::npos || token.find('.', dot2 + 1) != std::string_view::npos) {
+        return false;
+    }
+    std::string payload;
+    if (!decode_base64url(token.substr(dot1 + 1, dot2 - dot1 - 1), payload) || payload.empty()) {
+        return false;
+    }
+    auto pdoc = json::JsonDoc::parse(payload, nullptr);
+    if (!pdoc.has_value()) return false;
+    auto exp = json::JsonDoc::as_i64(pdoc->ptr("/exp"));
+    if (!exp.has_value() || *exp <= 0) return false;
+    const auto now_s = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()
+    ).count();
+    return *exp <= static_cast<std::int64_t>(now_s);
+}
+
+wp_status_t validate_chatgpt_session_doc(
+    const json::JsonDoc &doc, std::string &out_token, wp_error_t *err
+) {
+    if (auto sess_err = json::JsonDoc::as_str(doc.ptr("/error"));
+        sess_err.has_value() && !sess_err->empty()) {
+        return set_error(
+            err,
+            WP_ERR_ACCOUNT_PAUSED,
+            "ChatGPT session expired (" + std::string(*sess_err) + "); sign in again to refresh cookies",
+            "chatgpt"
+        );
+    }
+    auto token = json::JsonDoc::as_str(doc.ptr("/accessToken"));
+    if (!token.has_value() || token->empty()) {
+        return set_error(
+            err, WP_ERR_ACCOUNT_PAUSED, "ChatGPT session could not be verified", "chatgpt"
+        );
+    }
+    if (jwt_is_expired(*token)) {
+        return set_error(
+            err,
+            WP_ERR_ACCOUNT_PAUSED,
+            "ChatGPT access token is expired; sign in again to refresh cookies",
+            "chatgpt"
+        );
+    }
+    out_token.assign(*token);
+    return WP_OK;
+}
+
 bool is_wm_model(std::string_view model) noexcept {
     return model.ends_with("-wm");
 }
@@ -291,15 +366,14 @@ async::Task<wp_status_t> ChatGPTProviderEngine::open_async(wp_error_t *err) {
     if (!doc.has_value()) {
         co_return err && err->status != WP_OK ? err->status : WP_ERR_ACCOUNT_PAUSED;
     }
-    auto token = json::JsonDoc::as_str(doc->ptr("/accessToken"));
-    if (!token.has_value() || token->empty()) {
-        co_return set_error(
-            err, WP_ERR_ACCOUNT_PAUSED, "ChatGPT session could not be verified", "chatgpt"
-        );
+    std::string token;
+    wp_status_t vrc = validate_chatgpt_session_doc(*doc, token, err);
+    if (vrc != WP_OK) {
+        co_return vrc;
     }
     {
         std::lock_guard<std::mutex> lock(mu_);
-        access_token_.assign(*token);
+        access_token_ = std::move(token);
     }
     co_return WP_OK;
 }
@@ -1968,15 +2042,19 @@ async::Task<wp_status_t> ChatGPTProviderEngine::verify_account_async(std::string
     );
     if (rc != WP_OK) co_return rc;
     auto doc = json::JsonDoc::parse(resp.text());
-    auto token = doc.has_value() ? json::JsonDoc::as_str(doc->ptr("/accessToken")) : std::nullopt;
-    if (!token.has_value() || token->empty()) {
+    if (!doc.has_value()) {
         co_return set_error(
             err, WP_ERR_ACCOUNT_PAUSED, "ChatGPT session could not be verified", "chatgpt"
         );
     }
+    std::string token;
+    wp_status_t vrc = validate_chatgpt_session_doc(*doc, token, err);
+    if (vrc != WP_OK) {
+        co_return vrc;
+    }
     {
         std::lock_guard<std::mutex> lock(mu_);
-        access_token_.assign(*token);
+        access_token_ = std::move(token);
     }
     out_json.assign(resp.text());
     co_return WP_OK;
