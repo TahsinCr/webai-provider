@@ -12,7 +12,14 @@ const dest = resolve(process.argv[2] || "target/npm-local");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const binary = join(root, "build", "Release", "webaiprovider_native.node");
 const addon = createRequire(import.meta.url)(binary);
-if (addon.versionString() !== manifest.version || addon.abiVersion() !== 131072 ||
+const abiHeader = readFileSync(join(root, "include", "webaiprovider", "abi.h"), "utf8");
+const abiParts = ["MAJOR", "MINOR", "PATCH"].map(part => {
+  const match = abiHeader.match(new RegExp("^#define WP_ABI_VERSION_" + part + " ([0-9]+)u$", "m"));
+  if (!match) throw new Error("Missing native ABI " + part + " in abi.h");
+  return Number(match[1]);
+});
+const expectedAbi = (abiParts[0] << 16) | (abiParts[1] << 8) | abiParts[2];
+if (addon.versionString() !== manifest.version || addon.abiVersion() !== expectedAbi ||
     typeof addon.streamAckBatch !== "function") {
   throw new Error("Rebuild the matching Node addon before packing");
 }

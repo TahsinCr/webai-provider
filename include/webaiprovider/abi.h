@@ -13,7 +13,7 @@ extern "C" {
 #define WP_ABI_VERSION_PATCH 0u
 #define WP_ABI_VERSION ((WP_ABI_VERSION_MAJOR << 16) | (WP_ABI_VERSION_MINOR << 8) | WP_ABI_VERSION_PATCH)
 
-#define WP_VERSION_STRING "3.3.6"
+#define WP_VERSION_STRING "3.3.7"
 
 #if defined(WP_STATIC)
 #  define WP_API
