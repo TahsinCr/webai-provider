@@ -1384,6 +1384,29 @@ wp_status_t wp_browser_extract_cookies_from_profile(
     return pack_cookie_list(cookies, alloc, out_cookies, err);
 }
 
+bool decoded_cookies_satisfy_policy(
+    wp_provider_type_t provider, const std::vector<DecodedCookie> &cookies
+) {
+    if (cookies.empty()) return false;
+    std::vector<wp_kv_t> kvs;
+    kvs.reserve(cookies.size());
+    for (const auto &c : cookies) {
+        if (c.name.empty() || c.value.empty()) continue;
+        kvs.push_back(wp_kv_t{
+            wp_str_view_t{c.name.data(), c.name.size()},
+            wp_str_view_t{c.value.data(), c.value.size()},
+        });
+    }
+    if (kvs.empty()) return false;
+    wp_error_t ignored{};
+    wp_error_init(&ignored);
+    wp_status_t st = wp_cookie_policy_validate(
+        provider, wp_kv_list_t{kvs.data(), kvs.size()}, &ignored
+    );
+    wp_error_reset(&ignored);
+    return st == WP_OK;
+}
+
 wp_status_t wp_browser_extract_cookies(
     wp_provider_type_t provider,
     wp_str_view_t browser_selector,
@@ -1414,45 +1437,92 @@ wp_status_t wp_browser_extract_cookies(
         return set_error(err, WP_ERR_PROFILE_NOT_FOUND, "The default browser profile was not found");
     }
 
+    struct ProfileCandidate {
+        std::string family;
+        std::string browser;
+        fs::path db_path;
+        fs::path key_path;
+    };
+
     std::string_view wanted_pid =
         (profile_id.data && profile_id.len > 0) ? std::string_view(profile_id.data, profile_id.len)
                                                 : std::string_view();
 
-    const wp_browser_profile_t *chosen = nullptr;
+    std::vector<ProfileCandidate> candidates;
+    candidates.reserve(plist.count);
     for (size_t i = 0; i < plist.count; ++i) {
         std::string_view idv(plist.items[i].id.data ? plist.items[i].id.data : "", plist.items[i].id.len);
         std::string_view nv(plist.items[i].name.data ? plist.items[i].name.data : "", plist.items[i].name.len);
         if (wanted_pid.empty() || idv == wanted_pid || nv == wanted_pid) {
-            chosen = &plist.items[i];
-            break;
+            candidates.push_back(ProfileCandidate{
+                std::string(plist.items[i].family.data ? plist.items[i].family.data : "", plist.items[i].family.len),
+                std::string(plist.items[i].browser.data ? plist.items[i].browser.data : "", plist.items[i].browser.len),
+                path_from_utf8(std::string_view(
+                    plist.items[i].cookies_path.data ? plist.items[i].cookies_path.data : "",
+                    plist.items[i].cookies_path.len
+                )),
+                path_from_utf8(std::string_view(
+                    plist.items[i].key_file_path.data ? plist.items[i].key_file_path.data : "",
+                    plist.items[i].key_file_path.len
+                )),
+            });
+            if (!wanted_pid.empty()) break;
         }
     }
-    if (!chosen) {
-        wp_browser_profile_list_free(&plist);
+    wp_browser_profile_list_free(&plist);
+
+    if (candidates.empty()) {
         return set_error(err, WP_ERR_PROFILE_NOT_FOUND, "Requested browser profile was not found");
     }
 
-    std::string fam(chosen->family.data ? chosen->family.data : "", chosen->family.len);
-    std::string browser(chosen->browser.data ? chosen->browser.data : "", chosen->browser.len);
-    fs::path db_p = path_from_utf8(
-        std::string_view(chosen->cookies_path.data ? chosen->cookies_path.data : "", chosen->cookies_path.len)
-    );
-    fs::path key_p = path_from_utf8(
-        std::string_view(chosen->key_file_path.data ? chosen->key_file_path.data : "", chosen->key_file_path.len)
-    );
-    wp_browser_profile_list_free(&plist);
+    std::vector<DecodedCookie> fallback_cookies;
+    wp_status_t last_err_status = WP_OK;
+    std::string last_err_message;
+    bool any_profile_opened = false;
 
-    std::vector<DecodedCookie> cookies;
-    wp_status_t rc = (fam == "firefox")
-                         ? extract_from_firefox_db(db_p, bdom, thost, cookies, err)
-                         : extract_from_chromium_db(db_p, key_p, browser, bdom, thost, cookies, err);
-    if (rc != WP_OK) return rc;
-    if (cookies.empty()) {
+    for (const auto &cand : candidates) {
+        std::vector<DecodedCookie> cookies;
+        wp_error_t local_err{};
+        wp_error_init(&local_err);
+        wp_status_t rc = (cand.family == "firefox")
+                             ? extract_from_firefox_db(cand.db_path, bdom, thost, cookies, &local_err)
+                             : extract_from_chromium_db(
+                                   cand.db_path, cand.key_path, cand.browser, bdom, thost, cookies, &local_err
+                               );
+        if (rc != WP_OK) {
+            if (last_err_status == WP_OK) {
+                last_err_status = rc;
+                if (local_err.message && local_err.message_len > 0) {
+                    last_err_message.assign(local_err.message, local_err.message_len);
+                }
+            }
+            wp_error_reset(&local_err);
+            continue;
+        }
+        wp_error_reset(&local_err);
+        any_profile_opened = true;
+        if (cookies.empty()) continue;
+        if (decoded_cookies_satisfy_policy(provider, cookies)) {
+            return pack_cookie_list(cookies, alloc, out_cookies, err);
+        }
+        if (fallback_cookies.empty()) {
+            fallback_cookies = std::move(cookies);
+        }
+    }
+
+    if (!fallback_cookies.empty()) {
+        return pack_cookie_list(fallback_cookies, alloc, out_cookies, err);
+    }
+    if (!any_profile_opened && last_err_status != WP_OK) {
         return set_error(
-            err, WP_ERR_PROFILE_SESSION_NOT_FOUND, "No active provider session was found in this profile."
+            err,
+            last_err_status,
+            last_err_message.empty() ? "Failed to read browser cookie database." : last_err_message
         );
     }
-    return pack_cookie_list(cookies, alloc, out_cookies, err);
+    return set_error(
+        err, WP_ERR_PROFILE_SESSION_NOT_FOUND, "No active provider session was found in this profile."
+    );
 }
 
 wp_status_t wp_browser_cdp_extract_cookies(

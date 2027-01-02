@@ -232,6 +232,22 @@ void test_profiles_and_sqlite_extraction() {
     assert(saw_psid && saw_osid);
     wp_browser_cookie_list_free(&ff_cookies);
 
+    // Auto-detect fallback: with empty browser/profile, skip Chromium (no Gemini cookies)
+    // and extract valid Gemini cookies from Firefox.
+    wp_browser_cookie_list_t auto_gem{};
+    assert(
+        wp_browser_extract_cookies(
+            WP_PROVIDER_GEMINI,
+            wp_str_view_t{nullptr, 0},
+            wp_str_view_t{nullptr, 0},
+            nullptr,
+            &auto_gem,
+            &err
+        ) == WP_OK
+    );
+    assert(auto_gem.count == 2);
+    wp_browser_cookie_list_free(&auto_gem);
+
     // Direct profile extraction
     std::string db_str = ff_db.string();
     wp_browser_cookie_list_t direct{};
